@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+server/data/
+server/.env
+server/.venv/
+server/.warnet-server.*
+agent/build/
+agent/dist/
+agent/agent.cfg
+agent/.venv/
+launcher/target/
+*.log
+*.pid
