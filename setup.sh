@@ -46,7 +46,7 @@ echo "=== Warnet first-time setup ==="
 server/.venv/bin/python -m pip install --quiet --upgrade pip
 server/.venv/bin/python -m pip install --quiet -r server/requirements.txt
 if [ ! -f server/.env ]; then
-  SECRET="$('$PY' -c 'import secrets; print(secrets.token_hex(24))' 2>/dev/null || "$PY" -c 'import secrets; print(secrets.token_hex(24))')"
+  SECRET="$("$PY" -c 'import secrets; print(secrets.token_hex(24))')"
   printf 'WARNET_AGENT_ENROLL_SECRET=%s\nWARNET_CAFE_NAME=Warnet\nWARNET_TIMEZONE=Asia/Jakarta\n' "$SECRET" > server/.env
   echo "[ok] server/.env created - enrollment secret (the dashboard's Setup tab turns it into ready-made agent setups): $SECRET"
 fi
