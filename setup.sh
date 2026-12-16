@@ -5,6 +5,8 @@
 #   later runs: server already up -> prints/opens the dashboard URL
 #   ./setup.sh --stop     stop the background server
 #   ./setup.sh --status   just report
+#   ./setup.sh --startup  make the server come back after a reboot (@reboot cron line)
+#   ./setup.sh --remove-startup  undo --startup
 set -euo pipefail
 cd "$(dirname "$0")"
 PORT="${WARNET_PORT:-8000}"
@@ -25,6 +27,12 @@ stop_server() {
 case "${1:-}" in
   --stop) stop_server; exit 0 ;;
   --status) if health; then echo "running: $URL"; else echo "not running"; fi; exit 0 ;;
+  --startup)
+    [ -x server/.venv/bin/python ] || { echo "Run ./setup.sh first - the environment is not there yet."; exit 1; }
+    exec server/.venv/bin/python server/run.py install-autostart ;;
+  --remove-startup)
+    [ -x server/.venv/bin/python ] || { echo "Nothing to remove."; exit 0; }
+    exec server/.venv/bin/python server/run.py remove-autostart ;;
 esac
 
 if health; then
@@ -38,9 +46,9 @@ echo "=== Warnet first-time setup ==="
 server/.venv/bin/python -m pip install --quiet --upgrade pip
 server/.venv/bin/python -m pip install --quiet -r server/requirements.txt
 if [ ! -f server/.env ]; then
-  SECRET="$($PY -c 'import secrets; print(secrets.token_hex(24))')"
+  SECRET="$('$PY' -c 'import secrets; print(secrets.token_hex(24))' 2>/dev/null || "$PY" -c 'import secrets; print(secrets.token_hex(24))')"
   printf 'WARNET_AGENT_ENROLL_SECRET=%s\nWARNET_CAFE_NAME=Warnet\nWARNET_TIMEZONE=Asia/Jakarta\n' "$SECRET" > server/.env
-  echo "[ok] server/.env created - enrollment secret (give to every agent once): $SECRET"
+  echo "[ok] server/.env created - enrollment secret (the dashboard's Setup tab turns it into ready-made agent setups): $SECRET"
 fi
 (
   cd server

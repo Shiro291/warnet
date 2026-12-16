@@ -12,3 +12,18 @@ agent/.venv/
 launcher/target/
 *.log
 *.pid
+
+# the launcher you built yourself (see launcher/README.md)
+warnet-launcher
+warnet-launcher.exe
+
+# the agent exe you built yourself (agent/build.bat makes it; the same build
+# regenerates the icons, so neither binary is backed up)
+agent/WarnetAgent.exe
+
+# Vercel build output
+dist/
+.vercel/
+
+# working clone made by sync-to-github.sh / SYNC-TO-GITHUB.bat
+.github-sync/
