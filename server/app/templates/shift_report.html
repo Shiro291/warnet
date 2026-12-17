@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tutup Kas Shift #{{ r.id }} - {{ cafe_name }}</title>
+  <style>
+    @page { size: 80mm auto; margin: 3mm; }
+    html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+    body { font-family: "Courier New", Courier, monospace; font-size: 12px; line-height: 1.45; width: 74mm; margin: 0 auto; }
+    .center { text-align: center; }
+    h1 { font-size: 15px; margin: 0 0 2px; text-transform: uppercase; letter-spacing: 1px; }
+    .muted { font-size: 11px; }
+    .rule { border-top: 1px dashed #000; margin: 6px 0; }
+    .row { display: flex; justify-content: space-between; gap: 8px; }
+    .row span:first-child { white-space: nowrap; }
+    .row span:last-child { text-align: right; overflow-wrap: anywhere; }
+    .big { font-size: 15px; font-weight: bold; }
+    .warn { font-weight: bold; }
+    #toolbar { position: fixed; top: 8px; right: 8px; }
+    #toolbar button { font-size: 13px; padding: 6px 10px; cursor: pointer; }
+    @media print { #toolbar { display: none; } body { width: auto; } }
+  </style>
+</head>
+<body>
+  <div id="toolbar"><button type="button" onclick="window.print()">Print laporan</button></div>
+
+  <div class="center">
+    <h1>{{ cafe_name }}</h1>
+    <div class="muted">LAPORAN TUTUP KAS</div>
+  </div>
+
+  <div class="rule"></div>
+  <div class="row"><span>Shift #</span><span>{{ r.id }}</span></div>
+  <div class="row"><span>Buka</span><span>{{ r.opened_at_local }}</span></div>
+  <div class="row"><span>Tutup</span><span>{{ r.closed_at_local }}</span></div>
+  <div class="row"><span>Kasir</span><span>{{ r.closed_by or r.opened_by or '-' }}</span></div>
+  {% if r.lintas_hari %}<div class="center warn">SHIFT LINTAS HARI</div>{% endif %}
+
+  <div class="rule"></div>
+  <div class="row"><span>Sewa ({{ r.sewa_count }} sesi)</span><span>{{ fm(r.sewa_tunai + r.sewa_qris) }}</span></div>
+  <div class="row"><span>&nbsp;&nbsp;menit terjual</span><span>{{ r.sewa_minutes }}</span></div>
+  <div class="row"><span>F&B ({{ r.fnb_count }} struk)</span><span>{{ fm(r.fnb_tunai + r.fnb_qris) }}</span></div>
+  <div class="row"><span>&nbsp;&nbsp;tunai / QRIS</span><span>{{ fm(r.fnb_tunai) }} / {{ fm(r.fnb_qris) }}</span></div>
+  <div class="row big"><span>OMZET</span><span>{{ fm(r.omzet) }}</span></div>
+
+  <div class="rule"></div>
+  {% for e in r.pengeluaran %}
+  <div class="row"><span>{{ e.kategori_label }}</span><span>{{ fm(e.jumlah) }}</span></div>
+  {% endfor %}
+  <div class="row"><span>Total pengeluaran</span><span>{{ fm(r.pengeluaran_laci + r.pengeluaran_rekening) }}</span></div>
+  <div class="row"><span>Omzet bersih</span><span>{{ fm(r.omzet_bersih) }}</span></div>
+
+  <div class="rule"></div>
+  <div class="row"><span>Kas awal</span><span>{{ fm(r.kas_awal) }}</span></div>
+  <div class="row"><span>Pengeluaran laci</span><span>-{{ fm(r.pengeluaran_laci) }}</span></div>
+  <div class="row big"><span>Seharusnya</span><span>{{ fm(r.kas_seharusnya if r.kas_seharusnya is not none else (r.kas_awal + r.sewa_tunai + r.fnb_tunai - r.pengeluaran_laci)) }}</span></div>
+  {% if r.status == 'tutup' %}
+  <div class="row big"><span>Fisik dihitung</span><span>{{ fm(r.kas_fisik) }}</span></div>
+  <div class="row {{ 'warn' if r.selisih != 0 }}"><span>Selisih</span><span>{{ fm(r.selisih) }}</span></div>
+  <div class="row"><span>Ditinggal</span><span>{{ fm(r.kas_ditinggal or 0) }}</span></div>
+  <div class="row big"><span>Setoran</span><span>{{ fm(r.setoran or 0) }}</span></div>
+  {% else %}
+  <div class="center muted">(shift masih buka - angka masih berjalan)</div>
+  {% endif %}
+  {% if r.catatan %}<div class="rule"></div><div>Catatan: {{ r.catatan }}</div>{% endif %}
+
+  <div class="rule"></div>
+  <div class="center muted">{{ r.timezone }} · dicetak {{ r.closed_at_local if r.status == 'tutup' else r.opened_at_local }}</div>
+</body>
+</html>

@@ -15,7 +15,7 @@ warnet-management-system/
   SYNC-TO-GITHUB.bat   back this folder up to GitHub (Windows: double-click)
   sync-to-github.sh    the same for Linux/macOS
   launcher/            Rust one-click launcher (one program, no external crates)
-  server/              FastAPI app (REST + WebSocket), SQLAlchemy models, 45 tests
+  server/              FastAPI app (REST + WebSocket), SQLAlchemy models, 55 tests
   agent/               Python client agent (Tk lock screen), PyInstaller spec, install scripts
   tests/               browser and end-to-end checks of the whole system
   tools/make_icon.py   regenerates agent/warnet.ico + agent/warnet_agent/warnet.png
@@ -42,6 +42,31 @@ itself is the source of truth:
 - **Parental control checklist** for PS units in the start-session dialog
   (play-time limit, chat restrictions, spending limit, age level, shop
   account) — the result is stamped into the session note.
+
+## Kasir: shift (tutup kas), F&B counter sales & pengeluaran
+
+The cashier's day, modelled on the Delta Billing HuB cash-closing flow:
+
+- **Shift** — click the pill in the header, enter the opening cash (`kas
+  awal`) and work. Every sale (time and F&B) is stamped with the shift, so a
+  forgotten shift that crosses midnight still counts exactly its own rows
+  (the report flags it *SHIFT LINTAS HARI*).
+- **Tutup kas** — the dialog computes what the drawer *should* hold
+  (`kas awal + cash rentals + cash F&B − drawer expenses`), you type what you
+  counted, and the live selisih turns red/green as you type. A non-zero
+  selisih requires a catatan, money can be left in the drawer for the next
+  shift (`kas ditinggal` — the rest is the `setoran` deposit). The result is
+  a printable struk plus a **WhatsApp-ready text** (one click copies it).
+- **F&B POS** — the Kasir tab sells products (minuman, makanan, aksesoris)
+  with product buttons, a cart, tunai/QRIS and an optional seat label.
+  Stock-tracked products refuse to oversell ("Stok X tidak cukup (sisa N)")
+  and decrement automatically; leave stock empty for unlimited items.
+- **Pengeluaran** — money out during the shift (belanja, operasional,
+  sparepart, utilitas, gaji, lainnya), from the drawer (`laci`) or by
+  transfer (`rekening`). Drawer expenses lower kas_seharusnya; voids keep the
+  reason and stay in the ledger.
+- Sales can also be paid by **QRIS** (time and F&B) — QRIS money is reported
+  separately and never counted into the drawer.
 
 ## Step by step — from zero to a running warnet
 
@@ -130,15 +155,18 @@ and `agent\build.bat` regenerates them when they are missing.
 Single self-contained page (no internet needed on the LAN):
 - **PC Grid** — live cards (Online/Offline, Available/In-Use, time remaining,
   active window, tier) over the admin WebSocket, with polling fallback.
-- **Per PC**: start session (tier + minutes + live price quote), add time, end
-  session, force lock, ping agent, remote screen view (a frame every 5 s),
-  event history, remote shutdown/restart with a message.
+- **Per PC**: start session (tier + minutes + payment method + live price
+  quote), add time, end session, force lock, ping agent, remote screen view
+  (a frame every 5 s), event history, remote shutdown/restart with a message.
+- **Kasir** — the F&B buttons/cart, pengeluaran form, the running shift's live
+  totals and the recent counter sales (see the section above).
 - **Pricing** — tiers and hourly rates (VIP 10.000 / Standard 5.000 by default),
   changes are pushed to the dashboard live.
 - **Ledger** — every transaction with filters, printable receipt
   (Date, Time, PC number, duration, price) and CSV export.
-- **Reports** — daily income, sessions, time sold, a 14-day bar chart and
-  per-tier / per-PC / per-hour breakdowns.
+- **Reports** — daily income split sewa / F&B with a grand total, sessions,
+  time sold, a 14-day bar chart, per-tier / per-PC / per-hour breakdowns and
+  the shift history (tutup kas) with printable struk.
 - **Setup** — the ready-made agent setup for gaming PCs (see above): a zip
   with the address and the enrollment secret already inside, and the address /
   secret spelled out for a manual install. Console/TV units are added here too
@@ -235,15 +263,18 @@ not.
 | --- | --- |
 | `POST /auth/login`, `GET /auth/me`, `POST /auth/change-password` | admin session |
 | `GET /pcs`, `PATCH/DELETE /pcs/{id}`, `GET /pcs/{id}/events` | PC list, rename/order/archive, audit trail |
-| `POST /pcs/{id}/sessions` `{tier_id, minutes, note}` | sell time and unlock the PC |
-| `POST /sessions/{id}/extend` `{minutes, tier_id?}`, `POST /sessions/{id}/end` | add time, end early |
+| `POST /pcs/{id}/sessions` `{tier_id, minutes, note, pay_method}` | sell time and unlock the PC |
+| `POST /sessions/{id}/extend` `{minutes, tier_id?, pay_method}`, `POST /sessions/{id}/end` | add time, end early |
 | `POST /pcs/{id}/lock`, `POST /pcs/{id}/shutdown`, `POST /pcs/{id}/ping` | remote actions |
 | `GET /pcs/{id}/screen` | latest screenshot (image/jpeg) |
 | `GET /agent-setup`, `GET /agent-setup/package` | the Setup tab: agent folder status, addresses, and the ready-made agent zip (admin only) |
 | `GET/POST/PATCH/DELETE /pricing`, `GET /pricing/quote?minutes=&tier_id=` | prices |
+| `POST /shifts` `{kas_awal}`, `GET /shifts/active`, `POST /shifts/{id}/tutup` `{kas_fisik, catatan?, kas_ditinggal?}`, `GET /shifts`, `GET /shifts/{id}/laporan`, `GET /shifts/{id}/struk` | shift lifecycle + tutup kas report |
+| `POST /expenses` `{kategori, jumlah, keterangan?, sumber}`, `GET /expenses`, `POST /expenses/{id}/batal` `{alasan}` | pengeluaran |
+| `GET/POST/PATCH/DELETE /products`, `POST /pos/sale` `{items, pay_method, seat?, note?}`, `GET /pos/sales` | F&B menu + counter sales |
 | `GET /transactions` (filters: date, from_date, to_date, pc_id, kind, limit, offset) | ledger |
 | `GET /transactions/export.csv`, `GET /transactions/{id}/receipt` | CSV, printable receipt |
-| `GET /reports/daily`, `GET /reports/series?days=14` | daily income, chart series |
+| `GET /reports/daily`, `GET /reports/series?days=14` | daily income (sewa + F&B), chart series |
 
 WebSockets: `/api/ws/admin?token=<jwt>` (dashboard live updates) and
 `/api/ws/agent?name=PC-01&token=...` (agent link; `secret=...` to enrol).
@@ -252,7 +283,7 @@ Receipt and CSV links accept `?token=` because browsers cannot send headers.
 ## Tests
 
 ```
-cd server && python -m pytest -q               # 34 unit tests, no browser, no network
+cd server && python -m pytest -q               # 55 unit tests, no browser, no network
 python tests/dashboard_check.py                # 24 checks: real server + real agent, headless Chromium
 python tests/hosted_dashboard_check.py         # 22 checks: local and hosted sign-in (needs dist/ and openssl)
 python tests/mixed_content_check.py            # prints what the browser does with http servers from an https page

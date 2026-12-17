@@ -4,7 +4,20 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from .models import PC, Pricing, Session, Transaction, User, utcnow
+from .models import (
+    EXPENSE_LABELS,
+    PC,
+    Expense,
+    PosSale,
+    PosSaleItem,
+    Pricing,
+    Product,
+    Session,
+    Shift,
+    Transaction,
+    User,
+    utcnow,
+)
 
 
 def iso(value: datetime | None) -> str | None:
@@ -83,6 +96,8 @@ def transaction_to_dict(tx: Transaction) -> dict[str, Any]:
         "end_time": iso(tx.end_time),
         "duration_minutes": tx.duration_minutes,
         "amount_paid": tx.amount_paid,
+        "pay_method": tx.pay_method,
+        "shift_id": tx.shift_id,
         "sold_at": iso(tx.sold_at),
         "cashier": tx.cashier,
         "note": tx.note,
@@ -108,4 +123,75 @@ def user_to_dict(user: User) -> dict[str, Any]:
         "role": user.role,
         "is_active": user.is_active,
         "last_login_at": iso(user.last_login_at),
+    }
+
+
+def shift_to_dict(shift: Shift, opened_by: str | None = None) -> dict[str, Any]:
+    return {
+        "id": shift.id,
+        "status": shift.status,
+        "kas_awal": shift.kas_awal,
+        "opened_at": iso(shift.opened_at),
+        "closed_at": iso(shift.closed_at),
+        "kas_fisik": shift.kas_fisik,
+        "kas_seharusnya": shift.kas_seharusnya,
+        "selisih": shift.selisih,
+        "kas_ditinggal": shift.kas_ditinggal,
+        "setoran": shift.setoran,
+        "catatan": shift.catatan,
+        "closed_by": shift.closed_by,
+        "opened_by": opened_by,
+    }
+
+
+def expense_to_dict(expense: Expense) -> dict[str, Any]:
+    return {
+        "id": expense.id,
+        "shift_id": expense.shift_id,
+        "kategori": expense.kategori,
+        "kategori_label": EXPENSE_LABELS.get(expense.kategori, expense.kategori),
+        "jumlah": expense.jumlah,
+        "keterangan": expense.keterangan,
+        "sumber": expense.sumber,
+        "status": expense.status,
+        "alasan_batal": expense.alasan_batal,
+        "created_by": expense.created_by,
+        "created_at": iso(expense.created_at),
+    }
+
+
+def product_to_dict(product: Product) -> dict[str, Any]:
+    return {
+        "id": product.id,
+        "nama": product.nama,
+        "kategori": product.kategori,
+        "harga": product.harga,
+        "stok": product.stok,
+        "is_active": product.is_active,
+        "sort_order": product.sort_order,
+    }
+
+
+def pos_item_to_dict(item: PosSaleItem) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "product_id": item.product_id,
+        "nama": item.nama,
+        "harga": item.harga,
+        "qty": item.qty,
+        "subtotal": item.subtotal,
+    }
+
+
+def pos_sale_to_dict(sale: PosSale, items: list[PosSaleItem] | None = None) -> dict[str, Any]:
+    return {
+        "id": sale.id,
+        "shift_id": sale.shift_id,
+        "pay_method": sale.pay_method,
+        "seat": sale.seat,
+        "note": sale.note,
+        "total": sale.total,
+        "cashier": sale.cashier,
+        "sold_at": iso(sale.sold_at),
+        "items": [pos_item_to_dict(i) for i in (items or [])],
     }

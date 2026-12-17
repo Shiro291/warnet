@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from zoneinfo import ZoneInfo
 
 from ..config import settings
-from ..models import Transaction, utcnow
+from ..models import PosSale, Transaction, utcnow
 
 CHART_DAYS_DEFAULT = 14
 CHART_DAYS_MAX = 90
@@ -50,6 +50,11 @@ def _empty_summary() -> dict[str, Any]:
         "by_tier": [],
         "by_pc": [],
         "by_hour": [0] * 24,
+        # counter sales (POS) reported separately, like the EXE's sewa vs F&B split
+        "fnb_amount": 0,
+        "fnb_count": 0,
+        "fnb_tunai": 0,
+        "fnb_qris": 0,
     }
 
 
@@ -94,6 +99,22 @@ async def summarize_range(db: AsyncSession, start_utc: datetime, end_utc: dateti
     summary["by_pc"] = [
         {"pc_id": pc_id, "pc_name": names[pc_id], **v} for pc_id, v in sorted(by_pc.items(), key=lambda kv: -kv[1]["amount"])
     ]
+
+    pos_rows = (
+        await db.execute(
+            select(PosSale.pay_method, PosSale.total).where(
+                PosSale.sold_at >= start_utc, PosSale.sold_at < end_utc
+            )
+        )
+    ).all()
+    for pay, total in pos_rows:
+        summary["fnb_amount"] += total or 0
+        summary["fnb_count"] += 1
+        if pay == "qris":
+            summary["fnb_qris"] += total or 0
+        else:
+            summary["fnb_tunai"] += total or 0
+    summary["grand_total"] = summary["total_amount"] + summary["fnb_amount"]
     return summary
 
 
@@ -121,5 +142,5 @@ async def daily_series(db: AsyncSession, end_day: date, days: int) -> list[dict[
     for offset in range(days - 1, -1, -1):
         day = end_day - timedelta(days=offset)
         s = await summarize_range(db, *day_bounds(day))
-        out.append({"date": day.isoformat(), "amount": s["total_amount"], "transactions": s["transaction_count"]})
+        out.append({"date": day.isoformat(), "amount": s["grand_total"], "transactions": s["transaction_count"] + s["fnb_count"]})
     return out

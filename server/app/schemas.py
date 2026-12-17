@@ -34,12 +34,14 @@ class SessionStartRequest(BaseModel):
     tier_id: int | None = None  # None = free / maintenance session
     minutes: int = Field(ge=1, le=MAX_MINUTES)
     note: str | None = Field(default=None, max_length=255)
+    pay_method: Literal["tunai", "qris"] = "tunai"
 
 
 class ExtendSessionRequest(BaseModel):
     minutes: int = Field(ge=1, le=MAX_MINUTES)
     tier_id: int | None = None  # None = keep the session's tier (free sessions stay free)
     note: str | None = Field(default=None, max_length=255)
+    pay_method: Literal["tunai", "qris"] = "tunai"
 
 
 class EndSessionRequest(BaseModel):
@@ -101,3 +103,61 @@ class TVPairingApproveRequest(BaseModel):
 class PlugActionRequest(BaseModel):
     """Manual smart-plug control from the unit dialog."""
     action: Literal["on", "off"]
+
+
+# ---------- Shift (tutup kas) ----------
+
+class ShiftOpenRequest(BaseModel):
+    kas_awal: int = Field(ge=0, le=1_000_000_000)
+
+
+class ShiftCloseRequest(BaseModel):
+    kas_fisik: int = Field(ge=0, le=1_000_000_000)
+    catatan: str | None = Field(default=None, max_length=500)
+    kas_ditinggal: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    """Money left in the drawer for the next shift; the rest is the setoran deposit."""
+
+
+# ---------- Pengeluaran (expenses) ----------
+
+class ExpenseCreateRequest(BaseModel):
+    kategori: Literal["fnb", "operasional", "sparepart", "utilitas", "gaji", "lainnya"]
+    jumlah: int = Field(ge=1, le=1_000_000_000)
+    keterangan: str | None = Field(default=None, max_length=255)
+    sumber: Literal["laci", "rekening"] = "laci"
+
+
+class ExpenseVoidRequest(BaseModel):
+    alasan: str = Field(min_length=3, max_length=255)
+
+
+# ---------- Products & POS ----------
+
+class ProductCreateRequest(BaseModel):
+    nama: str = Field(min_length=1, max_length=64)
+    harga: int = Field(ge=0, le=1_000_000_000)
+    kategori: str | None = Field(default=None, max_length=48)
+    stok: int | None = Field(default=None, ge=0, le=1_000_000)  # None = not stock-tracked
+    is_active: bool = True
+    sort_order: int = 0
+
+
+class ProductUpdateRequest(BaseModel):
+    nama: str | None = Field(default=None, min_length=1, max_length=64)
+    harga: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    kategori: str | None = Field(default=None, max_length=48)
+    stok: int | None = Field(default=None, ge=0, le=1_000_000)
+    is_active: bool | None = None
+    sort_order: int | None = None
+
+
+class PosSaleItemRequest(BaseModel):
+    product_id: int
+    qty: int = Field(ge=1, le=999)
+
+
+class PosSaleRequest(BaseModel):
+    items: list[PosSaleItemRequest] = Field(min_length=1, max_length=50)
+    pay_method: Literal["tunai", "qris"] = "tunai"
+    seat: str | None = Field(default=None, max_length=64)
+    note: str | None = Field(default=None, max_length=255)

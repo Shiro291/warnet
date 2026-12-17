@@ -93,6 +93,17 @@ hr{border:none;border-top:1px solid var(--line);margin:14px 0}
 .tier-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #182742}
 .tier-row .tag{font-size:11px;color:var(--muted)}
 .muted{color:var(--muted)}.small{font-size:12px}
+.prodgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.prod{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;cursor:pointer;text-align:left}
+.prod:hover{border-color:#33507a}
+.prod b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prod .p-meta{color:var(--muted);font-size:11px;display:flex;justify-content:space-between;margin-top:3px}
+.prod.habis{opacity:.4;cursor:not-allowed}
+.cart-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #182742}
+.cart-row .nm{flex:1}
+.cart-row .qtybox button{width:30px;padding:4px 0;text-align:center}
+.selisih-neg{color:var(--red)}.selisih-pos{color:var(--green)}
+#shift-pill{cursor:pointer}#shift-pill:hover{border-color:#33507a}
 @media(max-width:600px){.kv{grid-template-columns:1fr}.actions button{flex:1}}
 </style>
 </head>
@@ -280,17 +291,20 @@ function renderShell() {
     <span class="pill"><span class="dot" id="conn-dot"></span><span id="conn-txt">connecting</span></span>
     <span class="pill">Server <b>${esc(serverHost())}</b></span>
     <span class="pill">Today <b id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</b> · <span id="today-tx">0</span> sales</span>
+    <span class="pill" id="shift-pill" title="Klik untuk buka/tutup kas">shift…</span>
     <span class="pill">${esc(S.user.username)} · ${esc(S.user.role)}</span>
     <button class="ghost" id="signout">Sign out</button>
   </header>
   <nav>
     <button data-tab="grid" class="active">PC Grid</button>
+    <button data-tab="kasir">Kasir</button>
     <button data-tab="pricing">Pricing</button>
     <button data-tab="ledger">Ledger</button>
     <button data-tab="reports">Reports</button>
     <button data-tab="setup">Setup</button>
   </nav>
   <main id="tab-grid"><div class="grid" id="grid"></div></main>
+  <main id="tab-kasir" hidden></main>
   <main id="tab-pricing" hidden></main>
   <main id="tab-ledger" hidden></main>
   <main id="tab-reports" hidden></main>
@@ -298,12 +312,14 @@ function renderShell() {
   $("#signout").onclick = function () { doLogout(); };
   document.querySelectorAll("nav button").forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
   updateGrid();
+  loadShift();
 }
 
 function switchTab(tab) {
   S.tab = tab;
   document.querySelectorAll("nav button").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
-  ["grid", "pricing", "ledger", "reports", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
+  ["grid", "kasir", "pricing", "ledger", "reports", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
+  if (tab === "kasir") loadKasir();
   if (tab === "pricing") loadPricing();
   if (tab === "ledger") loadLedger();
   if (tab === "reports") loadReports();
@@ -593,6 +609,7 @@ function sessionBlock(p, tiers) {
     </div>
     <div class="filters">
       <div><label>Add minutes</label><input id="addmin" type="number" min="1" max="1440" value="30" style="width:110px"></div>
+      <div><label>Bayar</label><select id="addpay" style="width:100px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
       <button id="dadd" class="primary">Add time</button>
     </div>`;
   }
@@ -613,6 +630,7 @@ function sessionBlock(p, tiers) {
   return `<div class="filters">
     <div><label>Tier</label><select id="newtier" style="width:210px"><option value="">Free / maintenance</option>${opts}</select></div>
     <div><label>Minutes</label><input id="newmin" type="number" min="1" max="1440" value="60" style="width:110px"></div>
+    <div><label>Bayar</label><select id="newpay" style="width:100px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
     <button id="dstart" class="primary">Start session</button>
     <span class="small muted" id="newquote">${p.status === "offline" ? "PC is offline" : ""}</span>
   </div>
@@ -659,8 +677,9 @@ async function startSession(p) {
   }
   if (minutes < 1) return toast("Enter the number of minutes", "err");
   try {
-    const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null }) });
+    const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: ($("#newpay") || {}).value || "tunai" }) });
     toast("Session started on " + p.name + ": " + minutes + " min, " + fmtMoney(r.transaction.amount_paid), "ok");
+    refreshToday(); loadShift();
     closeDialog();
   } catch (e) { toast(e.message, "err"); }
 }
@@ -668,8 +687,9 @@ async function addTime(p) {
   const minutes = +$("#addmin").value || 0;
   if (minutes < 1) return toast("Enter the number of minutes", "err");
   try {
-    const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", body: JSON.stringify({ minutes: minutes }) });
+    const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", body: JSON.stringify({ minutes: minutes, pay_method: ($("#addpay") || {}).value || "tunai" }) });
     toast("Added " + minutes + " min on " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (r.delivered === false ? " — the agent is offline; it will sync on reconnect" : ""), "ok");
+    refreshToday(); loadShift();
     closeDialog();
   } catch (e) { toast(e.message, "err"); }
 }
@@ -818,6 +838,7 @@ async function loadReportBody() {
   try {
     const d = await api("/api/reports/daily" + (day ? "?date=" + day : ""));
     const series = (await api("/api/reports/series?days=14")).days;
+    const shifts = (await api("/api/shifts?limit=10")).shifts;
     const max = Math.max.apply(null, [1].concat(series.map(function (s) { return s.amount; })));
     const bars = series.map(function (s) {
       const dd = new Date(s.date + "T00:00");
@@ -826,19 +847,31 @@ async function loadReportBody() {
     const tbl = function (rows, key, val) { return rows && rows.length ? "<table><tbody>" + rows.map(function (t) { return `<tr><td>${key(t)}</td><td class="num">${val(t)}</td></tr>`; }).join("") + "</tbody></table>" : `<p class="muted small">nothing</p>`; };
     body.innerHTML = `
     <div class="stats">
-      <div class="stat"><div class="v">${fmtMoney(d.total_amount)}</div><div class="k">income ${esc(d.date)}</div></div>
-      <div class="stat"><div class="v">${d.transaction_count}</div><div class="k">transactions</div></div>
-      <div class="stat"><div class="v">${d.session_count}</div><div class="k">sessions started</div></div>
+      <div class="stat"><div class="v">${fmtMoney(d.grand_total)}</div><div class="k">total omzet ${esc(d.date)}</div></div>
+      <div class="stat"><div class="v">${fmtMoney(d.total_amount)}</div><div class="k">sewa (${d.session_count} sesi)</div></div>
+      <div class="stat"><div class="v">${fmtMoney(d.fnb_amount)}</div><div class="k">F&B (${d.fnb_count} struk)</div></div>
       <div class="stat"><div class="v">${Math.floor(d.minutes_sold / 60)}h ${d.minutes_sold % 60}m</div><div class="k">time sold</div></div>
     </div>
-    <div class="bars-title"><span>last 14 days (${esc(S.meta.timezone)})</span><span>peak ${fmtMoney(max)}</span></div>
+    <div class="bars-title"><span>last 14 days, sewa + F&B (${esc(S.meta.timezone)})</span><span>peak ${fmtMoney(max)}</span></div>
     <div class="bars-wrap"><div class="bars">${bars}</div></div>
     <hr>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
       <div><h3>By tier</h3>${tbl(d.by_tier, function (t) { return esc(t.tier); }, function (t) { return fmtMoney(t.amount) + " · " + t.count + "×"; })}</div>
       <div><h3>By PC</h3>${tbl(d.by_pc, function (t) { return esc(t.pc_name); }, function (t) { return fmtMoney(t.amount) + " · " + t.count + "×"; })}</div>
       <div><h3>By hour</h3>${tbl(d.by_hour.map(function (v, h) { return { h: h, v: v }; }).filter(function (x) { return x.v > 0; }), function (t) { return String(t.h).padStart(2, "0") + ":00"; }, function (t) { return fmtMoney(t.v); })}</div>
-    </div>`;
+    </div>
+    <hr>
+    <h3 style="margin-top:0">Riwayat shift (tutup kas)</h3>
+    ${shifts.length ? `<table><thead><tr><th>Shift</th><th>Buka → tutup</th><th>Kasir</th><th class="num">Sewa</th><th class="num">F&B</th><th class="num">Pengeluaran</th><th class="num">Selisih</th><th></th></tr></thead>
+    <tbody>${shifts.map(function (s) {
+      return `<tr><td><b>#${s.id}</b>${s.status === "buka" ? ' <span class="badge available">buka</span>' : ""}</td>
+        <td>${localStamp(s.opened_at)} → ${s.closed_at ? localStamp(s.closed_at) : "—"}</td>
+        <td>${esc(s.closed_by || s.opened_by || "—")}</td>
+        <td class="num">${fmtMoney(s.sewa)}</td><td class="num">${fmtMoney(s.fnb)}</td>
+        <td class="num">${fmtMoney(s.pengeluaran)}</td>
+        <td class="num ${s.selisih === null || s.selisih === undefined ? "" : s.selisih === 0 ? "selisih-pos" : "selisih-neg"}">${s.selisih === null || s.selisih === undefined ? "—" : fmtMoney(s.selisih)}</td>
+        <td><a href="${esc(apiUrl("/api/shifts/" + s.id + "/struk?token=" + encodeURIComponent(S.token)))}" target="_blank">struk</a></td></tr>`;
+    }).join("")}</tbody></table>` : `<p class="muted small">Belum ada shift — buka shift dari header dashboard.</p>`}`;
   } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
@@ -920,6 +953,317 @@ async function downloadAgentSetup(base) {
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
     toast("warnet-agent-setup.zip downloaded — extract it on a gaming PC and double-click SETUP-AGENT.bat", "ok", 9000);
   } catch (e) { toast("Download failed: " + e.message, "err", 9000); }
+}
+
+/* ---------- shift (tutup kas) ---------- */
+async function loadShift() {
+  const pill = $("#shift-pill"); if (!pill) return;
+  try {
+    const r = await api("/api/shifts/active");
+    S.shift = r.shift;
+    if (!r.shift) pill.innerHTML = '<span class="dot warn"></span>Kas: tutup — klik untuk <b>buka shift</b>';
+    else {
+      const b = r.shift;
+      pill.innerHTML = '<span class="dot ok"></span>Shift #' + b.id + ' · seharusnya <b>' + fmtMoney(b.kas_seharusnya) + "</b> — klik untuk <b>tutup kas</b>";
+    }
+    pill.onclick = function () { S.shift ? tutupKasModal() : bukaShiftModal(); };
+    if (S.tab === "kasir") renderKasirShift();
+  } catch (e) { /* pill keeps its default text */ }
+}
+
+function bukaShiftModal() {
+  const d = document.createElement("div"); d.className = "back";
+  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+    <h2>Buka shift<button class="close" id="sclose">✕</button></h2>
+    <p class="muted small" style="margin:6px 0 0">Catat uang yang ada di laci sekarang. Semua penjualan sewa & F&B setelah ini dihitung ke shift ini.</p>
+    <label>Uang awal di laci (kas awal)</label>
+    <input id="skas" type="number" min="0" value="0" style="font-size:18px">
+    <div class="actions"><button class="primary" id="sgo">Buka shift</button><button class="ghost" id="scancel">Batal</button></div>
+    <div class="err" id="serr"></div>
+  </div>`;
+  d.onclick = function (e) { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  $("#sclose").onclick = $("#scancel").onclick = function () { d.remove(); };
+  $("#skas").focus();
+  $("#sgo").onclick = async function () {
+    try {
+      await api("/api/shifts", { method: "POST", body: JSON.stringify({ kas_awal: +$("#skas").value || 0 }) });
+      toast("Shift dibuka", "ok"); d.remove(); loadShift();
+    } catch (e) { $("#serr").textContent = e.message; }
+  };
+}
+
+function shiftRows(r) {
+  const sewa = r.sewa_tunai + r.sewa_qris, fnb = r.fnb_tunai + r.fnb_qris;
+  const keluar = r.pengeluaran_laci + r.pengeluaran_rekening;
+  return `<dl class="kv">
+    <dt>Sewa (${r.sewa_count} sesi, ${r.sewa_minutes} menit)</dt><dd>${fmtMoney(sewa)}</dd>
+    <dt>F&B (${r.fnb_count} struk)</dt><dd>${fmtMoney(fnb)}</dd>
+    <dt>QRIS (tidak di laci)</dt><dd>${fmtMoney(r.sewa_qris + r.fnb_qris)}</dd>
+    <dt>Pengeluaran</dt><dd>${fmtMoney(keluar)}</dd>
+    <dt>Kas awal</dt><dd>${fmtMoney(r.kas_awal)}</dd>
+    <dt class="small" style="align-self:center">− pengeluaran laci</dt><dd class="small">${fmtMoney(r.pengeluaran_laci)}</dd>
+    <dt><b>Seharusnya di laci</b></dt><dd><b>${fmtMoney(r.kas_seharusnya)}</b></dd>
+  </dl>`;
+}
+
+function tutupKasModal() {
+  const r = S.shift;
+  const d = document.createElement("div"); d.className = "back";
+  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+    <h2>Tutup kas — Shift #${r.id}<button class="close" id="tclose">✕</button></h2>
+    ${shiftRows(r)}
+    <label>Uang fisik dihitung di laci</label>
+    <input id="tfisik" type="number" min="0" value="${r.kas_seharusnya}" style="font-size:18px">
+    <label>Selisih</label>
+    <div class="big" id="tselisih" style="font-size:20px;font-weight:700">—</div>
+    <label>Ditinggal di laci untuk shift berikutnya (opsional)</label>
+    <input id="tdit" type="number" min="0" value="0">
+    <label>Keterangan (wajib kalau ada selisih)</label>
+    <input id="tnote" placeholder="mis. kembalian kurang, pelanggan bayar pas…">
+    <div class="actions"><button class="primary" id="tgo">Tutup shift</button><button class="ghost" id="tcancel">Batal</button></div>
+    <div class="err" id="terr"></div>
+  </div>`;
+  d.onclick = function (e) { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  $("#tclose").onclick = $("#tcancel").onclick = function () { d.remove(); };
+  const upd = function () {
+    const fisik = +$("#tfisik").value || 0, sel = fisik - r.kas_seharusnya;
+    const el = $("#tselisih");
+    el.textContent = sel === 0 ? "PAS — tidak ada selisih" : (sel > 0 ? "Lebih " : "Kurang ") + fmtMoney(Math.abs(sel));
+    el.className = "big " + (sel < 0 ? "selisih-neg" : sel > 0 ? "selisih-pos" : "");
+  };
+  $("#tfisik").oninput = upd; upd();
+  $("#tgo").onclick = async function () {
+    try {
+      const out = await api("/api/shifts/" + r.id + "/tutup", { method: "POST", body: JSON.stringify({
+        kas_fisik: +$("#tfisik").value || 0, catatan: $("#tnote").value || null, kas_ditinggal: +$("#tdit").value || 0 }) });
+      d.remove(); loadShift(); refreshToday();
+      laporanModal(out);
+    } catch (e) { $("#terr").textContent = e.message; }
+  };
+}
+
+function laporanModal(r) {
+  const d = document.createElement("div"); d.className = "back";
+  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+    <h2>Laporan tutup kas — Shift #${r.id}<button class="close" id="lclose">✕</button></h2>
+    ${shiftRows(r)}
+    <dl class="kv">
+      <dt>Fisik dihitung</dt><dd>${fmtMoney(r.kas_fisik)}</dd>
+      <dt>Selisih</dt><dd class="${r.selisih < 0 ? "selisih-neg" : r.selisih > 0 ? "selisih-pos" : ""}">${fmtMoney(r.selisih)}${r.selisih !== 0 ? " — " + esc(r.catatan || "") : ""}</dd>
+      <dt>Ditinggal / Setoran</dt><dd>${fmtMoney(r.kas_ditinggal || 0)} / <b>${fmtMoney(r.setoran || 0)}</b></dd>
+    </dl>
+    <div class="actions">
+      <button class="primary" id="lwa">Salin teks WhatsApp</button>
+      <button id="lprint">Buka struk (print)</button>
+    </div>
+  </div>`;
+  d.onclick = function (e) { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  $("#lclose").onclick = function () { d.remove(); };
+  $("#lwa").onclick = function () {
+    if (navigator.clipboard) navigator.clipboard.writeText(r.wa_text).then(function () { toast("Teks laporan tersalin — tinggal tempel di WhatsApp", "ok", 6000); });
+  };
+  $("#lprint").onclick = function () {
+    window.open(apiUrl("/api/shifts/" + r.id + "/struk?token=" + encodeURIComponent(S.token)), "_blank");
+  };
+}
+
+/* ---------- kasir: F&B POS + pengeluaran ---------- */
+let CART = [];   // {id, nama, harga, qty}
+
+async function loadKasir() {
+  const el = $("#tab-kasir"); if (!el) return;
+  el.innerHTML = `<h2 style="margin-top:0">Kasir</h2><div class="empty">Loading…</div>`;
+  await loadShift();
+  let products = [], sales = [], expenses = [];
+  const admin = S.user && S.user.role === "admin";
+  try {
+    products = (await api("/api/products")).products;
+    sales = (await api("/api/pos/sales?limit=8")).sales;
+    expenses = (await api("/api/expenses?limit=8")).expenses;
+  } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  CART = [];
+  el.innerHTML = `
+  <div id="kasir-shift"></div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px">
+    <div>
+      <h3 style="margin:0 0 8px">Jual F&B / item</h3>
+      <div class="prodgrid" id="prodgrid">${products.length ? products.map(function (p) {
+        const habis = p.stok !== null && p.stok <= 0;
+        return `<button class="prod ${habis ? "habis" : ""}" data-id="${p.id}" ${habis ? "disabled" : ""}>
+          <b>${esc(p.nama)}</b>
+          <span class="p-meta"><span>${fmtMoney(p.harga)}</span><span>${p.stok === null ? "" : "stok " + p.stok}</span></span>
+        </button>`;
+      }).join("") : `<div class="empty" style="grid-column:1/-1;padding:24px 10px">Belum ada produk. ${admin ? "Tambahkan di bawah (Kelola produk)." : "Minta admin menambahkan produk."}</div>`}</div>
+      <div id="cart" style="margin-top:12px"></div>
+    </div>
+    <div>
+      <h3 style="margin:0 0 8px">Pengeluaran</h3>
+      <div class="filters" style="align-items:flex-end">
+        <div><label>Kategori</label><select id="xkat" style="width:170px">
+          ${["fnb", "operasional", "sparepart", "utilitas", "gaji", "lainnya"].map(function (k) {
+            return `<option value="${k}">${({ fnb: "F&B / Dapur", operasional: "Operasional", sparepart: "Sparepart & Perbaikan", utilitas: "Listrik, Air & Internet", gaji: "Gaji & Bonus", lainnya: "Lainnya" })[k]}</option>`;
+          }).join("")}</select></div>
+        <div><label>Jumlah</label><input id="xjml" type="number" min="1" value="" placeholder="0" style="width:110px"></div>
+        <div><label>Sumber</label><select id="xsum" style="width:120px"><option value="laci">Kas laci</option><option value="rekening">Transfer</option></select></div>
+      </div>
+      <label>Keterangan</label><input id="xket" placeholder="mis. belanja galon 2">
+      <div class="actions"><button class="primary" id="xgo">Catat pengeluaran</button></div>
+      <div id="xlist"></div>
+      ${admin ? `<hr><details><summary class="muted" style="cursor:pointer">Kelola produk (admin)</summary>
+        <div class="filters" style="align-items:flex-end;margin-top:10px">
+          <div><label>Nama</label><input id="np-nama" style="width:150px"></div>
+          <div><label>Harga</label><input id="np-harga" type="number" min="0" value="5000" style="width:100px"></div>
+          <div><label>Stok (kosong = tak dilacak)</label><input id="np-stok" type="number" min="0" placeholder="∞" style="width:110px"></div>
+          <button class="primary" id="np-go">Tambah produk</button>
+        </div>
+        <div id="np-list" style="margin-top:10px"></div>
+      </details>` : ""}
+    </div>
+  </div>
+  <hr><h3 style="margin:0 0 8px">Penjualan F&B terakhir</h3><div id="poslist"></div>`;
+  renderKasirShift();
+  renderCart(); renderXlist(expenses); renderPoslist(sales);
+  el.querySelectorAll(".prod[data-id]").forEach(function (b) {
+    b.onclick = function () {
+      const p = products.find(function (x) { return x.id === +b.dataset.id; });
+      const line = CART.find(function (l) { return l.id === p.id; });
+      if (line) line.qty += 1; else CART.push({ id: p.id, nama: p.nama, harga: p.harga, qty: 1 });
+      renderCart();
+    };
+  });
+  $("#xgo").onclick = async function () {
+    const jumlah = +$("#xjml").value || 0;
+    if (jumlah < 1) return toast("Isi jumlah pengeluaran", "err");
+    try {
+      await api("/api/expenses", { method: "POST", body: JSON.stringify({
+        kategori: $("#xkat").value, jumlah: jumlah, keterangan: $("#xket").value || null, sumber: $("#xsum").value }) });
+      toast("Pengeluaran dicatat", "ok"); loadShift();
+      loadKasir();
+    } catch (e) { toast(e.message, "err"); }
+  };
+  const npgo = $("#np-go");
+  if (npgo) {
+    renderNpList(products);
+    npgo.onclick = async function () {
+      const nama = $("#np-nama").value.trim();
+      if (!nama) return toast("Isi nama produk", "err");
+      const stokRaw = $("#np-stok").value;
+      try {
+        await api("/api/products", { method: "POST", body: JSON.stringify({
+          nama: nama, harga: +$("#np-harga").value || 0, stok: stokRaw === "" ? null : +stokRaw }) });
+        toast("Produk ditambahkan", "ok"); loadKasir();
+      } catch (e) { toast(e.message, "err"); }
+    };
+  }
+}
+
+function renderKasirShift() {
+  const box = $("#kasir-shift"); if (!box) return;
+  if (!S.shift) { box.innerHTML = `<div class="warnbox">Shift belum buka: penjualan tetap tercatat, tapi tidak masuk hitungan tutup kas. <a href="#" id="ks-open">Buka shift sekarang</a>.</div>`; const a = $("#ks-open"); if (a) a.onclick = function (e) { e.preventDefault(); bukaShiftModal(); }; return; }
+  const r = S.shift;
+  box.innerHTML = `<div class="stats">
+    <div class="stat"><div class="v">${fmtMoney(r.kas_seharusnya)}</div><div class="k">seharusnya di laci (shift #${r.id})</div></div>
+    <div class="stat"><div class="v">${fmtMoney(r.sewa_tunai + r.sewa_qris)}</div><div class="k">sewa (${r.sewa_count} sesi)</div></div>
+    <div class="stat"><div class="v">${fmtMoney(r.fnb_tunai + r.fnb_qris)}</div><div class="k">F&B (${r.fnb_count} struk)</div></div>
+    <div class="stat"><div class="v">${fmtMoney(r.pengeluaran_laci + r.pengeluaran_rekening)}</div><div class="k">pengeluaran</div></div>
+  </div>`;
+}
+
+function renderCart() {
+  const box = $("#cart"); if (!box) return;
+  if (!CART.length) { box.innerHTML = `<p class="muted small" style="margin:6px 0">Klik produk di atas untuk menambah ke keranjang.</p>`; return; }
+  const total = CART.reduce(function (a, l) { return a + l.harga * l.qty; }, 0);
+  box.innerHTML = `<table><tbody>${CART.map(function (l, i) {
+    return `<tr><td><b>${esc(l.nama)}</b></td>
+      <td class="qtybox" style="text-align:right;white-space:nowrap">
+        <button data-dec="${i}">−</button> <b>${l.qty}</b> <button data-inc="${i}">+</button>
+      </td>
+      <td class="num">${fmtMoney(l.harga * l.qty)}</td></tr>`;
+  }).join("")}</tbody></table>
+  <div class="filters" style="margin-top:10px;align-items:flex-end">
+    <div><label>Bayar</label><select id="cpay" style="width:110px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
+    <div style="flex:1;min-width:150px"><label>Untuk unit (opsional)</label><input id="cseat" placeholder="mis. PS 03"></div>
+    <button class="primary" id="cgo" style="font-size:15px">Jual — ${fmtMoney(total)}</button>
+  </div>`;
+  box.querySelectorAll("[data-inc]").forEach(function (b) { b.onclick = function () { CART[+b.dataset.inc].qty += 1; renderCart(); }; });
+  box.querySelectorAll("[data-dec]").forEach(function (b) {
+    b.onclick = function () { const i = +b.dataset.dec; CART[i].qty -= 1; if (CART[i].qty <= 0) CART.splice(i, 1); renderCart(); };
+  });
+  $("#cgo").onclick = async function () {
+    try {
+      await api("/api/pos/sale", { method: "POST", body: JSON.stringify({
+        items: CART.map(function (l) { return { product_id: l.id, qty: l.qty }; }),
+        pay_method: $("#cpay").value, seat: $("#cseat").value || null }) });
+      toast("Penjualan F&B dicatat", "ok");
+      refreshToday(); loadShift(); loadKasir();
+    } catch (e) { toast(e.message, "err"); }
+  };
+}
+
+function renderXlist(expenses) {
+  const box = $("#xlist"); if (!box) return;
+  const admin = S.user && S.user.role === "admin";
+  box.innerHTML = expenses.length ? `<table><tbody>${expenses.map(function (x) {
+    return `<tr ${x.status === "batal" ? 'style="opacity:.5"' : ""}>
+      <td>${esc(x.kategori_label)}${x.sumber === "rekening" ? ' <span class="badge offline">transfer</span>' : ""}<div class="muted small">${esc(x.keterangan || "")}${x.alasan_batal ? " · batal: " + esc(x.alasan_batal) : ""}</div></td>
+      <td class="num">${fmtMoney(x.jumlah)}</td>
+      ${admin && x.status === "aktif" ? `<td><button class="ghost small" data-batal="${x.id}">batal</button></td>` : "<td></td>"}
+    </tr>`;
+  }).join("")}</tbody></table>` : `<p class="muted small">Belum ada pengeluaran.</p>`;
+  box.querySelectorAll("[data-batal]").forEach(function (b) {
+    b.onclick = async function () {
+      const alasan = prompt("Alasan pembatalan (diarsipkan, tidak hilang dari buku):");
+      if (!alasan) return;
+      try { await api("/api/expenses/" + b.dataset.batal + "/batal", { method: "POST", body: JSON.stringify({ alasan: alasan }) }); toast("Pengeluaran dibatalkan", "ok"); loadShift(); loadKasir(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
+}
+
+function renderPoslist(sales) {
+  const box = $("#poslist"); if (!box) return;
+  box.innerHTML = sales.length ? `<table><thead><tr><th>Waktu</th><th>Item</th><th class="num">Total</th><th>Bayar</th></tr></thead><tbody>${sales.map(function (s) {
+    return `<tr><td>${localStamp(s.sold_at)}${s.seat ? `<div class="muted small">${esc(s.seat)}</div>` : ""}</td>
+      <td>${s.items.map(function (i) { return esc(i.nama) + " ×" + i.qty; }).join(", ")}</td>
+      <td class="num">${fmtMoney(s.total)}</td><td>${s.pay_method === "qris" ? "QRIS" : "Tunai"}</td></tr>`;
+  }).join("")}</tbody></table>` : `<p class="muted small">Belum ada penjualan F&B.</p>`;
+}
+
+function renderNpList(products) {
+  const box = $("#np-list"); if (!box) return;
+  box.innerHTML = products.length ? `<table><tbody>${products.map(function (p) {
+    return `<tr><td><b>${esc(p.nama)}</b>${p.is_active ? "" : ' <span class="badge offline">off</span>'}<div class="muted small">${esc(p.kategori || "")}</div></td>
+      <td class="num">${fmtMoney(p.harga)}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <input class="np-stok" data-id="${p.id}" type="number" min="0" value="${p.stok === null ? "" : p.stok}" placeholder="∞" style="width:70px;display:inline-block">
+        <button class="ghost small" data-stok="${p.id}">stok</button>
+        ${p.is_active ? `<button class="danger small" data-off="${p.id}">hapus</button>` : `<button class="ghost small" data-on="${p.id}">aktifkan</button>`}
+      </td></tr>`;
+  }).join("")}</tbody></table>` : "";
+  box.querySelectorAll("[data-stok]").forEach(function (b) {
+    b.onclick = async function () {
+      const input = box.querySelector('.np-stok[data-id="' + b.dataset.stok + '"]');
+      const val = input.value;
+      try { await api("/api/products/" + b.dataset.stok, { method: "PATCH", body: JSON.stringify({ stok: val === "" ? null : +val }) }); toast("Stok disimpan", "ok"); loadKasir(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
+  box.querySelectorAll("[data-off]").forEach(function (b) {
+    b.onclick = async function () {
+      if (!confirm("Hapus produk dari menu? Riwayat penjualan tetap aman.")) return;
+      try { await api("/api/products/" + b.dataset.off, { method: "DELETE" }); toast("Produk dihapus dari menu", "ok"); loadKasir(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
+  box.querySelectorAll("[data-on]").forEach(function (b) {
+    b.onclick = async function () {
+      try { await api("/api/products/" + b.dataset.on, { method: "PATCH", body: JSON.stringify({ is_active: true }) }); loadKasir(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
 }
 
 boot();

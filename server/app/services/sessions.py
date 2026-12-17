@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..errors import AppError
 from ..models import (
+    PAY_TUNAI,
     SESSION_ACTIVE,
     SESSION_ENDED,
     STATUS_IN_USE,
@@ -21,6 +22,7 @@ from ..serializers import pc_to_dict, session_to_dict, transaction_to_dict
 from . import pcs as pc_service
 from . import plugs as plug_service
 from . import pricing
+from . import shifts as shift_service
 
 log = logging.getLogger("warnet.sessions")
 
@@ -38,6 +40,8 @@ def _new_transaction(
     amount: int,
     note: str | None,
     user: User | None,
+    shift_id: int | None = None,
+    pay_method: str = PAY_TUNAI,
 ) -> Transaction:
     return Transaction(
         pc_id=pc.id,
@@ -50,6 +54,8 @@ def _new_transaction(
         end_time=end_time,
         duration_minutes=minutes,
         amount_paid=amount,
+        pay_method=pay_method,
+        shift_id=shift_id,
         sold_at=utcnow(),
         cashier=user.username if user else None,
         note=note,
@@ -67,7 +73,8 @@ def _finish(session: Session, pc: PC, now: datetime, reason: str, ended_at: date
 
 
 async def start_session(
-    db: AsyncSession, pc_id: int, tier_id: int | None, minutes: int, note: str | None, user: User
+    db: AsyncSession, pc_id: int, tier_id: int | None, minutes: int, note: str | None, user: User,
+    pay_method: str = PAY_TUNAI,
 ) -> dict:
     """Sell `minutes` on a unit, unlock it (agent units only) and write the ledger row.
 
@@ -92,6 +99,7 @@ async def start_session(
     kind = "sale" if tier else "free"
     amount = pricing.compute_price(price_per_hour, minutes)
     expires_at = now + timedelta(minutes=minutes)
+    shift = await shift_service.get_active_shift(db)
 
     session = Session(
         pc_id=pc.id,
@@ -110,6 +118,7 @@ async def start_session(
     transaction = _new_transaction(
         session=session, pc=pc, kind=kind, tier_name=tier_name, price_per_hour=price_per_hour,
         start_time=now, end_time=expires_at, minutes=minutes, amount=amount, note=note, user=user,
+        shift_id=shift.id if shift else None, pay_method=pay_method,
     )
     db.add(transaction)
     await db.flush()
@@ -168,7 +177,8 @@ async def start_session(
 
 
 async def extend_session(
-    db: AsyncSession, session_id: int, minutes: int, tier_id: int | None, note: str | None, user: User
+    db: AsyncSession, session_id: int, minutes: int, tier_id: int | None, note: str | None, user: User,
+    pay_method: str = PAY_TUNAI,
 ) -> dict:
     """Add time to the running session; the new expiry is pushed to the agent."""
     minutes = pricing.validate_minutes(minutes)
@@ -187,9 +197,11 @@ async def extend_session(
     session.expires_at = old_expiry + timedelta(minutes=minutes)
     session.minutes_added += minutes
     session.total_paid += amount
+    shift = await shift_service.get_active_shift(db)
     transaction = _new_transaction(
         session=session, pc=pc, kind="add_time", tier_name=tier_name, price_per_hour=price_per_hour,
         start_time=old_expiry, end_time=session.expires_at, minutes=minutes, amount=amount, note=note, user=user,
+        shift_id=shift.id if shift else None, pay_method=pay_method,
     )
     db.add(transaction)
     await db.flush()

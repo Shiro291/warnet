@@ -33,6 +33,29 @@ DEVICE_TYPES = (DEVICE_TYPE_PC, DEVICE_TYPE_PS, DEVICE_TYPE_TV)
 SESSION_ACTIVE = "active"
 SESSION_ENDED = "ended"
 
+# Shift (tutup kas) lifecycle
+SHIFT_OPEN = "buka"
+SHIFT_CLOSED = "tutup"
+
+# Payment methods: only tunai enters the drawer (kas laci); QRIS lands elsewhere.
+PAY_TUNAI = "tunai"
+PAY_QRIS = "qris"
+PAY_METHODS = (PAY_TUNAI, PAY_QRIS)
+
+# Pengeluaran (expenses) — same categories the Delta Billing HuB cash-closing uses.
+EXPENSE_CATEGORIES = ("fnb", "operasional", "sparepart", "utilitas", "gaji", "lainnya")
+EXPENSE_LABELS = {
+    "fnb": "F&B / Dapur",
+    "operasional": "Operasional",
+    "sparepart": "Sparepart & Perbaikan",
+    "utilitas": "Listrik, Air & Internet",
+    "gaji": "Gaji & Bonus",
+    "lainnya": "Lainnya",
+}
+EXPENSE_LACI = "laci"
+EXPENSE_REKENING = "rekening"
+EXPENSE_SOURCES = (EXPENSE_LACI, EXPENSE_REKENING)
+
 # Pricing tiers
 DEFAULT_TIERS = (
     ("Standard", 5000),
@@ -135,6 +158,12 @@ class Transaction(Base):
     end_time: Mapped[datetime | None] = mapped_column(DateTime)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     amount_paid: Mapped[int] = mapped_column(Integer, nullable=False)
+    pay_method: Mapped[str] = mapped_column(String(8), default=PAY_TUNAI, nullable=False)
+    """tunai = money in the drawer (kas laci); qris = paid to the owner's account."""
+    shift_id: Mapped[int | None] = mapped_column(
+        ForeignKey("shifts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    """Shift that was open when the sale happened — the tutup kas report keys off it."""
     sold_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
     cashier: Mapped[str | None] = mapped_column(String(64))
     note: Mapped[str | None] = mapped_column(String(255))
@@ -224,3 +253,117 @@ class PCEvent(Base):
     event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
     detail: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class Shift(Base):
+    """One cashier drawer: opened with ``kas_awal`` cash, closed with the counted cash.
+
+    ``kas_seharusnya`` = kas_awal + cash rentals + cash F&B - drawer expenses
+    (kas laci).  A non-zero ``selisih`` (fisik - seharusnya) requires a ``catatan``,
+    and money left in the drawer for the next shift is ``kas_ditinggal`` — the rest
+    is the ``setoran`` deposit.  Sales/expenses carry ``shift_id`` so the tutup kas
+    report always counts exactly what happened inside the shift, even across
+    midnight (the report flags that as "shift lintas hari").
+    """
+
+    __tablename__ = "shifts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    opened_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    kas_awal: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(8), default=SHIFT_OPEN, nullable=False, index=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    kas_fisik: Mapped[int | None] = mapped_column(Integer)
+    kas_seharusnya: Mapped[int | None] = mapped_column(Integer)
+    selisih: Mapped[int | None] = mapped_column(Integer)
+    kas_ditinggal: Mapped[int | None] = mapped_column(Integer)
+    setoran: Mapped[int | None] = mapped_column(Integer)
+    catatan: Mapped[str | None] = mapped_column(Text)
+    closed_by: Mapped[str | None] = mapped_column(String(64))
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Shift #{self.id} {self.status}>"
+
+
+class Expense(Base):
+    """Money out of the drawer/rekening during a shift (pengeluaran).
+
+    ``status`` 'batal' rows stay in the ledger (voided with ``alasan_batal``) and no
+    longer count towards kas_seharusnya.
+    """
+
+    __tablename__ = "expenses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"), index=True)
+    kategori: Mapped[str] = mapped_column(String(16), nullable=False)
+    jumlah: Mapped[int] = mapped_column(Integer, nullable=False)
+    keterangan: Mapped[str | None] = mapped_column(String(255))
+    sumber: Mapped[str] = mapped_column(String(16), default=EXPENSE_LACI, nullable=False)
+    status: Mapped[str] = mapped_column(String(8), default="aktif", nullable=False, index=True)
+    alasan_batal: Mapped[str | None] = mapped_column(String(255))
+    created_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Expense #{self.id} {self.kategori} {self.jumlah}>"
+
+
+class Product(TimestampMixin, Base):
+    """Something the cashier sells besides time (minuman, makanan, aksesoris).
+
+    ``stok`` NULL = not stock-tracked (unlimited); otherwise the POS refuses to sell
+    more than what is left.
+    """
+
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nama: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    kategori: Mapped[str | None] = mapped_column(String(48))
+    harga: Mapped[int] = mapped_column(Integer, nullable=False)
+    stok: Mapped[int | None] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Product {self.nama} {self.harga}>"
+
+
+class PosSale(TimestampMixin, Base):
+    """One F&B / item sale at the counter (paid immediately, not added to a seat's bill)."""
+
+    __tablename__ = "pos_sales"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"), index=True)
+    pay_method: Mapped[str] = mapped_column(String(8), default=PAY_TUNAI, nullable=False)
+    seat: Mapped[str | None] = mapped_column(String(64))
+    """Optional label ("PS 03") when the customer charged it to a seat."""
+    note: Mapped[str | None] = mapped_column(String(255))
+    total: Mapped[int] = mapped_column(Integer, nullable=False)
+    cashier: Mapped[str | None] = mapped_column(String(64))
+    sold_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    items: Mapped[list["PosSaleItem"]] = relationship(
+        back_populates="sale", cascade="all, delete-orphan", lazy="raise"
+    )
+
+
+class PosSaleItem(Base):
+    """One line of a POS sale; nama/harga are snapshots so old receipts never change."""
+
+    __tablename__ = "pos_sale_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sale_id: Mapped[int] = mapped_column(
+        ForeignKey("pos_sales.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))
+    nama: Mapped[str] = mapped_column(String(64), nullable=False)
+    harga: Mapped[int] = mapped_column(Integer, nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    sale: Mapped["PosSale"] = relationship(back_populates="items", lazy="raise")

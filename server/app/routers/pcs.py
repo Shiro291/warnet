@@ -215,7 +215,9 @@ async def start_session(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    return await session_service.start_session(db, pc_id, payload.tier_id, payload.minutes, payload.note, user)
+    return await session_service.start_session(
+        db, pc_id, payload.tier_id, payload.minutes, payload.note, user, payload.pay_method
+    )
 
 
 @router.post("/{pc_id}/lock")

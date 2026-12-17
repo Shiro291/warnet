@@ -223,12 +223,14 @@ async def _reset_database() -> None:
     from sqlalchemy import delete, text
 
     from app.database import SessionLocal
-    from app.models import DEFAULT_TIERS, PC, PCEvent, Pricing, Session, Transaction, TVPairing
+    from app.models import (
+        DEFAULT_TIERS, PC, PCEvent, Expense, PosSale, PosSaleItem, Pricing, Product, Session, Shift, TVPairing, Transaction,
+    )
 
     async with SessionLocal() as db:
         # pcs.current_session_id points back at sessions, so clear it before deleting sessions
         await db.execute(text("UPDATE pcs SET current_session_id = NULL"))
-        for table in (Transaction, PCEvent, Session, PC, Pricing, TVPairing):
+        for table in (Transaction, PCEvent, PosSaleItem, PosSale, Expense, Shift, Session, PC, Pricing, TVPairing, Product):
             await db.execute(delete(table))
         for order, (name, price) in enumerate(DEFAULT_TIERS):
             db.add(Pricing(tier_name=name, price_per_hour=price, sort_order=order))

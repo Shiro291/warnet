@@ -82,6 +82,13 @@ async def init_db() -> str | None:
                 sync_conn.execute(text("ALTER TABLE pcs ADD COLUMN tv_token VARCHAR(64)"))
             if "plug_url" not in existing:
                 sync_conn.execute(text("ALTER TABLE pcs ADD COLUMN plug_url VARCHAR(255)"))
+            # shifts / POS (v2): ledger rows learn which shift they belong to and how they were paid
+            if "transactions" in inspector.get_table_names():
+                tx_cols = {c["name"] for c in inspector.get_columns("transactions")}
+                if "shift_id" not in tx_cols:
+                    sync_conn.execute(text("ALTER TABLE transactions ADD COLUMN shift_id INTEGER"))
+                if "pay_method" not in tx_cols:
+                    sync_conn.execute(text("ALTER TABLE transactions ADD COLUMN pay_method VARCHAR(8) NOT NULL DEFAULT 'tunai'"))
 
         await conn.run_sync(_add_missing_columns)
 
