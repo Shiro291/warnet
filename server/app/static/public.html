@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warnet Portal</title>
+<style>
+:root{--bg:#090f1a;--panel:#111a2c;--panel2:#17233b;--line:#23324d;--text:#f1f5f9;--muted:#94a3b8;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--blue:#3b82f6}
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:16px}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.top h1{margin:0;font-size:18px}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
+.nav a{color:var(--text);text-decoration:none;background:var(--panel2);border:1px solid var(--line);padding:6px 12px;border-radius:8px;font-size:13px}
+.nav a.active{background:#166534;border-color:#22c55e}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.unit{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:10px;padding:12px}
+.unit.available{border-left-color:var(--green)}.unit.in_use{border-left-color:var(--blue)}.unit.offline{opacity:.55}
+.unit b{display:block;font-size:15px}
+.unit .st{font-size:12px;color:var(--muted);margin-top:4px}
+.ticker{background:#0d1729;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:14px;color:#fcd34d;font-size:13px}
+label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+input,select,textarea{width:100%;background:#0d1729;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:10px;font:inherit}
+button{background:#166534;border:1px solid #22c55e;color:#fff;border-radius:8px;padding:10px 16px;font:inherit;cursor:pointer;margin-top:12px;width:100%}
+button.sec{background:var(--panel2);border-color:var(--line)}
+.msg{margin-top:10px;padding:10px;border-radius:8px;background:#16233a;font-size:13px}
+.match{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+@media print{.nav,button{display:none!important}body{background:#fff;color:#000}.card{border:1px solid #000}}
+</style>
+</head>
+<body>
+<div class="wrap" id="root"><div class="card">Memuat...</div></div>
+<script>
+"use strict";
+const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const BUILD_API_BASE = "";
+const _q = new URLSearchParams(location.search);
+if (_q.has("server")) localStorage.setItem("warnet_server", _q.get("server").replace(/\/+$/, ""));
+const API_BASE = (localStorage.getItem("warnet_server") || BUILD_API_BASE || "").replace(/\/+$/, "");
+const apiFetch = (p, opts) => fetch(API_BASE + p, opts);
+const fmt = s => { const m = Math.floor(s/60), h = Math.floor(m/60); return h ? `${h}j ${m%60}m` : `${m}m`; };
+const rp = n => "Rp" + Number(n||0).toLocaleString("id-ID");
+const path = location.pathname;
+
+function header(title, active){
+  return `<div class="top"><h1>${esc(title)}</h1><div class="nav">
+    <a href="/billboard" class="${active==='billboard'?'active':''}">Billboard</a>
+    <a href="/booking" class="${active==='booking'?'active':''}">Booking & Antrean</a>
+    <a href="/" >Kasir / Admin</a>
+  </div></div>`;
+}
+
+async function renderBillboard(){
+  const res = await apiFetch("/api/public/billboard").then(r=>r.json());
+  const ps = res.pcs.filter(p => p.device_type !== "pc");
+  const pc = res.pcs.filter(p => p.device_type === "pc");
+  const card = p => {
+    const st = p.is_cleaning ? "Sedang dibersihkan" : p.status === "in_use" ? `Terisi (${fmt(p.remaining_seconds)})` : p.status === "available" ? "Kosong / Siap" : "Offline";
+    return `<div class="unit ${esc(p.status)}"><b>${esc(p.name)}</b><div class="st">${esc(p.device_type.toUpperCase())} · ${st}</div></div>`;
+  };
+  let html = header(res.cafe_name || "WARNET BILLBOARD", "billboard");
+  if(res.running_text) html += `<div class="ticker">${esc(res.running_text)}</div>`;
+  if(res.slides && res.slides.length){
+    html += `<div class="card"><b>Promo</b><div style="margin-top:8px"><img src="${esc(res.slides[0].image_url)}" style="width:100%;max-height:240px;object-fit:cover;border-radius:10px" onerror="this.style.display='none'"></div></div>`;
+  }
+  if(res.tournaments && res.tournaments.length){
+    html += `<div class="card"><b>Turnamen Aktif</b><div style="margin-top:8px">${res.tournaments.map(t=>`<div class="match"><span><b>${esc(t.nama)}</b> (${esc(t.game)})</span><a href="/turnamen/${esc(t.slug)}" style="color:#7dd3fc">Lihat Bagan →</a></div>`).join("")}</div></div>`;
+  }
+  if(ps.length) html += `<div class="card"><b>PlayStation & TV (${ps.filter(x=>x.status==='available').length} siap)</b><div class="grid" style="margin-top:10px">${ps.map(card).join("")}</div></div>`;
+  if(pc.length) html += `<div class="card"><b>PC Gaming (${pc.filter(x=>x.status==='available').length} siap)</b><div class="grid" style="margin-top:10px">${pc.map(card).join("")}</div></div>`;
+  html += `<div class="card"><b>Tarif</b><div class="grid" style="margin-top:8px">${res.tiers.map(t=>`<div class="unit available"><b>${esc(t.tier_name)}</b><div class="st">${rp(t.price_per_hour)} / jam</div></div>`).join("")}</div><button class="sec" onclick="window.print()">Cetak Poster Billboard</button></div>`;
+  document.getElementById("root").innerHTML = html;
+}
+
+async function renderBooking(){
+  let html = header("Booking & Antrean HP", "booking");
+  html += `<div class="card"><b>Booking Unit dari HP</b>
+    <label>Nama</label><input id="bk-nama" placeholder="Nama Anda">
+    <label>No. WhatsApp / HP</label><input id="bk-hp" placeholder="08xxxxxxxxxx">
+    <label>Tipe</label><select id="bk-type"><option value="ps">PlayStation / TV</option><option value="pc">PC Gaming</option></select>
+    <label>Durasi</label><select id="bk-dur"><option value="60">1 Jam</option><option value="120">2 Jam</option><option value="180">3 Jam</option></select>
+    <button onclick="submitBooking()">Kirim Booking</button><div id="bk-msg"></div></div>
+    <div class="card"><b>Masuk Antrean Lounge (Jika Penuh)</b>
+    <label>Nama</label><input id="q-nama" placeholder="Nama Anda">
+    <label>No. HP (opsional)</label><input id="q-hp" placeholder="08xxxxxxxxxx">
+    <label>Tipe</label><select id="q-type"><option value="ps">PlayStation / TV</option><option value="pc">PC Gaming</option></select>
+    <button class="sec" onclick="submitQueue()">Daftar Antrean</button><div id="q-msg"></div></div>`;
+  document.getElementById("root").innerHTML = html;
+}
+
+window.submitBooking = async () => {
+  const res = await apiFetch("/api/public/booking", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
+    customer_name: document.getElementById("bk-nama").value,
+    customer_hp: document.getElementById("bk-hp").value,
+    device_type: document.getElementById("bk-type").value,
+    duration_minutes: Number(document.getElementById("bk-dur").value),
+  })}).then(r=>r.json());
+  document.getElementById("bk-msg").innerHTML = res.kode ? `<div class="msg">Booking diterima! Kode Anda: <b>${esc(res.kode)}</b>. Tunjukkan ke kasir.</div>` : `<div class="msg">${esc(res.detail||"Gagal")}</div>`;
+};
+
+window.submitQueue = async () => {
+  const res = await apiFetch("/api/public/queue", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
+    customer_name: document.getElementById("q-nama").value,
+    customer_hp: document.getElementById("q-hp").value || null,
+    device_type: document.getElementById("q-type").value,
+  })}).then(r=>r.json());
+  document.getElementById("q-msg").innerHTML = res.id ? `<div class="msg">Masuk antrean #${res.id}. Kasir akan memanggil Anda saat unit kosong.</div>` : `<div class="msg">${esc(res.detail||"Gagal")}</div>`;
+};
+
+async function renderSelfPay(token){
+  const res = await apiFetch(`/api/public/main/${encodeURIComponent(token)}`).then(r=>r.json());
+  let html = header(`${res.cafe_name} · ${res.unit}`, "");
+  const st = res.status;
+  html += `<div class="card"><b>Status Unit: ${esc(res.unit)}</b>
+    <p>${st.session ? `Sedang berjalan · Sisa ${fmt(st.remaining_seconds)}` : "Siap digunakan"}</p>
+    <label>Pilih Paket Tarif</label>
+    <select id="so-tier">${res.tiers.map(t=>`<option value="${t.id}">${esc(t.tier_name)} (${rp(t.price_per_hour)}/jam)</option>`).join("")}</select>
+    <label>Durasi</label>
+    <select id="so-min"><option value="60">1 Jam</option><option value="120">2 Jam</option><option value="180">3 Jam</option><option value="300">5 Jam</option></select>
+    <label>Cara Bayar</label>
+    <select id="so-pay"><option value="qris_unik">QRIS (Kode Unik Otomatis)</option><option value="tunai">Tunai di Kasir</option><option value="saldo">Saldo Member</option></select>
+    <div id="so-mbr-box" style="display:none"><label>Kode Member</label><input id="so-mbr" placeholder="MBR-XXXXXX"></div>
+    <button onclick="submitSelfOrder('${esc(token)}', ${!!st.session})">${st.session ? "Order Tambah Waktu" : "Order Mulai Main"}</button>
+    <div id="so-msg"></div>
+  </div>`;
+  document.getElementById("root").innerHTML = html;
+  document.getElementById("so-pay").onchange = e => {
+    document.getElementById("so-mbr-box").style.display = e.target.value === "saldo" ? "block" : "none";
+  };
+}
+
+window.submitSelfOrder = async (token, isExtend) => {
+  const res = await apiFetch("/api/public/self-order", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
+    tv_token: token,
+    order_type: isExtend ? "extend" : "session",
+    tier_id: Number(document.getElementById("so-tier").value),
+    minutes: Number(document.getElementById("so-min").value),
+    pay_method: document.getElementById("so-pay").value,
+    member_kode: document.getElementById("so-mbr").value || null,
+  })}).then(r=>r.json());
+  if(!res.order){ document.getElementById("so-msg").innerHTML = `<div class="msg">${esc(res.detail||"Gagal")}</div>`; return; }
+  const o = res.order;
+  document.getElementById("so-msg").innerHTML = res.auto_approved
+    ? `<div class="msg"><b>Berhasil!</b> ${esc(o.order_code)} langsung aktif otomatis.</div>`
+    : `<div class="msg"><b>Pesanan ${esc(o.order_code)} dibuat!</b><br>Total bayar: <b style="font-size:18px;color:#22c55e">${rp(o.total_amount)}</b>${o.unique_code ? ` (termasuk kode unik <b>${o.unique_code}</b>)` : ""}<br><small>Silakan bayar sesuai nominal tepat agar terverifikasi otomatis / di-ACC kasir.</small></div>`;
+};
+
+async function renderTurnamen(slug){
+  const res = await apiFetch(`/api/public/turnamen/${encodeURIComponent(slug)}`).then(r=>r.json());
+  const t = res.tournament;
+  let html = header(`Turnamen: ${t.nama}`, "");
+  html += `<div class="card"><b>${esc(t.nama)}</b> · ${esc(t.game)} (${esc(t.format)})<br><small>Hadiah: ${esc(t.hadiah||"-")} · Status: ${esc(t.status)}</small></div>`;
+  html += `<div class="card"><b>Bagan Pertandingan</b><div style="margin-top:10px">${res.matches.length ? res.matches.map(m=>`<div class="match"><span>R${m.round_no} M${m.match_no}: <b>${esc(m.player_a||"?")}</b> vs <b>${esc(m.player_b||"?")}</b></span><span>${m.score_a} - ${m.score_b} ${m.winner?`(🏆 ${esc(m.winner)})`:""}</span></div>`).join("") : "Bagan belum dibuat."}</div></div>`;
+  document.getElementById("root").innerHTML = html;
+}
+
+if(path.startsWith("/booking")) renderBooking();
+else if(path.startsWith("/main/")) renderSelfPay(path.split("/")[2]);
+else if(path.startsWith("/turnamen/")) renderTurnamen(path.split("/")[2]);
+else { renderBillboard(); setInterval(renderBillboard, 10000); }
+</script>
+</body>
+</html>

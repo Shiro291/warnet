@@ -73,22 +73,57 @@ async def init_db() -> str | None:
 
         def _add_missing_columns(sync_conn) -> None:
             inspector = sa_inspect(sync_conn)
-            if "pcs" not in inspector.get_table_names():
-                return
-            existing = {c["name"] for c in inspector.get_columns("pcs")}
-            if "device_type" not in existing:
-                sync_conn.execute(text("ALTER TABLE pcs ADD COLUMN device_type VARCHAR(8) NOT NULL DEFAULT 'pc'"))
-            if "tv_token" not in existing:
-                sync_conn.execute(text("ALTER TABLE pcs ADD COLUMN tv_token VARCHAR(64)"))
-            if "plug_url" not in existing:
-                sync_conn.execute(text("ALTER TABLE pcs ADD COLUMN plug_url VARCHAR(255)"))
-            # shifts / POS (v2): ledger rows learn which shift they belong to and how they were paid
-            if "transactions" in inspector.get_table_names():
-                tx_cols = {c["name"] for c in inspector.get_columns("transactions")}
-                if "shift_id" not in tx_cols:
-                    sync_conn.execute(text("ALTER TABLE transactions ADD COLUMN shift_id INTEGER"))
-                if "pay_method" not in tx_cols:
-                    sync_conn.execute(text("ALTER TABLE transactions ADD COLUMN pay_method VARCHAR(8) NOT NULL DEFAULT 'tunai'"))
+            tables = set(inspector.get_table_names())
+
+            def _ensure(table: str, col: str, ddl: str) -> None:
+                if table not in tables:
+                    return
+                existing = {c["name"] for c in inspector.get_columns(table)}
+                if col not in existing:
+                    sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
+
+            _ensure("users", "pin_hash", "VARCHAR(255)")
+            _ensure("pcs", "device_type", "VARCHAR(8) NOT NULL DEFAULT 'pc'")
+            _ensure("pcs", "tv_token", "VARCHAR(64)")
+            _ensure("pcs", "plug_url", "VARCHAR(255)")
+            _ensure("pcs", "cleaning_until", "DATETIME")
+            _ensure("pcs", "catatan", "VARCHAR(255)")
+            _ensure("pcs", "hdmi_ports", "TEXT")
+            _ensure("pcs", "active_hdmi", "VARCHAR(64)")
+            _ensure("pcs", "mac_address", "VARCHAR(32)")
+            _ensure("pcs", "kategori", "VARCHAR(32)")
+
+            _ensure("sessions", "is_open_billing", "BOOLEAN NOT NULL DEFAULT 0")
+            _ensure("sessions", "paused_at", "DATETIME")
+            _ensure("sessions", "paused_total_seconds", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("sessions", "bonus_seconds", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("sessions", "member_id", "INTEGER")
+            _ensure("sessions", "discount_amount", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("sessions", "discount_reason", "VARCHAR(255)")
+            _ensure("sessions", "voucher_code", "VARCHAR(64)")
+            _ensure("sessions", "hdmi_label", "VARCHAR(64)")
+
+            _ensure("transactions", "shift_id", "INTEGER")
+            _ensure("transactions", "pay_method", "VARCHAR(16) NOT NULL DEFAULT 'tunai'")
+            _ensure("transactions", "discount_amount", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("transactions", "voucher_code", "VARCHAR(64)")
+            _ensure("transactions", "member_id", "INTEGER")
+            _ensure("transactions", "split_tunai", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("transactions", "split_qris", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("transactions", "split_transfer", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("transactions", "split_saldo", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("transactions", "is_void", "BOOLEAN NOT NULL DEFAULT 0")
+            _ensure("transactions", "void_reason", "VARCHAR(255)")
+            _ensure("transactions", "category", "VARCHAR(24) NOT NULL DEFAULT 'rental'")
+
+            _ensure("shifts", "handover_to", "VARCHAR(64)")
+            _ensure("shifts", "handover_at", "DATETIME")
+            _ensure("shifts", "handover_note", "VARCHAR(255)")
+
+            _ensure("products", "hpp", "INTEGER NOT NULL DEFAULT 0")
+            _ensure("products", "barcode", "VARCHAR(64)")
+            _ensure("products", "bundling_qty", "INTEGER")
+            _ensure("products", "bundling_price", "INTEGER")
 
         await conn.run_sync(_add_missing_columns)
 

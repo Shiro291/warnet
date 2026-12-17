@@ -11,11 +11,15 @@ dashboard.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import secrets
+import time
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,9 +28,11 @@ from ..config import settings
 from ..database import get_db
 from ..deps import get_current_user
 from ..errors import AppError
-from ..models import PC, Session, TVPairing, User, utcnow
+from ..models import PC, Session, TVAdSlide, TVPairing, User, utcnow
 from ..schemas import TVPairingApproveRequest, TVPairingStartRequest
+from ..security import verify_password
 from ..serializers import iso, pc_to_dict
+from ..services import audit as audit_service
 from ..services import pcs as pc_service
 
 router = APIRouter(prefix="/tv", tags=["tv"])
@@ -53,9 +59,26 @@ async def _load_tv(db: AsyncSession, token: str) -> PC:
     return pc
 
 
+def _emergency_code(tv_token: str, step_offset: int = 0) -> str:
+    step = int(time.time() // 300) + step_offset  # 5-minute window
+    digest = hmac.new(tv_token.encode("utf-8"), str(step).encode("utf-8"), hashlib.sha256).digest()
+    num = int.from_bytes(digest[:4], "big") % 1_000_000
+    return f"{num:06d}"
+
+
 def _tv_status_payload(pc: PC, now) -> dict:
     session = pc_service.effective_session(pc, now)
-    sisa = pc_service.remaining_seconds(session.expires_at, now) if session else 0
+    if session:
+        if session.paused_at is not None:
+            sisa = max(0, int((session.expires_at - session.paused_at).total_seconds()))
+        else:
+            sisa = pc_service.remaining_seconds(session.expires_at, now)
+        elapsed = max(0, int(((session.paused_at or now) - session.started_at).total_seconds()) - (session.paused_total_seconds or 0))
+    else:
+        sisa = 0
+        elapsed = 0
+    is_cleaning = bool(pc.cleaning_until and pc.cleaning_until > now)
+    layar = LAYAR_BERJALAN if session else ("dibersihkan" if is_cleaning else LAYAR_SIAGA)
     return {
         "unit": pc.name,
         "unit_id": pc.id,
@@ -63,12 +86,21 @@ def _tv_status_payload(pc: PC, now) -> dict:
         "cafe_name": settings.cafe_name,
         "server_time": iso(now),
         "server_time_ms": int(now.timestamp() * 1000),
-        "layar": LAYAR_BERJALAN if session else LAYAR_SIAGA,
+        "layar": layar,
         "sisa_detik": sisa,
+        "elapsed_seconds": elapsed,
+        "is_open_billing": bool(session.is_open_billing) if session else False,
+        "is_paused": bool(session and session.paused_at is not None),
+        "is_cleaning": is_cleaning,
+        "cleaning_until": iso(pc.cleaning_until),
+        "hdmi_label": (session.hdmi_label if session else pc.active_hdmi),
+        "catatan": pc.catatan,
         "sesi": {
             "tier": session.tier_name,
             "total_menit": session.minutes_purchased + session.minutes_added,
             "berakhir_pada": iso(session.expires_at),
+            "is_open_billing": bool(session.is_open_billing),
+            "is_paused": session.paused_at is not None,
         } if session else None,
         "pengaturan": {"ambang_menit": 5},  # countdown turns amber at this threshold
     }
@@ -98,6 +130,20 @@ async def tv_status(tv_token: str, db: AsyncSession = Depends(get_db)) -> dict:
         if recent is not None and recent.end_reason == "expired":
             payload["layar"] = LAYAR_HABIS
     pc.last_seen_at = now  # TV heartbeat; only agent units are ever marked offline
+    slides = (
+        await db.scalars(
+            select(TVAdSlide)
+            .where(TVAdSlide.is_active.is_(True))
+            .order_by(TVAdSlide.sort_order, TVAdSlide.id)
+        )
+    ).all()
+    payload["slides"] = [
+        {"id": s.id, "title": s.title, "image_url": s.image_url, "duration_sec": s.duration_sec}
+        for s in slides
+        if (s.expires_at is None or s.expires_at > now)
+    ]
+    payload["running_text"] = await audit_service.get_setting(db, "running_text", "")
+    payload["qris_static_payload"] = await audit_service.get_setting(db, "qris_static_payload", "")
     await db.commit()
     return payload
 
@@ -214,3 +260,56 @@ async def cancel_pairing(
     result = await db.execute(delete(TVPairing).where(TVPairing.kode == payload.kode))
     await db.commit()
     return {"ok": True, "deleted": result.rowcount or 0}
+
+
+class TVPinVerifyRequest(BaseModel):
+    pin: str = Field(min_length=4, max_length=12)
+
+
+@router.post("/{tv_token}/verify-pin")
+async def verify_tv_pin(tv_token: str, payload: TVPinVerifyRequest, db: AsyncSession = Depends(get_db)) -> dict:
+    """Verify either staff PIN or the 6-digit offline emergency code on the TV screen."""
+    pc = await _load_tv(db, tv_token)
+    code = payload.pin.strip()
+    if code in (_emergency_code(tv_token, 0), _emergency_code(tv_token, -1)):
+        await pc_service.record_event(pc.id, "tv_emergency_unlock", {"unit": pc.name})
+        return {"ok": True, "kind": "emergency"}
+    users = (await db.scalars(select(User).where(User.is_active.is_(True), User.pin_hash.is_not(None)))).all()
+    for u in users:
+        if u.pin_hash and verify_password(code, u.pin_hash):
+            await pc_service.record_event(pc.id, "tv_staff_pin", {"unit": pc.name, "user": u.username})
+            return {"ok": True, "kind": "staff", "user": u.username}
+    raise AppError(403, "invalid_pin", "PIN atau kode darurat salah.")
+
+
+@router.get("/{pc_id}/emergency-code")
+async def get_emergency_code(
+    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> dict:
+    pc = await pc_service.load_pc(db, pc_id)
+    if not pc.tv_token:
+        raise AppError(409, "no_tv_token", f"{pc.name} belum dipasangkan dengan TV.")
+    return {"code": _emergency_code(pc.tv_token, 0), "valid_seconds": 300}
+
+
+class TVRemoteRequest(BaseModel):
+    action: str = Field(min_length=1, max_length=32)  # running_text | announcement | hdmi | bypass
+    value: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/{pc_id}/remote")
+async def send_tv_remote(
+    pc_id: int, payload: TVRemoteRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> dict:
+    pc = await pc_service.load_pc(db, pc_id)
+    if payload.action == "running_text":
+        await audit_service.set_settings(db, {"running_text": payload.value or ""})
+        await db.commit()
+    elif payload.action == "hdmi" and payload.value is not None:
+        pc.active_hdmi = payload.value
+        await db.commit()
+        await pc_service.broadcast_pc(pc)
+    await pc_service.broadcast_message({
+        "type": "tv_remote", "pc_id": pc.id, "unit": pc.name, "action": payload.action, "value": payload.value,
+    })
+    return {"ok": True}

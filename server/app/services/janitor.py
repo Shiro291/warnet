@@ -62,7 +62,12 @@ class Janitor:
         async with SessionLocal() as db:
             due = (
                 await db.scalars(
-                    select(Session).where(Session.status == SESSION_ACTIVE, Session.expires_at <= now)
+                    select(Session).where(
+                        Session.status == SESSION_ACTIVE,
+                        Session.is_open_billing.is_(False),
+                        Session.paused_at.is_(None),
+                        Session.expires_at <= now,
+                    )
                 )
             ).all()
             for session in due:

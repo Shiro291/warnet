@@ -42,12 +42,22 @@ fn main() -> ExitCode {
     println!("=== Warnet first-time setup ===");
 
     // --- Python -----------------------------------------------------------------
-    let python = find_python();
+    let mut python = find_python();
+    if python.is_empty() && cfg!(windows) {
+        println!("Python 3 was not found. Trying to install Python 3.12 via winget (needs internet)...");
+        let _ = run(
+            "winget",
+            &[],
+            &["install", "-e", "--id", "Python.Python.3.12", "--accept-source-agreements", "--accept-package-agreements"],
+            None,
+        );
+        python = find_python();
+    }
     if python.is_empty() {
         println!("Python 3 was not found. Install Python 3.10+ from python.org,");
-            println!("tick \"Add to PATH\" in its installer, then run this program again.");
-            pause();
-            return ExitCode::FAILURE;
+        println!("tick \"Add to PATH\" in its installer, then run this program again.");
+        pause();
+        return ExitCode::FAILURE;
     }
     println!("[ok] Python: {}", python.join(" "));
     let program = python[0].clone();
@@ -154,7 +164,13 @@ fn main() -> ExitCode {
     while started.elapsed() < Duration::from_secs(90) {
         if health(port) {
             println!("[ok] Server is up.");
-            println!("First admin password: server/data/initial-admin-password.txt (deleted after first sign-in).");
+            let lan_ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+            println!("Buka di PC ini      : http://127.0.0.1:{}", port);
+            println!("Buka dari HP / Tablet: http://{}:{}", lan_ip, port);
+            println!("Billboard Publik     : http://{}:{}/billboard", lan_ip, port);
+            println!("Booking & Antrean HP : http://{}:{}/booking", lan_ip, port);
+            println!("Layar TV Kiosk       : http://{}:{}/tv", lan_ip, port);
+            println!("First admin password : server/data/initial-admin-password.txt (deleted after first sign-in).");
             println!("Gaming PCs: in the dashboard open the Setup tab and download the ready-made agent setup (no typing).");
             open_browser(&url);
             println!("Run this program any time: with the server up it just opens the dashboard.");
@@ -331,6 +347,12 @@ fn open_browser(url: &str) {
     } else {
         let _ = Command::new("xdg-open").arg(url).spawn();
     }
+}
+
+fn detect_lan_ip() -> Option<String> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    Some(sock.local_addr().ok()?.ip().to_string())
 }
 
 fn pause() {

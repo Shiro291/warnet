@@ -104,6 +104,24 @@ hr{border:none;border-top:1px solid var(--line);margin:14px 0}
 .cart-row .qtybox button{width:30px;padding:4px 0;text-align:center}
 .selisih-neg{color:var(--red)}.selisih-pos{color:var(--green)}
 #shift-pill{cursor:pointer}#shift-pill:hover{border-color:#33507a}
+.blur-money{filter:blur(6px);user-select:none}
+.risk-high{color:var(--red);font-weight:700}.risk-med{color:var(--amber);font-weight:700}.risk-low{color:var(--green)}
+.subtabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.subtabs button{padding:5px 11px;font-size:12px}
+.subtabs button.active{background:var(--blue);border-color:#60a5fa;color:#fff}
+.gamepad-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:10px}
+.gp-btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;text-align:center;font-size:12px}
+.gp-btn.pressed{background:#166534;border-color:#22c55e;color:#fff}
+@media(max-width:768px){
+  #app{padding:8px}
+  header.top{padding:8px 10px;gap:8px}
+  nav{overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+  nav button{white-space:nowrap;flex-shrink:0}
+  main{padding:12px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px}
+  .filters>div,.filters input,.filters select{width:100%;min-width:0}
+  table{display:block;overflow-x:auto;white-space:nowrap}
+}
 @media(max-width:600px){.kv{grid-template-columns:1fr}.actions button{flex:1}}
 </style>
 </head>
@@ -191,6 +209,7 @@ async function api(path, opts) {
 
 /* ---------- helpers ---------- */
 function fmtMoney(n) {
+  if (window.HIDE_MONEY) return "Rp *******";
   const sym = S.meta ? S.meta.currency_symbol + " " : "Rp ";
   const sep = S.meta ? S.meta.currency_thousands_sep : ".";
   return sym + String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, "\u0001").replace(/\u0001/g, sep);
@@ -293,11 +312,17 @@ function renderShell() {
     <span class="pill">Today <b id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</b> · <span id="today-tx">0</span> sales</span>
     <span class="pill" id="shift-pill" title="Klik untuk buka/tutup kas">shift…</span>
     <span class="pill">${esc(S.user.username)} · ${esc(S.user.role)}</span>
+    <button class="ghost" id="btn-eye" title="Sembunyikan / Tampilkan Nominal">👁</button>
+    <button class="ghost" id="btn-bell" title="Notifikasi">🔔 <span id="bell-count">0</span></button>
+    <button class="ghost" id="btn-hp" title="Buka di HP (LAN)">📱 HP</button>
     <button class="ghost" id="signout">Sign out</button>
   </header>
   <nav>
     <button data-tab="grid" class="active">PC Grid</button>
     <button data-tab="kasir">Kasir</button>
+    <button data-tab="members">Member & Promo</button>
+    <button data-tab="ops">Operasional</button>
+    <button data-tab="analytics">Analisa & Pajak</button>
     <button data-tab="pricing">Pricing</button>
     <button data-tab="ledger">Ledger</button>
     <button data-tab="reports">Reports</button>
@@ -305,21 +330,31 @@ function renderShell() {
   </nav>
   <main id="tab-grid"><div class="grid" id="grid"></div></main>
   <main id="tab-kasir" hidden></main>
+  <main id="tab-members" hidden></main>
+  <main id="tab-ops" hidden></main>
+  <main id="tab-analytics" hidden></main>
   <main id="tab-pricing" hidden></main>
   <main id="tab-ledger" hidden></main>
   <main id="tab-reports" hidden></main>
   <main id="tab-setup" hidden></main>`;
   $("#signout").onclick = function () { doLogout(); };
+  $("#btn-eye").onclick = function () { window.HIDE_MONEY = !window.HIDE_MONEY; $("#today-income").textContent = fmtMoney(S.today ? S.today.total_amount : 0); switchTab(S.tab); };
+  $("#btn-bell").onclick = function () { openBellModal(); };
+  $("#btn-hp").onclick = function () { openHpModal(); };
   document.querySelectorAll("nav button").forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
   updateGrid();
   loadShift();
+  refreshBell();
 }
 
 function switchTab(tab) {
   S.tab = tab;
   document.querySelectorAll("nav button").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
-  ["grid", "kasir", "pricing", "ledger", "reports", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
+  ["grid", "kasir", "members", "ops", "analytics", "pricing", "ledger", "reports", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
   if (tab === "kasir") loadKasir();
+  if (tab === "members") loadMembersTab();
+  if (tab === "ops") loadOpsTab();
+  if (tab === "analytics") loadAnalyticsTab();
   if (tab === "pricing") loadPricing();
   if (tab === "ledger") loadLedger();
   if (tab === "reports") loadReports();
@@ -1268,5 +1303,6 @@ function renderNpList(products) {
 
 boot();
 </script>
+<script src="/static/warnet_ext.js"></script>
 </body>
 </html>

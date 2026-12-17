@@ -8,6 +8,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +25,7 @@ from ..services import pcs as pc_service
 from ..services import plugs as plug_service
 from ..services import pricing, reports
 from ..services import sessions as session_service
+from ..services import wol as wol_service
 
 router = APIRouter(prefix="/pcs", tags=["pcs"])
 log = logging.getLogger("warnet.pcs")
@@ -46,6 +48,45 @@ async def list_pcs(
         "server_time": iso(now),
         "meta": display_settings(),
     }
+
+
+class BulkPCCreateRequest(PCCreateRequest):
+    name: str = Field(default="PS", min_length=1, max_length=32)
+    count: int = Field(ge=1, le=50)
+
+
+@router.post("/bulk", status_code=status.HTTP_201_CREATED)
+async def bulk_create_pcs(
+    payload: BulkPCCreateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Create N PlayStation/TV seats in one click (e.g., PS 01 .. PS 10)."""
+    prefix = payload.name.strip()
+    existing_names = {n.lower() for n in (await db.scalars(select(PC.name))).all()}
+    created = []
+    num = 1
+    while len(created) < payload.count and num <= 200:
+        candidate = f"{prefix} {num:02d}"
+        num += 1
+        if candidate.lower() in existing_names:
+            continue
+        existing_names.add(candidate.lower())
+        pc = PC(
+            identity=f"{payload.device_type}-{candidate.lower().replace(' ', '-')}-{secrets.token_hex(3)}",
+            name=candidate,
+            device_type=payload.device_type,
+            status="available",
+            default_tier_id=payload.default_tier_id,
+            kategori=payload.kategori,
+            first_seen_at=utcnow(),
+        )
+        db.add(pc)
+        created.append(pc)
+    await db.commit()
+    for pc in created:
+        await pc_service.push_pc(pc.id)
+    return {"created": len(created), "names": [p.name for p in created]}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -77,6 +118,8 @@ async def create_pc(
         status=STATUS_OFFLINE,
         default_tier_id=payload.default_tier_id,
         plug_url=plug_url,
+        kategori=payload.kategori,
+        mac_address=payload.mac_address,
         first_seen_at=utcnow(),
     )
     pc.status = "available"  # no agent: derive_status shows available
@@ -132,6 +175,9 @@ async def update_pc(
             raise AppError(422, "invalid_plug_url", str(exc))
     if changes.get("is_hidden") is not None:
         pc.is_hidden = bool(changes["is_hidden"])
+    for field in ("catatan", "hdmi_ports", "active_hdmi", "mac_address", "kategori"):
+        if field in changes:
+            setattr(pc, field, changes[field] or None)
     await db.commit()
     await pc_service.broadcast_pc(pc)
     return {"pc": pc_to_dict(pc)}
@@ -208,6 +254,33 @@ async def pc_events(
     }
 
 
+@router.post("/{pc_id}/wake")
+async def wake_pc(
+    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> dict:
+    """Send a Wake-on-LAN magic packet to the unit's MAC address."""
+    pc = await pc_service.load_pc(db, pc_id)
+    if not pc.mac_address:
+        raise AppError(409, "no_mac", f"{pc.name} has no MAC address configured.")
+    ok = wol_service.send_magic_packet(pc.mac_address)
+    if not ok:
+        raise AppError(422, "invalid_mac", f"Invalid MAC address: {pc.mac_address}")
+    await pc_service.record_event(pc.id, "wake_on_lan", {"mac": pc.mac_address, "by": user.username})
+    return {"ok": True, "mac": pc.mac_address}
+
+
+@router.post("/{pc_id}/clear-cleaning")
+async def clear_cleaning(
+    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> dict:
+    """Mark a unit as clean / ready again."""
+    pc = await pc_service.load_pc(db, pc_id)
+    pc.cleaning_until = None
+    await db.commit()
+    snapshot = await pc_service.broadcast_pc(pc)
+    return {"pc": snapshot}
+
+
 @router.post("/{pc_id}/sessions", status_code=status.HTTP_201_CREATED)
 async def start_session(
     pc_id: int,
@@ -216,7 +289,25 @@ async def start_session(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.start_session(
-        db, pc_id, payload.tier_id, payload.minutes, payload.note, user, payload.pay_method
+        db,
+        pc_id,
+        payload.tier_id,
+        payload.minutes,
+        payload.note,
+        user,
+        payload.pay_method,
+        is_open_billing=payload.is_open_billing,
+        member_id=payload.member_id,
+        use_saved_minutes=payload.use_saved_minutes,
+        voucher_code=payload.voucher_code,
+        discount_amount=payload.discount_amount,
+        discount_reason=payload.discount_reason,
+        supervisor_pin=payload.supervisor_pin,
+        hdmi_label=payload.hdmi_label,
+        split_tunai=payload.split_tunai,
+        split_qris=payload.split_qris,
+        split_transfer=payload.split_transfer,
+        split_saldo=payload.split_saldo,
     )
 
 

@@ -16,6 +16,7 @@ set "URL=http://127.0.0.1:%PORT%"
 set "BOOT="
 if /i "%~1"=="/boot" set "BOOT=1"
 if /i "%~1"=="/remove-startup" goto :remove
+if /i "%~1"=="/lock-ip" goto :lockip
 
 call :health
 if !ERR!==0 (
@@ -117,6 +118,28 @@ if not exist "server\.venv\Scripts\python.exe" (
 server\.venv\Scripts\python.exe server\run.py remove-autostart
 if errorlevel 1 ( echo Removing auto-start failed - see the message above. & pause & exit /b 1 )
 echo Done. The server no longer starts by itself after a reboot.
+pause
+exit /b 0
+
+:lockip
+echo Mengunci IP LAN/Wi-Fi saat ini sebagai IP Statis ^(butuh Run as administrator^)...
+powershell -NoProfile -Command "
+$cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1;
+if (-not $cfg) { Write-Host '[err] Tidak ada koneksi Wi-Fi/LAN aktif.'; exit 1 }
+$ip = ($cfg.IPv4Address | Select-Object -First 1).IPAddress;
+$prefix = ($cfg.IPv4Address | Select-Object -First 1).PrefixLength;
+$gw = $cfg.IPv4DefaultGateway.NextHop;
+$dns = ($cfg.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -First 1).ServerAddresses;
+if (-not $dns) { $dns = @($gw, '8.8.8.8') }
+$alias = $cfg.InterfaceAlias;
+$bits = [uint32]([math]::Pow(2,32) - [math]::Pow(2,32 - $prefix));
+$mask = '{0}.{1}.{2}.{3}' -f (($bits -shr 24) -band 255),(($bits -shr 16) -band 255),(($bits -shr 8) -band 255),($bits -band 255);
+Write-Host ('Interface: ' + $alias + ' | IP: ' + $ip + ' | Mask: ' + $mask + ' | Gateway: ' + $gw);
+netsh interface ip set address name=\"$alias\" static $ip $mask $gw;
+if ($LASTEXITCODE -ne 0) { Write-Host '[err] Gagal mengunci IP. Klik kanan START-HERE.bat -> Run as administrator.'; exit 1 }
+netsh interface ip set dns name=\"$alias\" static $($dns[0]);
+Write-Host '[ok] IP statis berhasil dikunci: ' $ip
+"
 pause
 exit /b 0
 

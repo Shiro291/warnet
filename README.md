@@ -1,8 +1,96 @@
 # Warnet Management System
 
-LAN management for an internet cafe: one server (FastAPI + SQLite), a web
-dashboard for the cashier, and a client agent on every gaming PC that locks the
-PC, counts down the paid time and takes orders from the server over a WebSocket.
+LAN management for an internet cafe & PlayStation/TV rental: one server (FastAPI + SQLite), a mobile-friendly web dashboard for the cashier/owner, a client agent for gaming PCs, and a TV kiosk + public portal.
+
+---
+
+## Panduan Pemula (Non-Teknis): 1-Click Setup, Hardware & Wi-Fi
+
+### 1. Daftar Hardware yang Dibutuhkan
+
+| Komponen | Wajib? | Spesifikasi Minimal & Catatan |
+|---|---|---|
+| **PC Kasir / Server** | **Wajib** | Laptop/PC Windows 10/11 (RAM 4 GB cukup, SSD disarankan). Matikan *Sleep* (`Settings -> Power -> Sleep: Never`). |
+| **Router Wi-Fi / LAN** | **Wajib** | Semua perangkat (PC server, HP kasir, TV, PC gaming) harus berada di **jaringan / Wi-Fi yang sama**. |
+| **HP / Tablet Kasir** | Opsional | HP Android / iPhone / Tablet dengan browser Chrome atau Safari untuk buka kasir dari mana saja di area rental. |
+| **Smart TV / Android TV** | Opsional (untuk PS) | Android TV / Google TV / TV dengan browser untuk menampilkan timer (`/tv`) dan tombol *Panggil Kasir*. |
+| **Smart Plug (Tasmota)** | Opsional (untuk PS) | Colokan pintar Wi-Fi firmware Tasmota (`http://IP-PLUG`) untuk memutus/menyalakan listrik TV/PS otomatis saat sesi mulai/habis. |
+| **Printer Thermal 58/80mm** | Opsional | Printer Bluetooth via aplikasi **RawBT** (Android) atau print langsung dari browser. |
+
+### 2. Apakah Koneksi Wi-Fi Bisa Dipakai?
+
+**Ya, 100% bisa.**
+- **HP Kasir & Pelanggan**: terhubung lewat Wi-Fi yang sama dengan PC Server.
+- **TV Android / PS**: bisa lewat Wi-Fi atau kabel LAN.
+- **PC Server (Kasir)**: bisa lewat Wi-Fi, **tetapi disarankan kabel LAN** (atau jalankan `START-HERE.bat /lock-ip` sebagai Administrator untuk mengunci IP Wi-Fi/LAN saat ini secara otomatis agar tidak berubah-ubah saat mati lampu). Kalau IP berubah, TV dan HP kasir harus mengetik alamat baru.
+
+### 3. Cara Pasang 1-Click (Tanpa Ribet)
+
+1. Ekstrak/buka folder `WARNET`.
+2. Klik dua kali **`warnet-launcher.exe`** (atau **`START-HERE.bat`**).
+   - Program otomatis mengecek Python (jika belum ada, otomatis mengunduh via `winget`), membuat environment privat, memasang semua library, membuka port firewall `8000`, memasang auto-start Windows, dan membuka browser ke dashboard.
+   - Pada layar hitam/terminal akan langsung tampil alamat untuk **HP / Tablet** (mis. `http://192.168.1.10:8000`) dan **TV** (`http://192.168.1.10:8000/tv`).
+3. Login pertama kali dengan username **`admin`** dan password yang ada di file `server/data/initial-admin-password.txt` (file ini otomatis terhapus setelah login pertama — segera ganti password di tab **Setup**).
+
+### 4. Cara Buka dari HP & Fungsi QR Code (Pemilik vs Pelanggan)
+
+Klik tombol **`📱 HP`** di pojok kanan atas dashboard untuk memunculkan **4 QR Code otomatis** (tidak perlu mengetik alamat IP di HP):
+
+1. **QR Dashboard Kasir / Owner** (`http://<IP-SERVER>:8000`) — di-scan oleh **pemilik/kasir** untuk pantau omzet, mulai/pause sesi, dan jual F&B langsung dari HP.
+2. **QR Billboard Status Unit** (`http://<IP-SERVER>:8000/billboard`) — dicetak/ditempel di meja atau dinding agar **pelanggan** bisa lihat unit mana yang kosong/sisa waktunya dari HP.
+3. **QR Booking & Antrean** (`http://<IP-SERVER>:8000/booking`) — di-scan **pelanggan** untuk booking jam main atau masuk antrean lounge saat TV penuh.
+4. **Halaman Kiosk TV** (`http://<IP-SERVER>:8000/tv`) — dibuka di browser Android TV lalu masukkan kode pairing 6 digit di dashboard kasir.
+
+```mermaid
+flowchart LR
+  A["1. Klik warnet-launcher.exe"] --> B["2. Login admin & Wizard buat unit (mis. 6 PS)"]
+  B --> C["3. TV buka /tv -> muncul kode 6 digit -> Kasir Pair"]
+  B --> D["4. HP Kasir/Pelanggan scan QR di tombol HP"]
+  C --> E["5. Kasir klik unit -> Mulai Sesi (Paket / Open Billing)"]
+  E --> F["6. Timer jalan di TV & Alarm bunyi saat habis"]
+```
+
+- Tips HP: di Chrome Android pilih menu **⋮ → Add to Home screen** agar terbuka seperti aplikasi penuh.
+- **Akses dari luar jaringan (internet)**: jalankan `cloudflared tunnel --url http://localhost:8000` (gratis, tanpa buka port router), lalu buka alamat `https://....trycloudflare.com` dari mana saja.
+
+### 5b. Aplikasi Android Owner (`Warnet Owner`) & Auto-ACC QRIS Tanpa Gateway
+
+- Project Android native tersedia di folder `mobile-admin/` (otomatis di-build menjadi APK lewat GitHub Actions `.github/workflows/build-android.yml`).
+- Fitur keamanan & kontrol penuh dari mana saja (via URL Vercel / Cloudflare Tunnel):
+  - **PIN Lock** lokal di aplikasi sebelum dashboard terbuka.
+  - **Toggle `Auto QRIS`** di bar atas aplikasi Android **dan** di dashboard web (`Operasional → Order Mandiri & QRIS`):
+    - **Mode Manual (Default)**: pelanggan order di `/main/{token}` dengan kode unik kecil (`Rp 100–999`), kasir/owner klik **ACC** atau **Tolak**.
+    - **Mode Otomatis**: `QrisNotifListener` hanya membaca notifikasi dari package bank/e-wallet resmi (GoPay Merchant, DANA Bisnis, BCA, BRImo, OVO, Mandiri, BNI, Shopee) dengan `X-Webhook-Secret` dan menolak chat WhatsApp/Telegram atau notif transfer keluar/gagal.
+
+### 5. Maintenance & Backup Harian
+
+- **Backup Database 1-Klik**: buka tab **Setup → Unduh Backup Database (.zip)** untuk menyimpan seluruh data transaksi, member, dan pengaturan.
+- **Sembunyikan Nominal**: klik ikon **`👁`** di header sebelum memfoto layar atau saat ada pelanggan di dekat meja kasir.
+- **Lonceng Notifikasi (`🔔`)**: mencatat booking baru, antrean baru, dan pembatalan transaksi.
+
+### 6. Fallback & Troubleshooting (Termasuk Wireless Debugging TV)
+
+- **HP / TV tidak bisa buka `http://<IP-SERVER>:8000`**:
+  - Pastikan PC Server dan HP/TV ada di Wi-Fi yang sama (bukan *Guest Wi-Fi* yang memblokir antar-perangkat).
+  - Klik kanan `warnet-launcher.exe` atau `START-HERE.bat` → **Run as administrator** sekali agar aturan Windows Firewall untuk port `8000` terbuka.
+- **Fallback Android TV via Wireless Debugging (ADB)**:
+  Jika browser TV sulit dibuka atau ingin mengatur izin TV Agent dari PC:
+  1. Di Android TV: *Settings → Device Preferences → About → Build* (tekan 7x) → *Developer Options → Wireless debugging (ON)*.
+  2. Jika PC belum pernah terhubung ke TV tersebut (Android 11+), lakukan *pairing* sekali:
+     ```bat
+     adb pair <IP-TV>:<PORT-PAIRING>
+     ```
+  3. Hubungkan ke port debugging aktif (contoh `192.168.1.99:43279`):
+     ```bat
+     adb connect 192.168.1.99:43279
+     ```
+  4. Untuk langsung membuka halaman TV kiosk di browser TV dari PC:
+     ```bat
+     adb shell am start -a android.intent.action.VIEW -d "http://<IP-SERVER>:8000/tv"
+     ```
+- **TV offline / putus Wi-Fi saat main**: timer tetap menghitung mundur di browser TV secara lokal dan otomatis sinkron kembali saat Wi-Fi tersambung. Jika perlu membuka paksa di layar TV, gunakan tombol **PIN Staf / Darurat** di pojok kanan bawah `/tv` (kode darurat 6 digit dapat dilihat di dialog unit pada dashboard kasir).
+
+---
 
 Repository: https://github.com/Shiro291/warnet — this folder is the master
 copy. `SYNC-TO-GITHUB.bat` (Windows) or `./sync-to-github.sh` (Linux/macOS)

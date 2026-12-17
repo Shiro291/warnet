@@ -18,5 +18,15 @@ html = html.replace(marker, `const BUILD_API_BASE = ${JSON.stringify(base)};`);
 html = html.replace("</head>", `<!-- built for Vercel; API default: ${base || "same origin"} -->\n</head>`);
 
 await mkdir(outDir, { recursive: true });
+await mkdir(new URL("../dist/static/", import.meta.url), { recursive: true });
 await writeFile(outFile, html);
+let pubHtml = await readFile(new URL("../server/app/static/public.html", import.meta.url), "utf8");
+if (pubHtml.includes(marker)) {
+  pubHtml = pubHtml.replace(marker, `const BUILD_API_BASE = ${JSON.stringify(base)};`);
+}
+await writeFile(new URL("../dist/public.html", import.meta.url), pubHtml);
+await writeFile(
+  new URL("../dist/static/warnet_ext.js", import.meta.url),
+  await readFile(new URL("../server/app/static/warnet_ext.js", import.meta.url), "utf8"),
+);
 console.log(`dashboard built -> ${fileURLToPath(outDir)}index.html (API default: ${base || "same origin"})`);

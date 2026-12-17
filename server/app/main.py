@@ -135,12 +135,16 @@ def create_app() -> FastAPI:
     @app.get("/tv", include_in_schema=False)
     @app.get("/tv/{tv_token}", include_in_schema=False)
     async def tv_kiosk() -> FileResponse:
-        """The TV-side kiosk page (pairing when opened at /tv, running at /tv/{token}).
-
-        The token is in the URL, so the page itself never shows a login — the
-        file is the same for both states and picks the mode from location.pathname.
-        """
+        """The TV-side kiosk page (pairing when opened at /tv, running at /tv/{token})."""
         return FileResponse(STATIC_DIR / "tv.html", media_type="text/html")
+
+    @app.get("/billboard", include_in_schema=False)
+    @app.get("/booking", include_in_schema=False)
+    @app.get("/main/{tv_token}", include_in_schema=False)
+    @app.get("/turnamen/{slug}", include_in_schema=False)
+    async def public_portal() -> FileResponse:
+        """Mobile-first public portal (Billboard, Self-Booking/Queue, Self-Pay, Tournament Bracket)."""
+        return FileResponse(STATIC_DIR / "public.html", media_type="text/html")
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon() -> HTMLResponse:

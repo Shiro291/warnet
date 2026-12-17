@@ -3,6 +3,12 @@
   "buildCommand": "node tools/vercel-build.mjs",
   "outputDirectory": "dist",
   "cleanUrls": true,
+  "rewrites": [
+    { "source": "/billboard", "destination": "/public.html" },
+    { "source": "/booking", "destination": "/public.html" },
+    { "source": "/main/:token", "destination": "/public.html" },
+    { "source": "/turnamen/:slug", "destination": "/public.html" }
+  ],
   "headers": [
     {
       "source": "/index.html",

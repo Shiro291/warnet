@@ -26,6 +26,9 @@
   @keyframes flash{0%,100%{background:#7f1d1d}50%{background:#450a0a}}
   body.habis{animation:flash 1.1s infinite}
   .offline{position:absolute;bottom:4vh;left:5vw;color:#64748b;font-size:clamp(12px,1.6vw,22px)}
+  .ticker{position:absolute;bottom:0;left:0;right:0;background:rgba(15,23,42,.92);border-top:1px solid #1e293b;color:#fcd34d;padding:1.2vh 3vw;font-size:clamp(14px,1.8vw,24px);white-space:nowrap;overflow:hidden}
+  .adimg{max-width:78vw;max-height:40vh;border-radius:14px;border:2px solid #1e293b;object-fit:cover}
+  .pinbtn{position:absolute;bottom:4vh;right:5vw;background:#0f172a;border:1px solid #334155;color:#94a3b8;border-radius:10px;padding:8px 14px;font-size:14px;cursor:pointer}
   .spin{display:inline-block;animation:sp 1.2s linear infinite}
   @keyframes sp{to{transform:rotate(360deg)}}
 </style>
@@ -36,6 +39,8 @@
   <div class="unit" id="unit"></div>
   <div id="isi">memuat…</div>
   <div class="offline" id="offline" hidden>⚠ koneksi ke server terputus — mencoba lagi <span class="spin">◌</span></div>
+  <button class="pinbtn" id="pinbtn" hidden>PIN Staf / Darurat</button>
+  <div class="ticker" id="ticker" hidden></div>
 </div>
 <script>
 "use strict";
@@ -111,12 +116,13 @@ async function pair() {
 }
 
 /* ---------- running ---------- */
-const ST = { token: null, sisa: 0, serverAt: 0, localAt: 0, layar: "siaga", latchedHabis: false, lastCall: 0, unit: "" };
+const ST = { token: null, sisa: 0, elapsed: 0, serverAt: 0, localAt: 0, layar: "siaga", latchedHabis: false, lastCall: 0, unit: "", slides: [], slideIdx: 0, isPaused: false, isOpen: false, runningText: "" };
 
 function render() {
-  const left = ST.sisa - (Date.now() - ST.localAt) / 1000;
+  const left = ST.isPaused ? ST.sisa : ST.sisa - (Date.now() - ST.localAt) / 1000;
+  const elapsed = ST.isPaused ? ST.elapsed : ST.elapsed + (Date.now() - ST.localAt) / 1000;
   const warn = ST.pengaturan ? ST.pengaturan.ambang_menit * 60 : 300;
-  if (ST.layar === "berjalan" && left <= 0) { ST.latchedHabis = true; }  // expired between polls
+  if (ST.layar === "berjalan" && !ST.isOpen && !ST.isPaused && left <= 0) { ST.latchedHabis = true; }
   const habis = ST.latchedHabis || ST.layar === "habis";
   document.body.classList.toggle("habis", habis);
   clearInterval(beepTimer); beepTimer = null;
@@ -128,20 +134,45 @@ function render() {
       <div class="sub">silakan bayar / perpanjang di kasir</div>
       ${callButton()}`;
     beepTimer = setInterval(beep, 10000); beep();
-  } else if (ST.layar === "berjalan") {
-    const cls = left <= 60 ? "merah" : left <= warn ? "kuning" : "hijau";
+  } else if (ST.layar === "dibersihkan") {
     $("#isi").innerHTML = `
-      <div class="sub">waktu berjalan · ${esc(ST.sesi && ST.sesi.tier ? ST.sesi.tier : "")}</div>
-      <div class="timer ${cls}">${fmtClock(left)}</div>
-      <div class="sub">${left <= warn ? "sebentar lagi habis — siapkan uang / perpanjang di kasir" : "selamat menonton / bermain"}</div>
+      <div class="clock">${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
+      <div class="state" style="color:#38bdf8">SEDANG DIBERSIHKAN</div>
+      <div class="sub">unit sedang disiapkan oleh staf — sebentar lagi siap</div>
       ${callButton()}`;
+  } else if (ST.layar === "berjalan") {
+    if (ST.isPaused) {
+      $("#isi").innerHTML = `
+        <div class="sub">SESI DIJEDA (PAUSE) · ${esc(ST.sesi && ST.sesi.tier ? ST.sesi.tier : "")}</div>
+        <div class="timer kuning">${ST.isOpen ? fmtClock(elapsed) : fmtClock(left)}</div>
+        <div class="sub">hubungi kasir untuk melanjutkan sesi</div>
+        ${callButton()}`;
+    } else if (ST.isOpen) {
+      $("#isi").innerHTML = `
+        <div class="sub">OPEN BILLING · ${esc(ST.sesi && ST.sesi.tier ? ST.sesi.tier : "")}</div>
+        <div class="timer hijau">${fmtClock(elapsed)}</div>
+        <div class="sub">waktu dihitung berjalan — bayar di kasir saat selesai</div>
+        ${callButton()}`;
+    } else {
+      const cls = left <= 60 ? "merah" : left <= warn ? "kuning" : "hijau";
+      $("#isi").innerHTML = `
+        <div class="sub">waktu berjalan · ${esc(ST.sesi && ST.sesi.tier ? ST.sesi.tier : "")}</div>
+        <div class="timer ${cls}">${fmtClock(left)}</div>
+        <div class="sub">${left <= warn ? "sebentar lagi habis — siapkan uang / perpanjang di kasir" : "selamat menonton / bermain"}</div>
+        ${callButton()}`;
+    }
   } else {
+    const ad = ST.slides && ST.slides.length ? ST.slides[ST.slideIdx % ST.slides.length] : null;
     $("#isi").innerHTML = `
       <div class="clock">${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
       <div class="state" style="color:#22c55e">${esc(ST.cafe || "WARNET")}</div>
-      <div class="sub">pesan waktu bermain di kasir<br>layar ini otomatis menampilkan hitungan waktu</div>
+      ${ad ? `<img class="adimg" src="${esc(ad.image_url)}" alt="${esc(ad.title)}">` : ""}
+      <div class="sub">pesan waktu bermain di kasir · HP: <b>${location.origin}/main/${esc(ST.token)}</b></div>
       ${callButton()}`;
   }
+  const tk = $("#ticker");
+  if (ST.runningText) { tk.textContent = ST.runningText; tk.hidden = false; } else { tk.hidden = true; }
+  $("#pinbtn").hidden = false;
   wireCall();
 }
 
@@ -164,14 +195,14 @@ async function poll() {
   try {
     const d = await api("/tv/" + ST.token + "/status");
     $("#offline").hidden = true;
-    ST.sisa = d.sisa_detik; ST.localAt = Date.now();
-    // (server_time_ms vs Date.now()) offset could correct clock skew; both are
-    // only used to advance the countdown between polls, so local time is fine.
+    ST.sisa = d.sisa_detik; ST.elapsed = d.elapsed_seconds || 0; ST.localAt = Date.now();
     ST.layar = d.layar; ST.sesi = d.sesi; ST.pengaturan = d.pengaturan;
+    ST.isPaused = !!d.is_paused; ST.isOpen = !!d.is_open_billing;
+    ST.slides = d.slides || []; ST.runningText = d.running_text || "";
     ST.cafe = d.cafe_name; ST.unit = d.unit;
     if (d.layar === "berjalan") ST.latchedHabis = false;
     $("#cafe").textContent = d.cafe_name || "WARNET";
-    $("#unit").textContent = d.unit || "";
+    $("#unit").textContent = (d.unit || "") + (d.hdmi_label ? " · " + d.hdmi_label : "");
     render();
   } catch (e) {
     $("#offline").hidden = false;
@@ -189,16 +220,31 @@ async function poll() {
   if (!inUrl && !saved) { pair(); return; }
   ST.token = inUrl;
   if (inUrl && saved !== inUrl) localStorage.setItem(TOKEN_KEY, inUrl);
+  if (window.WarnetTvBridge && ST.token) { try { window.WarnetTvBridge.setToken(ST.token); } catch (e) {} }
   await poll();
   clearInterval(pollTimer); pollTimer = setInterval(poll, 5000);
   clearInterval(tickTimer);
+  setInterval(function () { if (ST.slides && ST.slides.length > 1 && ST.layar === "siaga") { ST.slideIdx++; render(); } }, 8000);
+  $("#pinbtn").onclick = async function () {
+    const pin = prompt("Masukkan PIN Staf atau Kode Darurat 6 digit:");
+    if (!pin) return;
+    try {
+      const r = await api("/tv/" + ST.token + "/verify-pin", { method: "POST", body: JSON.stringify({ pin }) });
+      alert("Terverifikasi (" + r.kind + ")");
+    } catch (e) { alert(e.message || "PIN salah"); }
+  };
   tickTimer = setInterval(function () {  // the second-by-second countdown, offline-safe
-    const left = ST.sisa - (Date.now() - ST.localAt) / 1000;
+    const left = ST.isPaused ? ST.sisa : ST.sisa - (Date.now() - ST.localAt) / 1000;
+    const elapsed = ST.isPaused ? ST.elapsed : ST.elapsed + (Date.now() - ST.localAt) / 1000;
     const t = document.querySelector(".timer");
-    if (t && ST.layar === "berjalan" && t.textContent !== fmtClock(left)) {
-      if (left <= 0) { render(); return; }
-      t.textContent = fmtClock(left);
-      t.className = "timer " + (left <= 60 ? "merah" : left <= (ST.pengaturan ? ST.pengaturan.ambang_menit * 60 : 300) ? "kuning" : "hijau");
+    if (t && ST.layar === "berjalan" && !ST.isPaused) {
+      if (ST.isOpen) {
+        t.textContent = fmtClock(elapsed);
+      } else if (t.textContent !== fmtClock(left)) {
+        if (left <= 0) { render(); return; }
+        t.textContent = fmtClock(left);
+        t.className = "timer " + (left <= 60 ? "merah" : left <= (ST.pengaturan ? ST.pengaturan.ambang_menit * 60 : 300) ? "kuning" : "hijau");
+      }
     }
     const c = document.querySelector(".clock"); if (c) c.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }, 1000);

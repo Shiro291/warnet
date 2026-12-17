@@ -30,7 +30,11 @@ def iso(value: datetime | None) -> str | None:
 def session_to_dict(session: Session, now: datetime | None = None) -> dict[str, Any]:
     remaining = 0
     if session.status == "active":
-        remaining = max(0, int((session.expires_at - (now or utcnow())).total_seconds()))
+        if session.paused_at is not None:
+            remaining = max(0, int((session.expires_at - session.paused_at).total_seconds()))
+        else:
+            remaining = max(0, int((session.expires_at - (now or utcnow())).total_seconds()))
+    elapsed = max(0, int(((session.paused_at or session.ended_at or now or utcnow()) - session.started_at).total_seconds()) - (session.paused_total_seconds or 0))
     return {
         "id": session.id,
         "pc_id": session.pc_id,
@@ -42,6 +46,16 @@ def session_to_dict(session: Session, now: datetime | None = None) -> dict[str, 
         "ended_at": iso(session.ended_at),
         "end_reason": session.end_reason,
         "remaining_seconds": remaining,
+        "elapsed_seconds": elapsed,
+        "is_open_billing": bool(session.is_open_billing),
+        "is_paused": session.paused_at is not None,
+        "paused_at": iso(session.paused_at),
+        "bonus_seconds": session.bonus_seconds or 0,
+        "member_id": session.member_id,
+        "discount_amount": session.discount_amount or 0,
+        "discount_reason": session.discount_reason,
+        "voucher_code": session.voucher_code,
+        "hdmi_label": session.hdmi_label,
         "minutes_purchased": session.minutes_purchased,
         "minutes_added": session.minutes_added,
         "total_minutes": session.minutes_purchased + session.minutes_added,
@@ -78,8 +92,18 @@ def pc_to_dict(pc: PC, now: datetime | None = None) -> dict[str, Any]:
         "default_tier_id": pc.default_tier_id,
         "is_hidden": pc.is_hidden,
         "sort_order": pc.sort_order,
+        "cleaning_until": iso(pc.cleaning_until),
+        "is_cleaning": bool(pc.cleaning_until and pc.cleaning_until > now),
+        "catatan": pc.catatan,
+        "hdmi_ports": pc.hdmi_ports,
+        "active_hdmi": pc.active_hdmi,
+        "mac_address": pc.mac_address,
+        "kategori": pc.kategori,
         "session": session_to_dict(session, now) if session is not None else None,
-        "remaining_seconds": max(0, int((session.expires_at - now).total_seconds())) if session else 0,
+        "remaining_seconds": (
+            max(0, int((session.expires_at - (session.paused_at or now)).total_seconds()))
+            if session else 0
+        ),
     }
 
 
@@ -101,6 +125,16 @@ def transaction_to_dict(tx: Transaction) -> dict[str, Any]:
         "sold_at": iso(tx.sold_at),
         "cashier": tx.cashier,
         "note": tx.note,
+        "discount_amount": tx.discount_amount or 0,
+        "voucher_code": tx.voucher_code,
+        "member_id": tx.member_id,
+        "split_tunai": tx.split_tunai or 0,
+        "split_qris": tx.split_qris or 0,
+        "split_transfer": tx.split_transfer or 0,
+        "split_saldo": tx.split_saldo or 0,
+        "is_void": bool(tx.is_void),
+        "void_reason": tx.void_reason,
+        "category": tx.category or "rental",
     }
 
 
@@ -141,6 +175,9 @@ def shift_to_dict(shift: Shift, opened_by: str | None = None) -> dict[str, Any]:
         "catatan": shift.catatan,
         "closed_by": shift.closed_by,
         "opened_by": opened_by,
+        "handover_to": shift.handover_to,
+        "handover_at": iso(shift.handover_at),
+        "handover_note": shift.handover_note,
     }
 
 
@@ -167,6 +204,10 @@ def product_to_dict(product: Product) -> dict[str, Any]:
         "kategori": product.kategori,
         "harga": product.harga,
         "stok": product.stok,
+        "hpp": product.hpp or 0,
+        "barcode": product.barcode,
+        "bundling_qty": product.bundling_qty,
+        "bundling_price": product.bundling_price,
         "is_active": product.is_active,
         "sort_order": product.sort_order,
     }

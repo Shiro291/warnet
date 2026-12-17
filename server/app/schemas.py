@@ -32,20 +32,60 @@ class SetPasswordRequest(BaseModel):
 
 class SessionStartRequest(BaseModel):
     tier_id: int | None = None  # None = free / maintenance session
-    minutes: int = Field(ge=1, le=MAX_MINUTES)
+    minutes: int = Field(default=60, ge=1, le=MAX_MINUTES)
     note: str | None = Field(default=None, max_length=255)
-    pay_method: Literal["tunai", "qris"] = "tunai"
+    pay_method: Literal["tunai", "qris", "transfer", "saldo"] = "tunai"
+    is_open_billing: bool = False
+    member_id: int | None = None
+    use_saved_minutes: int = Field(default=0, ge=0, le=MAX_MINUTES)
+    voucher_code: str | None = Field(default=None, max_length=32)
+    discount_amount: int = Field(default=0, ge=0, le=100_000_000)
+    discount_reason: str | None = Field(default=None, max_length=255)
+    supervisor_pin: str | None = Field(default=None, max_length=16)
+    hdmi_label: str | None = Field(default=None, max_length=64)
+    split_tunai: int = Field(default=0, ge=0, le=100_000_000)
+    split_qris: int = Field(default=0, ge=0, le=100_000_000)
+    split_transfer: int = Field(default=0, ge=0, le=100_000_000)
+    split_saldo: int = Field(default=0, ge=0, le=100_000_000)
 
 
 class ExtendSessionRequest(BaseModel):
     minutes: int = Field(ge=1, le=MAX_MINUTES)
     tier_id: int | None = None  # None = keep the session's tier (free sessions stay free)
     note: str | None = Field(default=None, max_length=255)
-    pay_method: Literal["tunai", "qris"] = "tunai"
+    pay_method: Literal["tunai", "qris", "transfer", "saldo"] = "tunai"
 
 
 class EndSessionRequest(BaseModel):
     reason: Literal["admin_end"] = "admin_end"
+    pay_method: Literal["tunai", "qris", "transfer", "saldo"] = "tunai"
+    discount_amount: int = Field(default=0, ge=0, le=100_000_000)
+    discount_reason: str | None = Field(default=None, max_length=255)
+
+
+class ReduceTimeRequest(BaseModel):
+    minutes: int = Field(ge=1, le=MAX_MINUTES)
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class BonusTimeRequest(BaseModel):
+    minutes: int = Field(ge=1, le=MAX_MINUTES)
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class SaveTimeRequest(BaseModel):
+    member_id: int
+    supervisor_pin: str | None = Field(default=None, max_length=16)
+
+
+class MoveUnitRequest(BaseModel):
+    target_pc_id: int
+
+
+class SessionAccessoryRequest(BaseModel):
+    accessory_id: int
+    qty: int = Field(default=1, ge=1, le=20)
+    pay_method: Literal["tunai", "qris", "transfer", "saldo"] = "tunai"
 
 
 class ShutdownRequest(BaseModel):
@@ -78,6 +118,11 @@ class PCUpdateRequest(BaseModel):
     is_hidden: bool | None = None
     plug_url: str | None = Field(default=None, max_length=255)
     """Smart plug base URL (Sonoff/Tasmota). Empty string clears it."""
+    catatan: str | None = Field(default=None, max_length=255)
+    hdmi_ports: str | None = Field(default=None, max_length=2000)
+    active_hdmi: str | None = Field(default=None, max_length=64)
+    mac_address: str | None = Field(default=None, max_length=32)
+    kategori: str | None = Field(default=None, max_length=32)
 
 
 class PCCreateRequest(BaseModel):
@@ -87,6 +132,8 @@ class PCCreateRequest(BaseModel):
     device_type: Literal["ps", "tv"] = "ps"
     default_tier_id: int | None = None
     plug_url: str | None = Field(default=None, max_length=255)
+    kategori: str | None = Field(default=None, max_length=32)
+    mac_address: str | None = Field(default=None, max_length=32)
 
 
 class TVPairingStartRequest(BaseModel):

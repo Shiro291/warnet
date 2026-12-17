@@ -37,10 +37,12 @@ SESSION_ENDED = "ended"
 SHIFT_OPEN = "buka"
 SHIFT_CLOSED = "tutup"
 
-# Payment methods: only tunai enters the drawer (kas laci); QRIS lands elsewhere.
+# Payment methods: only tunai enters the drawer (kas laci); QRIS/transfer/saldo do not.
 PAY_TUNAI = "tunai"
 PAY_QRIS = "qris"
-PAY_METHODS = (PAY_TUNAI, PAY_QRIS)
+PAY_TRANSFER = "transfer"
+PAY_SALDO = "saldo"
+PAY_METHODS = (PAY_TUNAI, PAY_QRIS, PAY_TRANSFER, PAY_SALDO)
 
 # Pengeluaran (expenses) — same categories the Delta Billing HuB cash-closing uses.
 EXPENSE_CATEGORIES = ("fnb", "operasional", "sparepart", "utilitas", "gaji", "lainnya")
@@ -87,7 +89,8 @@ class User(TimestampMixin, Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str | None] = mapped_column(String(128))
-    role: Mapped[str] = mapped_column(String(16), default="admin", nullable=False)  # admin | cashier
+    role: Mapped[str] = mapped_column(String(16), default="admin", nullable=False)  # admin | supervisor | cashier | teknisi
+    pin_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
 
@@ -136,6 +139,15 @@ class Session(TimestampMixin, Base):
     total_paid: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     cashier: Mapped[str | None] = mapped_column(String(64))
+    is_open_billing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime)
+    paused_total_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    bonus_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    member_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    discount_amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    discount_reason: Mapped[str | None] = mapped_column(String(255))
+    voucher_code: Mapped[str | None] = mapped_column(String(64))
+    hdmi_label: Mapped[str | None] = mapped_column(String(64))
 
     pc: Mapped["PC"] = relationship(back_populates="sessions", foreign_keys="Session.pc_id", lazy="raise")
 
@@ -167,6 +179,16 @@ class Transaction(Base):
     sold_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
     cashier: Mapped[str | None] = mapped_column(String(64))
     note: Mapped[str | None] = mapped_column(String(255))
+    discount_amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    voucher_code: Mapped[str | None] = mapped_column(String(64))
+    member_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    split_tunai: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    split_qris: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    split_transfer: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    split_saldo: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_void: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    void_reason: Mapped[str | None] = mapped_column(String(255))
+    category: Mapped[str] = mapped_column(String(24), default="rental", nullable=False)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Transaction #{self.id} {self.pc_name} {self.amount_paid}>"
@@ -207,6 +229,12 @@ class PC(TimestampMixin, Base):
     active_app: Mapped[str | None] = mapped_column(String(255))
     agent_locked: Mapped[bool | None] = mapped_column(Boolean)
     """Lock state the agent last reported (None = never reported)."""
+    cleaning_until: Mapped[datetime | None] = mapped_column(DateTime)
+    catatan: Mapped[str | None] = mapped_column(String(255))
+    hdmi_ports: Mapped[str | None] = mapped_column(Text)  # JSON list of {port, name, console_type}
+    active_hdmi: Mapped[str | None] = mapped_column(String(64))
+    mac_address: Mapped[str | None] = mapped_column(String(32))
+    kategori: Mapped[str | None] = mapped_column(String(32))
 
     current_session: Mapped["Session | None"] = relationship(
         foreign_keys=[current_session_id], post_update=True, lazy="raise"
@@ -281,6 +309,9 @@ class Shift(Base):
     setoran: Mapped[int | None] = mapped_column(Integer)
     catatan: Mapped[str | None] = mapped_column(Text)
     closed_by: Mapped[str | None] = mapped_column(String(64))
+    handover_to: Mapped[str | None] = mapped_column(String(64))
+    handover_at: Mapped[datetime | None] = mapped_column(DateTime)
+    handover_note: Mapped[str | None] = mapped_column(String(255))
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Shift #{self.id} {self.status}>"
@@ -324,6 +355,10 @@ class Product(TimestampMixin, Base):
     kategori: Mapped[str | None] = mapped_column(String(48))
     harga: Mapped[int] = mapped_column(Integer, nullable=False)
     stok: Mapped[int | None] = mapped_column(Integer)
+    hpp: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    barcode: Mapped[str | None] = mapped_column(String(64), index=True)
+    bundling_qty: Mapped[int | None] = mapped_column(Integer)
+    bundling_price: Mapped[int | None] = mapped_column(Integer)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
@@ -367,3 +402,394 @@ class PosSaleItem(Base):
     subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
 
     sale: Mapped["PosSale"] = relationship(back_populates="items", lazy="raise")
+
+
+# ---------- Extended BillingPS-inspired modules (100% self-hosted) ----------
+
+
+class Member(TimestampMixin, Base):
+    __tablename__ = "members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kode: Mapped[str] = mapped_column(String(24), unique=True, index=True, nullable=False)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    hp: Mapped[str | None] = mapped_column(String(32), index=True)
+    email: Mapped[str | None] = mapped_column(String(128))
+    saldo: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    poin: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    stamp: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    tier: Mapped[str] = mapped_column(String(24), default="Reguler", nullable=False)
+    discount_pct: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    saved_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    saved_minutes_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class MemberMutasi(Base):
+    __tablename__ = "member_mutasi"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), index=True, nullable=False)
+    jenis: Mapped[str] = mapped_column(String(24), nullable=False)  # topup | pakai_saldo | simpan_waktu | pakai_waktu | poin | stamp
+    jumlah: Mapped[int] = mapped_column(Integer, nullable=False)
+    saldo_akhir: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    keterangan: Mapped[str | None] = mapped_column(String(255))
+    created_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class Voucher(TimestampMixin, Base):
+    __tablename__ = "vouchers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kode: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    jenis: Mapped[str] = mapped_column(String(24), default="persen", nullable=False)  # persen | nominal | gratis_menit
+    nilai: Mapped[int] = mapped_column(Integer, nullable=False)
+    kuota: Mapped[int | None] = mapped_column(Integer)
+    terpakai: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    min_transaksi: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    jam_mulai: Mapped[str | None] = mapped_column(String(8))  # HH:MM
+    jam_selesai: Mapped[str | None] = mapped_column(String(8))  # HH:MM
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class Accessory(TimestampMixin, Base):
+    __tablename__ = "accessories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nama: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    harga: Mapped[int] = mapped_column(Integer, nullable=False)
+    stok: Mapped[int | None] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class SessionAccessory(Base):
+    __tablename__ = "session_accessories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    accessory_id: Mapped[int | None] = mapped_column(ForeignKey("accessories.id", ondelete="SET NULL"))
+    nama: Mapped[str] = mapped_column(String(64), nullable=False)
+    harga: Mapped[int] = mapped_column(Integer, nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class Supplier(TimestampMixin, Base):
+    __tablename__ = "suppliers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nama: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    kontak: Mapped[str | None] = mapped_column(String(64))
+    alamat: Mapped[str | None] = mapped_column(String(255))
+    catatan: Mapped[str | None] = mapped_column(Text)
+
+
+class Purchase(Base):
+    __tablename__ = "purchases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id", ondelete="SET NULL"), index=True)
+    supplier_nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"), index=True)
+    product_nama: Mapped[str] = mapped_column(String(64), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    harga_satuan: Mapped[int] = mapped_column(Integer, nullable=False)
+    total: Mapped[int] = mapped_column(Integer, nullable=False)
+    nota_no: Mapped[str | None] = mapped_column(String(64))
+    sumber_dana: Mapped[str] = mapped_column(String(16), default=EXPENSE_LACI, nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String(64))
+    purchased_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class StockMutation(Base):
+    __tablename__ = "stock_mutations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True, nullable=False)
+    jenis: Mapped[str] = mapped_column(String(16), nullable=False)  # masuk | keluar | opname
+    qty_delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    stok_akhir: Mapped[int] = mapped_column(Integer, nullable=False)
+    keterangan: Mapped[str | None] = mapped_column(String(255))
+    created_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class PlayboxUnit(TimestampMixin, Base):
+    __tablename__ = "playbox_units"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kode: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    kelengkapan: Mapped[str | None] = mapped_column(Text)  # JSON or text checklist
+    tarif_jam: Mapped[int] = mapped_column(Integer, default=15000, nullable=False)
+    tarif_hari: Mapped[int] = mapped_column(Integer, default=120000, nullable=False)
+    tarif_minggu: Mapped[int] = mapped_column(Integer, default=700000, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="tersedia", nullable=False)  # tersedia | disewa | maintenance
+
+
+class PlayboxRental(TimestampMixin, Base):
+    __tablename__ = "playbox_rentals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    playbox_id: Mapped[int] = mapped_column(ForeignKey("playbox_units.id", ondelete="CASCADE"), index=True, nullable=False)
+    penyewa_nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    penyewa_hp: Mapped[str] = mapped_column(String(32), nullable=False)
+    penyewa_alamat: Mapped[str | None] = mapped_column(Text)
+    penyewa_maps: Mapped[str | None] = mapped_column(String(255))
+    ktp_note: Mapped[str | None] = mapped_column(String(128))
+    jaminan: Mapped[str | None] = mapped_column(String(255))
+    deposit: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_biaya: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    denda: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pay_method: Mapped[str] = mapped_column(String(16), default=PAY_TUNAI, nullable=False)
+    checklist_json: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    due_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(16), default="berjalan", nullable=False, index=True)  # berjalan | selesai | batal
+    catatan: Mapped[str | None] = mapped_column(Text)
+    cashier: Mapped[str | None] = mapped_column(String(64))
+
+
+class Booking(TimestampMixin, Base):
+    __tablename__ = "bookings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kode: Mapped[str] = mapped_column(String(16), unique=True, index=True, nullable=False)
+    pc_id: Mapped[int | None] = mapped_column(ForeignKey("pcs.id", ondelete="SET NULL"), index=True)
+    customer_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    customer_hp: Mapped[str | None] = mapped_column(String(32))
+    device_type: Mapped[str] = mapped_column(String(8), default="ps", nullable=False)
+    start_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    dp_amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="menunggu", nullable=False, index=True)  # menunggu | konfirmasi | checkin | selesai | batal
+    note: Mapped[str | None] = mapped_column(String(255))
+
+
+class LoungeQueue(Base):
+    __tablename__ = "lounge_queues"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    customer_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    customer_hp: Mapped[str | None] = mapped_column(String(32))
+    device_type: Mapped[str] = mapped_column(String(8), default="ps", nullable=False)
+    held_pc_id: Mapped[int | None] = mapped_column(ForeignKey("pcs.id", ondelete="SET NULL"))
+    hold_until: Mapped[datetime | None] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(16), default="antre", nullable=False, index=True)  # antre | ditahan | masuk | batal
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class Tournament(TimestampMixin, Base):
+    __tablename__ = "tournaments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    game: Mapped[str] = mapped_column(String(64), nullable=False)
+    format: Mapped[str] = mapped_column(String(24), default="gugur", nullable=False)  # gugur | gugur_ganda | liga | grup
+    biaya_daftar: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    hadiah: Mapped[str | None] = mapped_column(String(255))
+    max_peserta: Mapped[int] = mapped_column(Integer, default=16, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pendaftaran", nullable=False)  # pendaftaran | berjalan | selesai | batal
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class TournamentParticipant(Base):
+    __tablename__ = "tournament_participants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tournament_id: Mapped[int] = mapped_column(ForeignKey("tournaments.id", ondelete="CASCADE"), index=True, nullable=False)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    hp: Mapped[str | None] = mapped_column(String(32))
+    paid: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    seed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class TournamentMatch(Base):
+    __tablename__ = "tournament_matches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tournament_id: Mapped[int] = mapped_column(ForeignKey("tournaments.id", ondelete="CASCADE"), index=True, nullable=False)
+    round_no: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    match_no: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    player_a: Mapped[str | None] = mapped_column(String(128))
+    player_b: Mapped[str | None] = mapped_column(String(128))
+    score_a: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    score_b: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    winner: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+
+
+class Employee(TimestampMixin, Base):
+    __tablename__ = "employees"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    jabatan: Mapped[str] = mapped_column(String(64), default="Kasir", nullable=False)
+    hp: Mapped[str | None] = mapped_column(String(32))
+    pin_code: Mapped[str | None] = mapped_column(String(16))
+    gaji_pokok: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    potongan_telat_per_menit: Mapped[int] = mapped_column(Integer, default=1000, nullable=False)
+    jadwal_masuk: Mapped[str] = mapped_column(String(8), default="09:00", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class Attendance(Base):
+    __tablename__ = "attendances"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True, nullable=False)
+    clock_in: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    clock_out: Mapped[datetime | None] = mapped_column(DateTime)
+    late_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(255))
+
+
+class Kasbon(Base):
+    __tablename__ = "kasbons"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True, nullable=False)
+    jumlah: Mapped[int] = mapped_column(Integer, nullable=False)
+    sisa: Mapped[int] = mapped_column(Integer, nullable=False)
+    cicilan_per_bulan: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    keterangan: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(16), default="aktif", nullable=False)  # aktif | lunas
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class Payroll(Base):
+    __tablename__ = "payrolls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True, nullable=False)
+    periode: Mapped[str] = mapped_column(String(7), nullable=False, index=True)  # YYYY-MM
+    gaji_pokok: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    bonus: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    potongan_telat: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    potongan_kasbon: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_diterima: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    paid_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class Asset(TimestampMixin, Base):
+    __tablename__ = "assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    kategori: Mapped[str] = mapped_column(String(48), default="Konsol", nullable=False)
+    nilai_beli: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    tanggal_beli: Mapped[str | None] = mapped_column(String(16))
+    pc_id: Mapped[int | None] = mapped_column(ForeignKey("pcs.id", ondelete="SET NULL"))
+    kondisi: Mapped[str] = mapped_column(String(24), default="baik", nullable=False)
+
+
+class MaintenanceLog(Base):
+    __tablename__ = "maintenance_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pc_id: Mapped[int | None] = mapped_column(ForeignKey("pcs.id", ondelete="SET NULL"), index=True)
+    judul: Mapped[str] = mapped_column(String(128), nullable=False)
+    deskripsi: Mapped[str | None] = mapped_column(Text)
+    biaya: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="proses", nullable=False)  # proses | selesai
+    created_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Partner(TimestampMixin, Base):
+    __tablename__ = "partners"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    hp: Mapped[str | None] = mapped_column(String(32))
+    modal: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    porsi_persen: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor: Mapped[str | None] = mapped_column(String(64), index=True)
+    action: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    target: Mapped[str | None] = mapped_column(String(128))
+    detail: Mapped[str | None] = mapped_column(Text)
+    risk_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category: Mapped[str] = mapped_column(String(32), default="sistem", nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(16), default="info", nullable=False)  # info | warn | critical
+    title: Mapped[str] = mapped_column(String(128), nullable=False)
+    body: Mapped[str | None] = mapped_column(Text)
+    link_tab: Mapped[str | None] = mapped_column(String(32))
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value_json: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class PCGame(TimestampMixin, Base):
+    __tablename__ = "pc_games"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nama: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    kategori: Mapped[str | None] = mapped_column(String(48))
+    exe_path: Mapped[str | None] = mapped_column(String(255))
+    icon_url: Mapped[str | None] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class TVAdSlide(TimestampMixin, Base):
+    __tablename__ = "tv_ad_slides"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(128), nullable=False)
+    image_url: Mapped[str] = mapped_column(Text, nullable=False)
+    duration_sec: Mapped[int] = mapped_column(Integer, default=8, nullable=False)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class SelfOrder(Base):
+    __tablename__ = "self_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_code: Mapped[str] = mapped_column(String(24), unique=True, index=True, nullable=False)
+    pc_id: Mapped[int] = mapped_column(ForeignKey("pcs.id", ondelete="CASCADE"), index=True, nullable=False)
+    pc_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    order_type: Mapped[str] = mapped_column(String(16), nullable=False)  # session | extend | fnb
+    tier_id: Mapped[int | None] = mapped_column(Integer)
+    minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    items_json: Mapped[str | None] = mapped_column(Text)
+    base_amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    unique_code: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_amount: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    pay_method: Mapped[str] = mapped_column(String(16), default="qris_unik", nullable=False)  # qris_unik | tunai | saldo
+    member_id: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False, index=True)  # pending | approved | rejected | expired
+    approved_by: Mapped[str | None] = mapped_column(String(64))
+    notif_package: Mapped[str | None] = mapped_column(String(128))
+    notif_raw: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)

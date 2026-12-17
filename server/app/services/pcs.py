@@ -52,9 +52,11 @@ def is_online(pc: PC, now: datetime | None = None) -> bool:
 def effective_session(pc: PC, now: datetime | None = None) -> Session | None:
     """The session that currently gives the PC time, or None (no session / already expired)."""
     session = pc.current_session
-    if session is None:
+    if session is None or session.status != "active":
         return None
-    if session.status != "active" or session.expires_at <= (now or utcnow()):
+    if session.is_open_billing or session.paused_at is not None:
+        return session
+    if session.expires_at <= (now or utcnow()):
         return None
     return session
 
