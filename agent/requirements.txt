@@ -1,0 +1,6 @@
+# Runtime dependencies of the Warnet client agent (Python 3.10 - 3.13, 64-bit).
+# Tkinter is part of Python itself (tick "tcl/tk and IDLE" in the Python installer);
+# keyboard/mouse blocking, the active-window lookup and shutdown use ctypes only.
+websockets>=13.1,<17
+mss>=9.0,<11
+Pillow>=10.3,<12

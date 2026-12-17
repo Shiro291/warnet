@@ -1,0 +1,37 @@
+; Warnet Agent configuration.
+; Rename to agent.cfg and put it next to WarnetAgent.exe (or in %ProgramData%\WarnetAgent).
+; Command line options and WARNET_AGENT_* environment variables override this file.
+
+[server]
+; Base URL of the Warnet server (the machine running "python run.py").
+url = http://192.168.1.10:8000
+; Enrollment secret: must equal WARNET_AGENT_ENROLL_SECRET on the server. It is only used
+; until the server has issued this PC its own token, which is then kept in the data folder.
+secret = change-me-before-deployment
+
+[agent]
+; Name of this PC in the dashboard (PC-01, PC-02, ...). Empty = Windows computer name.
+pc_name =
+; Seconds between two heartbeats (1-60). The server marks the PC offline after
+; WARNET_OFFLINE_AFTER_SECONDS without a heartbeat (default 20).
+heartbeat_interval = 5
+; true = no lock screen and no input blocking (testing only, never on a customer PC)
+headless = false
+; Folder for the log, the token and the saved session. Empty = %ProgramData%\WarnetAgent,
+; which every Windows account on this PC shares (a customer switching accounts is still
+; locked out). If it is not writable the agent falls back to %LOCALAPPDATA%\WarnetAgent.
+data_dir =
+; true = also disable Task Manager (Ctrl+Shift+Esc, "new task") while the PC is locked.
+; Needs the "Prevent access to registry editing tools" group policy to be off.
+disable_task_manager_when_locked = false
+; Floating "time left" widget shown during a session
+show_time_overlay = true
+; DEBUG, INFO, WARNING or ERROR
+log_level = INFO
+
+[screenshot]
+; Remote view: frames are scaled to this width and sent as JPEG of this quality (10-90)
+max_width = 1024
+quality = 40
+; The dashboard polls every 5 s; a frame is never taken more often than this
+min_interval_ms = 1000

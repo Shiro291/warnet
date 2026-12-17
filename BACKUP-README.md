@@ -1,37 +1,53 @@
-# Backup in this repository
+# Backup warnet-management-system
 
-This repository keeps the whole warnet-management-system (server + PC agent +
-launcher + dashboard + tests) as a restorable archive, pushed automatically
-from the machine that built it.
+Repo ini adalah salinan **plain source tree** dari folder
+`warnet-management-system` (server FastAPI + dashboard kasir + agent PC +
+launcher + tes). Setiap file source ada utuh sebagai file biasa — bukan lagi
+arsip b64 seperti dulu. Metode arsip lama (`warnet-backup/*.b64`,
+`restore.py`, `restore-from-github.sh`, `RESTORE-FROM-GITHUB.bat`) sudah
+dihapus dari repo ini.
 
-## If your local files are lost - rebuild them
+## Kalau file lokal hilang — cara pulihkan
 
-1. Get this repository (clone it, or Code -> Download ZIP, and unzip).
-2. Double-click `RESTORE-FROM-GITHUB.bat` (Windows) or run
-   `./restore-from-github.sh` (Linux/macOS). Needs Python 3, nothing else.
-3. All project files appear next to the scripts; then run `START-HERE.bat`
-   (Windows) or `setup.sh` (Linux) to get the server running again.
+1. Ambil repo ini: `git clone https://github.com/Shiro291/warnet.git`, atau
+   **Code → Download ZIP** lalu ekstrak.
+2. `tar`/unzip menghasilkan folder `warnet` yang berisi seluruh source.
+   Ganti namanya jadi `warnet-management-system` (atau apa pun) — tidak wajib.
+3. Di PC kasir: jalankan `START-HERE.bat` (Windows) atau `./setup.sh`
+   (Linux/macOS). Script itu memasang dependensi, membuat `server/.env`
+   baru (dengan enrollment secret baru), dan menyalakan server.
+4. Agent di PC game tidak perlu dipasang ulang: token tiap PC masih ada di
+   `server/data/warnet.db`. Kalau database juga hilang, daftar ulang agent
+   dari tab **Setup** dashboard (unduh paket agent siap pakai).
 
-The archive is `warnet-backup/warnet-backup.0*.b64` (6 parts). `restore.py`
-glues them together, checks the sha256 checksum in
-`warnet-backup/warnet-backup.sha256`, and only then extracts. A corrupted
-download is reported, never half-restored.
+Yang **tidak** ikut backup (disengaja):
 
-## What is inside the archive / what is not
+- `server/data/` — database asli (transaksi, daftar PC, sesi). Aman kan
+  salinannya secara manual! Lihat catatan di bawah.
+- `server/.env` dan `agent/agent.cfg` — rahasia; dibuat ulang otomatis oleh
+  setup, agent cukup di-enroll ulang lewat tab Setup.
+- `agent/warnet.ico`, `agent/warnet_agent/warnet.png` — file biner; dibuat
+  ulang dengan `tools/make_icon.py`.
+- `agent/dist/WarnetAgent.exe` — hasil build; bangun ulang dengan
+  `agent/build.bat`.
 
-Inside: all source code, scripts, tests, dashboard, launcher sources.
-Not inside (on purpose):
+## Menjaga backup tetap baru
 
-- `server/data/` - your real database (transactions, PC list) lives on the
-  server machine and is not part of the code backup.
-- `server/.env` and `agent/agent.cfg` - secrets. `setup.sh`/`START-HERE.bat`
-  regenerate `server/.env` on first run; the agent enrollment is redone from
-  the dashboard's Setup tab (or by running `agent/install.bat` on each PC).
+Setiap kali ada perubahan di folder `warnet-management-system`, jalankan dari
+dalam folder itu:
 
-## Keeping it up to date afterwards
+- Windows: dobel-klik `SYNC-TO-GITHUB.bat`
+- Linux/macOS: `./sync-to-github.sh` (mode cek saja: `./sync-to-github.sh --check`)
 
-After restoring, run `SYNC-TO-GITHUB.bat` (or `./sync-to-github.sh`) from the
-restored folder whenever you change something. That tool uploads the plain
-files (one per file) to this repository - from that point the repository
-becomes a normal source tree and the `warnet-backup/` archive parts are
-removed automatically.
+Script itu membuat repo GitHub **persis sama** dengan folder lokal: file
+berubah ditimpa, file yang dihapus lokal ikut terhapus di GitHub. Login
+GitHub diminta sekali oleh git (atau pakai token:
+https://github.com/settings/tokens, lalu taruh di
+`WARNET_GIT_URL=https://<token>@github.com/Shiro291/warnet.git`).
+
+## Penting: database transaksi tidak ada di sini
+
+`server/data/warnet.db` (semua transaksi, harga, unit, sesi) **tidak** ikut
+backup GitHub karena berisi data operasional. Salin file itu ke flashdisk /
+cloud secara rutin — cukup copy satu file saat server mati (atau pakai
+`sqlite3 .backup` saat server jalan).

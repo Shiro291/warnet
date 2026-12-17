@@ -1,0 +1,928 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warnet Dashboard</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b1220'/%3E%3Ccircle cx='8' cy='8' r='5.4' stroke='%2322c55e' stroke-width='2' fill='none'/%3E%3Cpath d='M8 8V4.6M8 8h2.6' stroke='%23e5e7eb' stroke-width='1.6'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0b1220;--panel:#101a2c;--panel2:#16233a;--line:#22304a;--text:#e5e7eb;--muted:#8fa1bb;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--blue:#3b82f6}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
+button{font:inherit;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}
+button:hover{border-color:#33507a}button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:#166534;border-color:#1c7a41}button.primary:hover{background:#15803d}
+button.danger{background:#7f1d1d;border-color:#991b1b}button.danger:hover{background:#991b1b}
+button.ghost{background:transparent}
+input,select,textarea{font:inherit;background:#0d1729;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 10px;width:100%}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue)}
+label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+a{color:#7dd3fc;text-decoration:none}a:hover{text-decoration:underline}
+#app{max-width:1280px;margin:0 auto;padding:16px}
+header.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:14px}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#0b1220,#1c7a41);display:flex;align-items:center;justify-content:center;border:1px solid #1c7a41}
+.brand h1{font-size:17px;margin:0;letter-spacing:.4px}
+.brand small{display:block;color:var(--muted);font-size:11px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--red);display:inline-block;margin-right:5px}
+.dot.ok{background:var(--green)}.dot.warn{background:var(--amber)}
+.pill{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:12px;color:var(--muted)}
+.pill b{color:var(--text)}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+nav button{border-radius:10px}
+nav button.active{background:#1c7a41;border-color:#22c55e;color:#fff}
+main{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;min-height:400px}
+#login{max-width:380px;margin:8vh auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px}
+#login h1{margin:0 0 4px;font-size:22px;letter-spacing:.5px}
+#login p{color:var(--muted);margin:0 0 14px;font-size:13px}
+.err{color:var(--red);font-size:13px;min-height:18px;margin-top:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.card{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:12px;padding:12px 14px;cursor:pointer;transition:transform .06s}
+.card:hover{transform:translateY(-2px);border-color:#33507a}
+.card.in_use{border-left-color:var(--blue)}.card.available{border-left-color:var(--green)}.card.offline{opacity:.6;border-left-color:#64748b}
+.card h3{margin:0 0 2px;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+.card .sub{color:var(--muted);font-size:12px;min-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .timer{font-size:26px;font-variant-numeric:tabular-nums;margin:6px 0 2px}
+.timer.warn{color:var(--amber)}.timer.low{color:var(--red)}
+.badge{font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.badge.in_use{color:#93c5fd;border-color:#1d4ed8}.badge.available{color:#86efac;border-color:#166534}.badge.offline{color:#94a3b8}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:11px}
+.empty{color:var(--muted);text-align:center;padding:40px 10px;line-height:1.8}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{color:var(--muted);text-align:left;font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid #182742;vertical-align:top}
+tr:hover td{background:#131f33}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.filters>div{min-width:140px}
+.filters input,.filters select{width:auto;min-width:140px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.stat .v{font-size:22px;font-variant-numeric:tabular-nums}
+.stat .k{color:var(--muted);font-size:12px}
+.bars{display:flex;align-items:flex-end;gap:4px;height:110px;padding:6px 2px 0}
+.bars .bar{flex:1;background:linear-gradient(180deg,#3b82f6,#1d4ed8);border-radius:4px 4px 0 0;min-height:2px;position:relative}
+.bars .bar.today{background:linear-gradient(180deg,#22c55e,#166534)}
+.bars .bar span{position:absolute;bottom:-18px;left:50%;transform:translateX(-50%);color:var(--muted);font-size:9px;white-space:nowrap}
+.bars-wrap{overflow-x:auto;padding-bottom:22px}
+.bars-title{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:6px}
+.back{position:fixed;inset:0;background:rgba(4,8,15,.72);display:flex;align-items:flex-start;justify-content:center;padding:5vh 12px;z-index:20;overflow:auto}
+.modal{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;width:100%;max-width:560px}
+.modal h2{margin:0;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+.modal .close{background:transparent;border:none;font-size:20px;color:var(--muted)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:12px 0;font-size:13px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-word}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+hr{border:none;border-top:1px solid var(--line);margin:14px 0}
+.screen-box{background:#000;border-radius:10px;overflow:hidden;position:relative}
+.screen-box img{display:block;width:100%;min-height:200px}
+.screen-cap{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin:8px 0 0}
+.warnbox{background:#3a2b0a;border:1px solid #7c5a10;color:#fcd34d;border-radius:8px;padding:8px 12px;font-size:12px;margin:10px 0}
+#toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:340px}
+.toast{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+.toast.ok{border-left-color:var(--green)}.toast.err{border-left-color:var(--red)}
+#alarmbar{position:fixed;top:0;left:0;right:0;z-index:60;background:#7f1d1d;border-bottom:2px solid var(--red);color:#fff;padding:10px 16px;display:none;align-items:center;gap:12px;font-weight:600;animation:pulse 1s infinite}
+@keyframes pulse{0%,100%{background:#7f1d1d}50%{background:#991b1b}}
+#alarmbar .ab-list{flex:1;font-weight:400}
+#alarmbar button{background:#fff;color:#7f1d1d;font-weight:700}
+.card.ps{border-left-color:var(--amber)}.card.tv{border-left-color:#a78bfa}
+.card.in_use.expired{border-color:var(--red);animation:blinkcard 1s infinite}
+@keyframes blinkcard{50%{border-color:var(--amber)}}
+.typetag{font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin-left:6px;letter-spacing:.5px}
+.typetag.ps{color:#fbbf24;border-color:#92600a}.typetag.tv{color:#c4b5fd;border-color:#5b4595}
+.tier-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #182742}
+.tier-row .tag{font-size:11px;color:var(--muted)}
+.muted{color:var(--muted)}.small{font-size:12px}
+@media(max-width:600px){.kv{grid-template-columns:1fr}.actions button{flex:1}}
+</style>
+</head>
+<body>
+<div id="alarmbar"><span>⚠ WAKTU HABIS:</span><span class="ab-list" id="alarm-list"></span><button id="alarm-dismiss">OK, ditangani</button></div>
+<div id="app"><div class="empty">Loading…</div></div>
+<div id="toasts"></div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+/* Server address. Empty = the page was opened from the warnet server itself.
+   The Vercel build replaces the BUILD_API_BASE line with the WARNET_API_BASE value. */
+const BUILD_API_BASE = "";
+function apiBase() {
+  const saved = localStorage.getItem("warnet_server");
+  return String(saved != null ? saved : BUILD_API_BASE).replace(/\/+$/, "");
+}
+function apiUrl(path) { return apiBase() + path; }
+function wsUrl(path) {
+  const u = new URL(apiUrl(path), location.href);
+  u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  return u.toString();
+}
+function serverHost() {
+  try { return apiBase() ? new URL(apiBase()).host : location.host; }
+  catch (e) { return apiBase() || location.host; }
+}
+
+const S = {
+  token: localStorage.getItem("warnet_token") || "",
+  user: null, meta: null, pcs: new Map(), tiers: [], today: null,
+  ws: null, wsOk: false, tab: "grid", screenTimer: null,
+  alarms: new Map(), beeped: new Map(), audioCtx: null,
+};
+
+/* ---------- alarm (time up on ps/tv units) ---------- */
+function ensureAudio() {
+  if (!S.audioCtx) { try { S.audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (S.audioCtx && S.audioCtx.state === "suspended") S.audioCtx.resume();
+  return S.audioCtx;
+}
+function beep(pattern) {
+  const ctx = ensureAudio(); if (!ctx) return;
+  const notes = pattern || [[880, 0.18], [1100, 0.18], [880, 0.18]];
+  let t = ctx.currentTime;
+  notes.forEach(function (n) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "square"; o.frequency.value = n[0];
+    g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + n[1]);
+    o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + n[1]);
+    t += n[1] + 0.06;
+  });
+}
+function addAlarm(pcName, pcId) {
+  if (S.alarms.has(pcId)) return;
+  S.alarms.set(pcId, pcName);
+  renderAlarms();
+}
+function renderAlarms() {
+  const bar = $("#alarmbar"), list = $("#alarm-list");
+  if (!bar) return;
+  if (!S.alarms.size) { bar.classList.remove("on"); bar.style.display = "none"; return; }
+  bar.style.display = "flex";
+  list.textContent = Array.from(S.alarms.values()).join(" · ");
+}
+function initAlarmBar() {
+  const btn = $("#alarm-dismiss");
+  if (btn) btn.onclick = function () { S.alarms.clear(); renderAlarms(); };
+}
+
+/* ---------- API ---------- */
+async function api(path, opts) {
+  opts = opts || {};
+  const headers = {};
+  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  if (S.token) headers["Authorization"] = "Bearer " + S.token;
+  const res = await fetch(apiUrl(path), Object.assign({}, opts, { headers: headers }));
+  if (res.status === 401) { doLogout("Session expired — please sign in again."); throw new Error("unauthorized"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const err = new Error(data.detail || ("HTTP " + res.status)); err.code = data.code; throw err; }
+  return data;
+}
+
+/* ---------- helpers ---------- */
+function fmtMoney(n) {
+  const sym = S.meta ? S.meta.currency_symbol + " " : "Rp ";
+  const sep = S.meta ? S.meta.currency_thousands_sep : ".";
+  return sym + String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, "\u0001").replace(/\u0001/g, sep);
+}
+function fmtClock(s) { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ":" : "") + String(m).padStart(2, "0") + ":" + String(x).padStart(2, "0"); }
+function localStamp(iso) { return iso ? new Date(iso).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"; }
+
+function toast(text, kind, ms) {
+  const el = document.createElement("div");
+  el.className = "toast " + (kind || "ok"); el.textContent = text;
+  $("#toasts").appendChild(el);
+  setTimeout(function () { el.style.opacity = "0"; el.style.transition = "opacity .4s"; setTimeout(function () { el.remove(); }, 500); }, ms || 4000);
+}
+
+/* ---------- boot ---------- */
+async function boot() {
+  const q = new URLSearchParams(location.search);
+  if (q.has("server")) {
+    localStorage.setItem("warnet_server", q.get("server").replace(/\/+$/, ""));
+    history.replaceState(null, "", location.pathname);
+  }
+  if (!S.token) return renderLogin();
+  try {
+    const me = await api("/api/meta");
+    S.user = me.user; S.meta = me;
+    ingestPcs(await api("/api/pcs"));
+    renderShell();
+    initAlarmBar();
+    connectWS();
+  } catch (e) { if (e.message !== "unauthorized") renderLogin(e.message); }
+}
+
+function doLogout(msg) {
+  if (msg) toast(msg, "err");
+  try { if (S.ws) S.ws.close(); } catch (e) {}
+  S.token = ""; S.user = null; S.pcs.clear();
+  localStorage.removeItem("warnet_token");
+  stopScreen(); renderLogin();
+}
+
+/* ---------- login ---------- */
+function renderLogin(message) {
+  stopScreen();
+  $("#app").innerHTML = `
+  <form id="login">
+    <h1>WARNET</h1>
+    <p>Sign in to the management dashboard</p>
+    <label>Server address</label>
+    <input id="ls" autocomplete="url" placeholder="http://192.168.1.10:8000" value="${esc(apiBase())}">
+    <p class="small muted" style="margin:4px 0 0">Leave empty when this page is opened from the warnet server itself. On the hosted dashboard enter the server's https:// address (real-time updates); http://localhost:8000 also works when the browser runs on the server PC.</p>
+    <label>Username</label><input id="lu" autocomplete="username" autofocus>
+    <label>Password</label><input id="lp" type="password" autocomplete="current-password">
+    <div class="err" id="lerr">${esc(message || "")}</div>
+    <button class="primary" type="submit" style="width:100%;margin-top:6px">Sign in</button>
+  </form>`;
+  $("#login").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    $("#lerr").textContent = "";
+    const base = ($("#ls").value || "").trim().replace(/\/+$/, "");
+    if (base && !/^https?:\/\//i.test(base)) return $("#lerr").textContent = "Server address must start with http:// or https://";
+    localStorage.setItem("warnet_server", base);
+    try {
+      const r = await fetch(apiBase() + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: $("#lu").value.trim(), password: $("#lp").value }) });
+      const data = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(data.detail || "Sign-in failed");
+      S.token = data.access_token; localStorage.setItem("warnet_token", S.token);
+      boot();
+    } catch (e) { $("#lerr").textContent = reachProblem(base, e); }
+  });
+  $("#lu").focus();
+}
+
+/* Why a sign-in request never reached the server. The browser decides what an https
+   page may call (measured in Chromium 143: http://127.0.0.1 and http://localhost work;
+   an address known to be on the local network gets its requests through, other http
+   addresses are blocked as mixed content) - so nothing is refused here up front. */
+function reachProblem(base, e) {
+  if (!(e instanceof TypeError)) return e.message;
+  let where = base || location.host;
+  if (!base) return "Could not reach the Warnet server at " + where + ". Is it running? Open the dashboard with START-HERE.bat on the server.";
+  if (location.protocol === "https:" && /^http:\/\//i.test(base)) {
+    if (/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//i.test(base + "/"))
+      return "No Warnet server answers at " + base + " on this PC - is it running on that port?";
+    return "The browser did not reach " + base + ". An https page may call http://127.0.0.1 or http://localhost; a LAN address over http depends on the browser (recent Chrome asks for permission), anything else is blocked. Use the server's https:// address (for example a Cloudflare Tunnel) or open the dashboard from the server itself.";
+  }
+  return "Could not reach " + base + ". The server may be offline, a firewall may block it, or (for an https address) its certificate is not accepted by this browser.";
+}
+
+/* ---------- shell ---------- */
+function renderShell() {
+  stopScreen();
+  $("#app").innerHTML = `
+  <header class="top">
+    <div class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.4" stroke="#22c55e" stroke-width="2" fill="none"/><path d="M8 8V4.6M8 8h2.6" stroke="#e5e7eb" stroke-width="1.6"/></svg></div>
+      <div><h1>${esc(S.meta.cafe_name || "WARNET")}</h1><small>${new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${esc(S.meta.timezone || "")}</small></div>
+    </div>
+    <span class="pill"><span class="dot" id="conn-dot"></span><span id="conn-txt">connecting</span></span>
+    <span class="pill">Server <b>${esc(serverHost())}</b></span>
+    <span class="pill">Today <b id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</b> · <span id="today-tx">0</span> sales</span>
+    <span class="pill">${esc(S.user.username)} · ${esc(S.user.role)}</span>
+    <button class="ghost" id="signout">Sign out</button>
+  </header>
+  <nav>
+    <button data-tab="grid" class="active">PC Grid</button>
+    <button data-tab="pricing">Pricing</button>
+    <button data-tab="ledger">Ledger</button>
+    <button data-tab="reports">Reports</button>
+    <button data-tab="setup">Setup</button>
+  </nav>
+  <main id="tab-grid"><div class="grid" id="grid"></div></main>
+  <main id="tab-pricing" hidden></main>
+  <main id="tab-ledger" hidden></main>
+  <main id="tab-reports" hidden></main>
+  <main id="tab-setup" hidden></main>`;
+  $("#signout").onclick = function () { doLogout(); };
+  document.querySelectorAll("nav button").forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
+  updateGrid();
+}
+
+function switchTab(tab) {
+  S.tab = tab;
+  document.querySelectorAll("nav button").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
+  ["grid", "pricing", "ledger", "reports", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
+  if (tab === "pricing") loadPricing();
+  if (tab === "ledger") loadLedger();
+  if (tab === "reports") loadReports();
+  if (tab === "setup") loadSetup();
+}
+
+/* ---------- live data ---------- */
+function ingestPcs(data) {
+  if (data.pcs) { S.pcs.clear(); data.pcs.forEach(function (p) { p.receivedAt = Date.now(); S.pcs.set(p.id, p); }); }
+  if (data.tiers) S.tiers = data.tiers;
+  if (data.today) setToday(data.today);
+  if (data.meta) S.meta = data.meta;
+}
+function setToday(t) {
+  S.today = t;
+  const el = $("#today-income"); if (el) el.textContent = fmtMoney(t.total_amount);
+  const tx = $("#today-tx"); if (tx) tx.textContent = t.transaction_count;
+}
+let todayTimer = null;
+function refreshToday() {
+  clearTimeout(todayTimer);
+  todayTimer = setTimeout(async function () {
+    try { const d = await api("/api/pcs"); if (d.today) setToday(d.today); } catch (e) {}
+  }, 1200);
+}
+
+function connectWS() {
+  let ws;
+  try { ws = new WebSocket(wsUrl("/api/ws/admin?token=" + encodeURIComponent(S.token))); }
+  catch (e) {
+    /* The browser refused the live link itself (an https page may not open an insecure
+       WebSocket except to 127.0.0.1/localhost). Everything else still works; the 10-second
+       polling below keeps the screen current. No retry: the answer will not change. */
+    S.ws = null; S.wsOk = false;
+    setConn("down", "polling every 10 s");
+    toast("The browser blocks the live link to " + apiBase() + ". Use the server's https:// address for real-time updates; the dashboard refreshes every 10 s instead.", "err", 12000);
+    return;
+  }
+  S.ws = ws;
+  ws.onopen = function () { S.wsOk = true; setConn("ok", "live"); };
+  ws.onclose = function () { S.wsOk = false; setConn("down", "reconnecting"); setTimeout(connectWS, 6000); };
+  ws.onmessage = function (ev) {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === "pcs") { ingestPcs({ pcs: m.pcs }); updateGrid(); }
+    else if (m.type === "pc") { m.pc.receivedAt = Date.now(); S.pcs.set(m.pc.id, m.pc); updateGrid(); refreshDialog(m.pc); }
+    else if (m.type === "pc_removed") { S.pcs.delete(m.pc_id); updateGrid(); }
+    else if (m.type === "transaction") {
+      refreshToday();
+      if (m.event === "created" && m.transaction) toast(m.transaction.pc_name + ": " + fmtMoney(m.transaction.amount_paid) + " (" + m.transaction.duration_minutes + " min)", "ok");
+      if (S.tab === "ledger") loadLedger();
+    }
+    else if (m.type === "session" && m.event === "ended") {
+      const endedPc = m.session ? Array.from(S.pcs.values()).find(function (p) { return p.session && p.session.id === m.session.id; }) : null;
+      const isConsole = endedPc && endedPc.device_type && endedPc.device_type !== "pc";
+      if (m.reason === "expired" && isConsole) {
+        addAlarm(endedPc.name, endedPc.id);
+        beep([[880, 0.22], [1100, 0.22], [880, 0.22], [1100, 0.22]]);
+      } else if (m.reason === "expired") {
+        toast("Session ended (expired)", "ok");
+      } else toast("Session ended (" + m.reason + ")", "ok");
+    }
+    else if (m.type === "tv_call" && m.pc) {
+      m.pc.receivedAt = Date.now(); S.pcs.set(m.pc.id, m.pc); updateGrid(); refreshDialog(m.pc);
+      addAlarm(m.pc.name + " — KASIR DIPANGGIL", "call-" + m.pc.id);
+      beep([[520, 0.2], [780, 0.2], [520, 0.2], [780, 0.2]]);
+      toast(m.pc.name + ": pelanggan memanggil kasir", "err", 8000);
+    }
+    else if (m.type === "pricing_changed") { api("/api/pricing").then(function (r) { S.tiers = r.tiers; if (S.tab === "pricing") loadPricing(); }).catch(function () {}); }
+  };
+}
+function setConn(cls, txt) {
+  const d = $("#conn-dot"), t = $("#conn-txt");
+  if (d) d.className = "dot " + cls;
+  if (t) t.textContent = txt;
+}
+setInterval(function () {
+  if (!S.wsOk && S.token && $("#grid")) api("/api/pcs").then(ingestPcs).then(updateGrid).catch(function () {});
+}, 10000);
+
+/* countdown tick */
+setInterval(function () {
+  document.querySelectorAll("[data-rem]").forEach(function (el) {
+    const p = S.pcs.get(+el.dataset.pc); if (!p || !p.session) return;
+    const left = p.session.remaining_seconds - (Date.now() - p.receivedAt) / 1000;
+    el.textContent = fmtClock(left);
+    el.className = "timer " + (left <= 60 ? "low" : left <= 300 ? "warn" : "");
+    // one soft beep per unit when the last minute starts (consoles especially)
+    if (left <= 60 && left > 0 && !S.beeped.has(p.id)) {
+      S.beeped.set(p.id, true);
+      if (p.device_type && p.device_type !== "pc") beep([[660, 0.12], [660, 0.12]]);
+    }
+    if (left > 90) S.beeped.delete(p.id);
+  });
+}, 1000);
+
+/* ---------- grid ---------- */
+function updateGrid() {
+  const grid = $("#grid"); if (!grid) return;
+  const pcs = Array.from(S.pcs.values()).sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); });
+  if (!pcs.length) {
+    grid.innerHTML = `<div class="empty">No PCs yet.<br>Open the <b>Setup</b> tab and download the ready-made agent setup —<br>extract it on a gaming PC and double-click <b>SETUP-AGENT.bat</b>;<br>the PC appears here automatically.</div>`;
+    return;
+  }
+  grid.innerHTML = pcs.map(function (p) {
+    const st = p.status || (p.online ? "available" : "offline");
+    const rem = p.session ? p.session.remaining_seconds : 0;
+    const kind = p.device_type || "pc";
+    const isConsole = kind !== "pc";
+    const typeTag = isConsole ? `<span class="typetag ${kind}">${kind.toUpperCase()}</span>` : "";
+    return `<div class="card ${st} ${kind}" data-pc="${p.id}">
+      <h3>${esc(p.name)} ${typeTag}<span class="badge ${st}">${st === "in_use" ? "in use" : esc(st)}</span></h3>
+      <div class="sub">${isConsole ? (st === "in_use" ? "waktu berjalan — kasir waktunya alarm" : "siap — tanpa agent") : (p.active_window ? esc(p.active_window) : (st === "offline" ? "agent offline" : "locked — no session"))}</div>
+      <div class="timer ${p.session ? (rem <= 60 ? "low" : rem <= 300 ? "warn" : "") : ""}" ${p.session ? `data-rem data-pc="${p.id}"` : ""}>${p.session ? fmtClock(rem) : "—"}</div>
+      <div class="sub">${p.session ? esc(p.session.tier) + " · " + p.session.total_minutes + " min · " + fmtMoney(p.session.total_paid) : "&nbsp;"}</div>
+      <div class="meta"><span>${esc(p.session ? (p.session.cashier || "") : (isConsole ? "" : (p.agent_version || "")))}</span>${p.desynced && !isConsole ? '<span style="color:var(--amber)">state mismatch</span>' : ""}<span>${esc(p.ip_address || "")}</span></div>
+    </div>`;
+  }).join("");
+  grid.querySelectorAll(".card[data-pc]").forEach(function (el) { el.onclick = function () { openPc(+el.dataset.pc); }; });
+}
+
+/* ---------- PC dialog ---------- */
+function openPc(id) {
+  const p = S.pcs.get(id); if (!p) return;
+  closeDialog();
+  const st = p.status || (p.online ? "available" : "offline");
+  const kind = p.device_type || "pc";
+  const isConsole = kind !== "pc";
+  const tiers = S.tiers.filter(function (t) { return t.is_active; });
+  const d = document.createElement("div");
+  d.className = "back"; d.id = "pcdlg"; d.dataset.pcId = id;
+  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+    <h2>${esc(p.name)} ${isConsole ? `<span class="typetag ${kind}">${kind.toUpperCase()}</span>` : ""} <span class="badge ${st}">${st === "in_use" ? "in use" : esc(st)}</span><button class="close" id="dclose">✕</button></h2>
+    ${p.desynced && !isConsole ? `<div class="warnbox">The agent's lock state disagrees with the server (a command may still be pending). It resolves on the next heartbeat.</div>` : ""}
+    ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()} tanpa agent: waktu dihitung server, alarm bunyi saat habis${pc.plug_url ? " — colokan pintar otomatis memutus daya saat habis" : " — colokan pintar (opsional, di bawah) bisa memutus daya otomatis"}. Timer di TV: buka <b>/tv</b> di browser TV, lalu pasangkan kodenya di bawah.</div>` : ""}
+    <dl class="kv">
+      <dt>Identity</dt><dd>${esc(p.identity)}</dd>
+      ${isConsole ? "" : `<dt>Address</dt><dd>${esc(p.ip_address || "—")}${p.hostname ? " · " + esc(p.hostname) : ""}</dd>
+      <dt>Agent</dt><dd>${esc(p.agent_version || "—")} · last seen ${localStamp(p.last_seen_at)}</dd>
+      <dt>Active window</dt><dd>${p.active_window ? esc(p.active_window) : "—"}${p.active_app ? " (" + esc(p.active_app) + ")" : ""}</dd>`}
+    </dl>
+    <div id="dsession">${sessionBlock(p, tiers)}</div>
+    ${isConsole ? consoleBlock(p) : ""}
+    <div class="actions">
+      ${isConsole ? "" : `<button id="dping">Ping agent</button><button id="devents">History</button><button id="dscreen">View screen</button>`}
+      ${p.session ? `<button id="dend" class="danger">End session</button>` : (isConsole ? "" : `<button id="dshutdown" class="danger">Shut down…</button>`)}
+    </div>
+    <div id="dscreenbox" hidden>
+      <hr><div class="screen-box"><img id="shotimg" alt="live screen"></div>
+      <div class="screen-cap"><span id="shotcap">waiting for the first frame…</span><button class="ghost small" id="shotnow">Refresh now</button></div>
+    </div>
+    <div id="deventsbox" hidden><hr><div id="deventslist" class="small muted">loading…</div></div>
+    <div id="dshutdownbox" hidden>
+      <hr><label>Delay (seconds)</label><input id="shdelay" type="number" value="60" min="0" max="3600">
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="shrestart" style="width:auto"> Restart instead of shutting down</label>
+      <label>Message shown on the PC</label><input id="shmsg" placeholder="Warnet is closing">
+      <div class="actions"><button class="danger" id="shgo">Confirm shutdown</button><button class="ghost" id="shcancel">Cancel</button></div>
+    </div>
+  </div>`;
+  d.onclick = function (e) { if (e.target === d) closeDialog(); };
+  document.body.appendChild(d);
+  $("#dclose").onclick = closeDialog;
+  const pingBtn = $("#dping");
+  if (pingBtn) pingBtn.onclick = async function () {
+    try { const r = await api("/api/pcs/" + p.id + "/ping", { method: "POST" }); toast(p.name + " answered in " + r.rtt_ms + " ms", "ok"); }
+    catch (e) { toast(e.message, "err"); }
+  };
+  const evBtn = $("#devents");
+  if (evBtn) evBtn.onclick = function () { loadEvents(p.id); };
+  const scBtn = $("#dscreen");
+  if (scBtn) scBtn.onclick = function () { toggleScreen(p); };
+  const shotnow = $("#shotnow");
+  if (shotnow) shotnow.onclick = function () { grabScreen(p); };
+  wireDialogButtons(p);
+  if (isConsole) wireConsoleBlock(p);
+  const endBtn = $("#dend");
+  if (endBtn) endBtn.onclick = async function () {
+    if (!confirm("End the session on " + p.name + "? The PC locks immediately.")) return;
+    try { await api("/api/sessions/" + p.session.id + "/end", { method: "POST", body: "{}" }); toast("Session ended on " + p.name, "ok"); }
+    catch (e) { toast(e.message, "err"); }
+  };
+  const sd = $("#dshutdown");
+  if (sd) sd.onclick = function () { $("#dshutdownbox").hidden = false; sd.disabled = true; };
+  const shcancel = $("#shcancel");
+  if (shcancel) shcancel.onclick = function () { $("#dshutdownbox").hidden = true; $("#dshutdown").disabled = false; };
+  const shgo = $("#shgo");
+  if (shgo) shgo.onclick = async function () {
+    try {
+      const r = await api("/api/pcs/" + p.id + "/shutdown", { method: "POST", body: JSON.stringify({
+        delay_seconds: +$("#shdelay").value || 0, restart: $("#shrestart").checked, message: $("#shmsg").value }) });
+      toast(p.name + " will " + (r.restart ? "restart" : "shut down") + " in " + r.delay_seconds + " s", "ok");
+      closeDialog();
+    } catch (e) { toast(e.message, "err"); }
+  };
+}
+function closeDialog() { stopScreen(); const d = $("#pcdlg"); if (d) d.remove(); }
+
+/* TV screen link + smart plug, for console units (ps/tv) */
+function consoleBlock(p) {
+  const tvUrl = p.tv_token ? (apiBase() + "/tv/" + p.tv_token) : "";
+  return `
+  <hr><h3 style="margin:10px 0 6px">Layar TV (kiosk)</h3>
+  ${p.tv_token ? `
+    <div class="kv"><dt>Alamat</dt><dd style="font-family:monospace">${esc(tvUrl)}</dd></div>
+    <div class="actions" style="margin:6px 0">
+      <button id="tvopen">Buka</button>
+      <button id="tvcopy">Salin alamat</button>
+      <button id="tvnew" class="danger">Ganti token</button>
+    </div>
+    <p class="small muted" style="margin:4px 0">Buka alamat itu di browser Android TV (bisa dijadikan homepage). Timer + tombol "panggil kasir" tampil di TV; token lama hangus saat diganti.</p>`
+  : `
+    <p class="small muted" style="margin:6px 0">Tampilkan timer & tombol panggil kasir di TV: buka <code>/tv</code> di browser TV → muncul kode 6 digit → tekan tombol di bawah dan masukkan kodenya.</p>
+    <div class="actions" style="margin:6px 0">
+      <button id="tvnew" class="primary">Buat token TV</button>
+      <button id="pairshow">Sudah ada kode dari TV? Pasangkan di sini</button>
+    </div>`}
+  <div id="pairbox" hidden><hr>
+    <div class="filters">
+      <div><label>Kode dari TV</label><input id="pairkode" placeholder="123456" maxlength="6" style="width:110px" inputmode="numeric"></div>
+      <button id="pairgo" class="primary">Pasangkan ke unit ini</button>
+    </div>
+    <p class="small muted" style="margin:4px 0">Kode muncul di layar TV setelah TV membuka <code>${esc(apiBase() || "")}/tv</code>.</p>
+  </div>
+  <hr><h3 style="margin:10px 0 6px">Colokan pintar (opsional)</h3>
+  <div class="filters">
+    <div style="flex:1;min-width:220px"><label>Alamat plug (Sonoff/Tasmota)</label>
+      <input id="plugurl" placeholder="http://192.168.1.50" value="${esc(p.plug_url || "")}"></div>
+    <button id="plugsave">Simpan</button>
+    <button id="plugon">Nyalakan</button>
+    <button id="plugoff" class="danger">Matikan</button>
+  </div>
+  <p class="small muted" style="margin:4px 0">Relai plug otomatis <b>ON saat sesi mulai</b> dan <b>OFF saat waktu habis/diakhiri</b> — PS benar-benar mati, tidak boros listrik. Firmware Tasmota (endpoint <code>/cm?cmnd=Power On|Off</code>).</p>`;
+}
+function wireConsoleBlock(p) {
+  const tvopen = $("#tvopen"), tvcopy = $("#tvcopy"), tvnew = $("#tvnew"), pairshow = $("#pairshow");
+  if (tvopen) tvopen.onclick = function () { window.open(apiBase() + "/tv/" + p.tv_token, "_blank"); };
+  if (tvcopy) tvcopy.onclick = function () {
+    const url = apiBase() + "/tv/" + p.tv_token;
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { toast("Alamat TV tersalin: " + url, "ok", 6000); });
+    else toast(url, "ok", 8000);
+  };
+  if (tvnew) tvnew.onclick = async function () {
+    if (p.tv_token && !confirm("Ganti token? TV yang sedang memakai alamat lama harus pairing ulang.")) return;
+    try { const r = await api("/api/pcs/" + p.id + "/tv-token", { method: "POST" }); p = r.pc; toast("Token TV baru dibuat", "ok"); openPc(p.id); }
+    catch (e) { toast(e.message, "err"); }
+  };
+  if (pairshow) pairshow.onclick = function () { $("#pairbox").hidden = false; $("#pairkode").focus(); };
+  const pairgo = $("#pairgo");
+  if (pairgo) pairgo.onclick = async function () {
+    const kode = $("#pairkode").value.trim();
+    if (!/^\d{6}$/.test(kode)) return toast("Kode = 6 angka dari layar TV", "err");
+    try {
+      await api("/api/tv/pairing/approve", { method: "POST", body: JSON.stringify({ kode: kode, pc_id: p.id }) });
+      toast("TV dipasangkan — TV akan pindah ke layar timer otomatis", "ok", 6000);
+      openPc(p.id);
+    } catch (e) { toast(e.message, "err"); }
+  };
+  const plugsave = $("#plugsave");
+  if (plugsave) plugsave.onclick = async function () {
+    try {
+      const r = await api("/api/pcs/" + p.id, { method: "PATCH", body: JSON.stringify({ plug_url: $("#plugurl").value }) });
+      p = r.pc; toast("Alamat plug disimpan", "ok");
+    } catch (e) { toast(e.message, "err"); }
+  };
+  const plugOn = $("#plugon"), plugOff = $("#plugoff");
+  if (plugOn) plugOn.onclick = function () { plugAction(p, "on"); };
+  if (plugOff) plugOff.onclick = function () { plugAction(p, "off"); };
+}
+async function plugAction(p, action) {
+  if (!p.plug_url && !$("#plugurl").value) return toast("Isi alamat plug dulu lalu Simpan", "err");
+  if (!p.plug_url) {  // save first so the server knows where to talk
+    try { const r = await api("/api/pcs/" + p.id, { method: "PATCH", body: JSON.stringify({ plug_url: $("#plugurl").value }) }); p = r.pc; }
+    catch (e) { return toast(e.message, "err"); }
+  }
+  try {
+    const r = await api("/api/pcs/" + p.id + "/plug", { method: "POST", body: JSON.stringify({ action: action }) });
+    toast("Plug " + p.name + " " + (action === "on" ? "ON" : "OFF") + " ✓", "ok");
+  } catch (e) { toast("Plug gagal: " + e.message, "err", 8000); }
+}
+
+function sessionBlock(p, tiers) {
+  if (p.session) {
+    const s = p.session;
+    return `<div class="kv">
+      <dt>Tier</dt><dd>${esc(s.tier)} · ${fmtMoney(s.total_paid)} paid</dd>
+      <dt>Started</dt><dd>${localStamp(s.started_at)} by ${esc(s.cashier || "—")}</dd>
+      <dt>Expires</dt><dd>${localStamp(s.expires_at)} · ${s.minutes_purchased + s.minutes_added} min total</dd>
+    </div>
+    <div class="filters">
+      <div><label>Add minutes</label><input id="addmin" type="number" min="1" max="1440" value="30" style="width:110px"></div>
+      <button id="dadd" class="primary">Add time</button>
+    </div>`;
+  }
+  const opts = tiers.map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("");
+  const parental = p.device_type === "ps" ? `
+  <div id="pclist">
+    <label style="font-weight:600;display:block;margin-top:10px">Parental control PS — cek sebelum mulai:</label>
+    <div class="small" style="display:grid;gap:5px;margin-top:6px">
+      ${["Batas waktu main hari ini diatur di konsol (Play Time Settings)",
+         "Komunikasi & konten buatan user dibatasi",
+         "Batas belanja bulanan diatur / minta kasir",
+         "Restriksi konten sesuai umur (age level)",
+         "Pakai akun warnet, bukan akun pribadi"].map(function (t, i) {
+        return `<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" class="pcchk" style="width:auto" value="${i}">${t}</label>`;
+      }).join("")}
+    </div>
+  </div>` : "";
+  return `<div class="filters">
+    <div><label>Tier</label><select id="newtier" style="width:210px"><option value="">Free / maintenance</option>${opts}</select></div>
+    <div><label>Minutes</label><input id="newmin" type="number" min="1" max="1440" value="60" style="width:110px"></div>
+    <button id="dstart" class="primary">Start session</button>
+    <span class="small muted" id="newquote">${p.status === "offline" ? "PC is offline" : ""}</span>
+  </div>
+  ${parental}
+  <label>Note (optional)</label><input id="newnote" placeholder="e.g. customer name">
+  ${p.status === "offline" ? `<div class="warnbox">This PC is offline: the agent is not connected, so a session cannot be started.</div>` : ""}`;
+}
+
+function wireDialogButtons(p) {
+  const s = $("#dstart"); if (s) s.onclick = function () { startSession(p); };
+  const a = $("#dadd"); if (a) a.onclick = function () { addTime(p); };
+  const min = $("#newmin"), tier = $("#newtier"), out = $("#newquote");
+  if (min && tier && out) {
+    const upd = async function () {
+      const m = Math.max(1, Math.min(1440, +min.value || 0));
+      const q = new URLSearchParams({ minutes: m }); if (tier.value) q.set("tier_id", tier.value);
+      try { const r = await api("/api/pricing/quote?" + q); out.textContent = m + " min " + r.tier + " → " + fmtMoney(r.amount); } catch (e) {}
+    };
+    min.oninput = upd; tier.onchange = upd; upd();
+  }
+}
+
+function refreshDialog(pc) {
+  const dlg = $("#pcdlg");
+  if (!dlg || dlg.dataset.pcId != pc.id) return;  // only the dialog of THIS unit
+  const box = $("#dsession");
+  if (!box) return;
+  const active = document.activeElement;
+  const inForm = active && (["newnote", "addmin", "newmin", "newtier"].indexOf(active.id) >= 0 ||
+    (active.classList && active.classList.contains("pcchk")) ||
+    (active.closest && active.closest("#pclist")));
+  if (!inForm) { box.innerHTML = sessionBlock(pc, S.tiers.filter(function (t) { return t.is_active; })); wireDialogButtons(pc); }
+}
+
+async function startSession(p) {
+  const tierId = $("#newtier").value, minutes = +$("#newmin").value || 0;
+  let note = $("#newnote").value.trim();
+  const checks = document.querySelectorAll("#pclist .pcchk");
+  if (checks.length) {
+    const done = document.querySelectorAll("#pclist .pcchk:checked").length;
+    if (done < checks.length && !confirm("Checklist parental control belum lengkap (" + done + "/" + checks.length + ").\nTetap mulai sesi di " + p.name + "?")) return;
+    const tag = " [parental " + done + "/" + checks.length + "]";
+    if ((note + tag).length <= 255) note = note + tag;
+  }
+  if (minutes < 1) return toast("Enter the number of minutes", "err");
+  try {
+    const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null }) });
+    toast("Session started on " + p.name + ": " + minutes + " min, " + fmtMoney(r.transaction.amount_paid), "ok");
+    closeDialog();
+  } catch (e) { toast(e.message, "err"); }
+}
+async function addTime(p) {
+  const minutes = +$("#addmin").value || 0;
+  if (minutes < 1) return toast("Enter the number of minutes", "err");
+  try {
+    const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", body: JSON.stringify({ minutes: minutes }) });
+    toast("Added " + minutes + " min on " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (r.delivered === false ? " — the agent is offline; it will sync on reconnect" : ""), "ok");
+    closeDialog();
+  } catch (e) { toast(e.message, "err"); }
+}
+
+async function loadEvents(id) {
+  const box = $("#deventsbox"); if (!box) return;
+  box.hidden = false;
+  try {
+    const r = await api("/api/pcs/" + id + "/events?limit=50");
+    $("#deventslist").innerHTML = r.events.length ? "<table><tbody>" + r.events.map(function (e) {
+      return `<tr><td class="muted" style="white-space:nowrap">${localStamp(e.created_at)}</td><td><b>${esc(e.type)}</b></td><td class="muted small">${esc((e.detail || "").slice(0, 160))}</td></tr>`;
+    }).join("") + "</tbody></table>" : "No events yet.";
+  } catch (e) { $("#deventslist").textContent = e.message; }
+}
+
+/* remote view: one frame every 5 s while open */
+function toggleScreen(p) {
+  const box = $("#dscreenbox");
+  if (box.hidden) { box.hidden = false; grabScreen(p); S.screenTimer = setInterval(function () { grabScreen(p); }, 5000); }
+  else stopScreen();
+}
+function stopScreen() { if (S.screenTimer) { clearInterval(S.screenTimer); S.screenTimer = null; } }
+async function grabScreen(p) {
+  const img = $("#shotimg"), cap = $("#shotcap"); if (!img) return;
+  try {
+    const res = await fetch(apiUrl("/api/pcs/" + p.id + "/screen"), { headers: { Authorization: "Bearer " + S.token } });
+    if (!res.ok) { const data = await res.json().catch(function () { return {}; }); throw new Error(data.detail || ("HTTP " + res.status)); }
+    const blob = await res.blob();
+    if (img.src && img.src.indexOf("blob:") === 0) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(blob);
+    cap.textContent = new Date().toLocaleTimeString() + (p.active_window ? " · " + p.active_window : "");
+  } catch (e) { cap.textContent = "unavailable: " + e.message; }
+}
+
+/* ---------- pricing ---------- */
+async function loadPricing() {
+  const el = $("#tab-pricing"); if (!el) return;
+  const admin = S.user && S.user.role === "admin";
+  let tiers = [];
+  try { tiers = (await api("/api/pricing?active_only=false")).tiers; } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  el.innerHTML = `<h2 style="margin-top:0">Pricing tiers</h2>
+  <p class="muted small">Charged per hour, prorated by the minute and rounded to the nearest ${esc(S.meta.pricing_round_to || 100)}.</p>
+  <div id="tierlist"></div>
+  ${admin ? `<hr><h3>New tier</h3><div class="filters">
+    <div><label>Name</label><input id="ntname" placeholder="e.g. VIP Room"></div>
+    <div><label>Price / hour</label><input id="ntprice" type="number" min="0" value="10000" style="width:130px"></div>
+    <div><label>Note (optional)</label><input id="ntnote"></div>
+    <button class="primary" id="ntgo">Create tier</button></div>` : `<p class="small muted">Ask an administrator to change prices.</p>`}`;
+  renderTiers(tiers, admin);
+  const go = $("#ntgo");
+  if (go) go.onclick = async function () {
+    try { await api("/api/pricing", { method: "POST", body: JSON.stringify({ tier_name: $("#ntname").value.trim(), price_per_hour: +$("#ntprice").value || 0, note: $("#ntnote").value || null }) }); toast("Tier created", "ok"); loadPricing(); }
+    catch (e) { toast(e.message, "err"); }
+  };
+}
+function renderTiers(tiers, admin) {
+  const el = $("#tierlist"); if (!el) return;
+  el.innerHTML = tiers.map(function (t) {
+    return `<div class="tier-row" data-tier="${t.id}">
+    <b style="min-width:110px">${esc(t.tier_name)}</b>
+    <span class="tag">${t.is_active ? "" : "inactive"}</span>
+    ${admin ? `<input class="pricein" type="number" min="0" value="${t.price_per_hour}" style="width:120px"><input class="notein" value="${esc(t.note || "")}" placeholder="note" style="flex:1;min-width:140px"><button class="primary small" data-save="${t.id}">Save</button>${t.is_active ? `<button class="danger small" data-off="${t.id}">Disable</button>` : ""}` : `<span class="muted">${fmtMoney(t.price_per_hour)}/hour${t.note ? " · " + esc(t.note) : ""}</span>`}
+  </div>`;
+  }).join("");
+  el.querySelectorAll("[data-save]").forEach(function (b) {
+    b.onclick = async function () {
+      const row = b.closest("[data-tier]");
+      try { await api("/api/pricing/" + b.dataset.save, { method: "PATCH", body: JSON.stringify({ price_per_hour: +row.querySelector(".pricein").value || 0, note: row.querySelector(".notein").value || null }) }); toast("Saved", "ok"); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
+  el.querySelectorAll("[data-off]").forEach(function (b) {
+    b.onclick = async function () {
+      if (!confirm("Disable this tier? It disappears from the menus; the ledger keeps it.")) return;
+      try { await api("/api/pricing/" + b.dataset.off, { method: "DELETE" }); toast("Tier disabled", "ok"); loadPricing(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
+}
+
+/* ---------- ledger ---------- */
+async function loadLedger() {
+  const el = $("#tab-ledger"); if (!el) return;
+  const pcs = Array.from(S.pcs.values());
+  if (!el.dataset.built) {
+    el.dataset.built = "1";
+    el.innerHTML = `<h2 style="margin-top:0">Ledger</h2>
+    <div class="filters">
+      <div><label>Day</label><input id="l-date" type="date"></div>
+      <div><label>PC</label><select id="l-pc"><option value="">all</option>${pcs.map(function (p) { return `<option value="${p.id}">${esc(p.name)}</option>`; }).join("")}</select></div>
+      <div><label>Type</label><select id="l-kind"><option value="">all</option><option value="sale">sale</option><option value="add_time">add time</option><option value="free">free</option></select></div>
+      <button id="l-go">Apply</button><button class="ghost" id="l-reset">Today</button>
+      <button class="ghost" id="l-csv">Export CSV</button>
+    </div>
+    <div id="l-table"></div>`;
+    $("#l-date").value = new Date().toISOString().slice(0, 10);
+    $("#l-go").onclick = function () { loadLedgerRows(); };
+    $("#l-reset").onclick = function () { $("#l-date").value = new Date().toISOString().slice(0, 10); $("#l-pc").value = ""; $("#l-kind").value = ""; loadLedgerRows(); };
+    $("#l-csv").onclick = function () { const q = ledgerQuery(); window.open(apiUrl("/api/transactions/export.csv?" + q + (q ? "&" : "") + "token=" + encodeURIComponent(S.token)), "_blank"); };
+  }
+  loadLedgerRows();
+}
+function ledgerQuery() {
+  const q = new URLSearchParams();
+  const d = $("#l-date").value; if (d) q.set("date", d);
+  const pc = $("#l-pc").value; if (pc) q.set("pc_id", pc);
+  const k = $("#l-kind").value; if (k) q.set("kind", k);
+  return q.toString();
+}
+async function loadLedgerRows() {
+  const q = ledgerQuery();
+  try {
+    const r = await api("/api/transactions?" + q + (q ? "&" : "") + "limit=200");
+    const rows = r.items;
+    $("#l-table").innerHTML = rows.length ? `<table>
+      <thead><tr><th>Sold at</th><th>PC</th><th>Type</th><th>Tier</th><th class="num">Min</th><th class="num">Amount</th><th>Cashier</th><th></th></tr></thead>
+      <tbody>${rows.map(function (t) {
+        return `<tr>
+        <td>${localStamp(t.sold_at)}</td><td>${esc(t.pc_name)}</td><td>${t.kind === "add_time" ? "add time" : esc(t.kind)}</td><td>${esc(t.tier)}</td>
+        <td class="num">${t.duration_minutes}</td><td class="num">${fmtMoney(t.amount_paid)}</td><td>${esc(t.cashier || "—")}</td>
+        <td><a href="${esc(apiUrl("/api/transactions/" + t.id + "/receipt?token=" + encodeURIComponent(S.token) + "&auto=1"))}" target="_blank">receipt</a></td></tr>`;
+      }).join("")}
+      </tbody></table>
+      <p class="muted small">${r.total} rows${r.total > rows.length ? " (showing the newest " + rows.length + ")" : ""} · total ${fmtMoney(rows.reduce(function (a, t) { return a + t.amount_paid; }, 0))} shown</p>`
+      : `<div class="empty">No transactions for this filter.</div>`;
+  } catch (e) { $("#l-table").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- reports ---------- */
+async function loadReports() {
+  const el = $("#tab-reports"); if (!el) return;
+  if (!el.dataset.built) {
+    el.dataset.built = "1";
+    el.innerHTML = `<h2 style="margin-top:0">Reports</h2>
+    <div class="filters"><div><label>Day</label><input id="r-date" type="date"></div><button id="r-go">Show</button><button class="ghost" id="r-today">Today</button></div>
+    <div id="r-body"></div>`;
+    $("#r-go").onclick = function () { loadReportBody(); };
+    $("#r-today").onclick = function () { $("#r-date").value = new Date().toISOString().slice(0, 10); loadReportBody(); };
+    $("#r-date").value = new Date().toISOString().slice(0, 10);
+  }
+  loadReportBody();
+}
+async function loadReportBody() {
+  const body = $("#r-body"); if (!body) return;
+  const day = $("#r-date").value;
+  try {
+    const d = await api("/api/reports/daily" + (day ? "?date=" + day : ""));
+    const series = (await api("/api/reports/series?days=14")).days;
+    const max = Math.max.apply(null, [1].concat(series.map(function (s) { return s.amount; })));
+    const bars = series.map(function (s) {
+      const dd = new Date(s.date + "T00:00");
+      return `<div class="bar ${s.date === d.date ? "today" : ""}" style="height:${Math.max(3, Math.round(s.amount / max * 100))}%" title="${s.date}: ${fmtMoney(s.amount)} (${s.transactions})"><span>${dd.getMonth() + 1}/${dd.getDate()}</span></div>`;
+    }).join("");
+    const tbl = function (rows, key, val) { return rows && rows.length ? "<table><tbody>" + rows.map(function (t) { return `<tr><td>${key(t)}</td><td class="num">${val(t)}</td></tr>`; }).join("") + "</tbody></table>" : `<p class="muted small">nothing</p>`; };
+    body.innerHTML = `
+    <div class="stats">
+      <div class="stat"><div class="v">${fmtMoney(d.total_amount)}</div><div class="k">income ${esc(d.date)}</div></div>
+      <div class="stat"><div class="v">${d.transaction_count}</div><div class="k">transactions</div></div>
+      <div class="stat"><div class="v">${d.session_count}</div><div class="k">sessions started</div></div>
+      <div class="stat"><div class="v">${Math.floor(d.minutes_sold / 60)}h ${d.minutes_sold % 60}m</div><div class="k">time sold</div></div>
+    </div>
+    <div class="bars-title"><span>last 14 days (${esc(S.meta.timezone)})</span><span>peak ${fmtMoney(max)}</span></div>
+    <div class="bars-wrap"><div class="bars">${bars}</div></div>
+    <hr>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
+      <div><h3>By tier</h3>${tbl(d.by_tier, function (t) { return esc(t.tier); }, function (t) { return fmtMoney(t.amount) + " · " + t.count + "×"; })}</div>
+      <div><h3>By PC</h3>${tbl(d.by_pc, function (t) { return esc(t.pc_name); }, function (t) { return fmtMoney(t.amount) + " · " + t.count + "×"; })}</div>
+      <div><h3>By hour</h3>${tbl(d.by_hour.map(function (v, h) { return { h: h, v: v }; }).filter(function (x) { return x.v > 0; }), function (t) { return String(t.h).padStart(2, "0") + ":00"; }, function (t) { return fmtMoney(t.v); })}</div>
+    </div>`;
+  } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- setup: ready-made agent package ---------- */
+async function loadSetup() {
+  const el = $("#tab-setup"); if (!el) return;
+  el.innerHTML = `<h2 style="margin-top:0">Add a unit (PS / TV)</h2>
+  <div class="filters" style="align-items:flex-end">
+    <div><label>Unit name</label><input id="nu-name" placeholder="e.g. PS 01" style="width:160px"></div>
+    <div><label>Type</label><select id="nu-type" style="width:110px"><option value="ps">PlayStation</option><option value="tv">TV / Smart TV</option></select></div>
+    <div><label>Default tier</label><select id="nu-tier" style="width:210px"><option value="">(same as always)</option>${S.tiers.filter(function (t) { return t.is_active; }).map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("")}</select></div>
+    <button class="primary" id="nu-go">Add unit</button>
+  </div>
+  <p class="small muted" style="margin:6px 0 16px">Unit PS/TV tanpa agent: kasir jual waktu di kartu unit; alarm + banner merah saat waktu habis. Pasang colokan pintar (Sonoff/Tasmota) di unit untuk PS benar-benar mati otomatis — atur di dialog unit. Untuk timer di TV: buka <b>/tv</b> di browser TV lalu pasangkan kodenya di dialog unit.</p>
+  <hr><h2 style="margin-top:0">Add a gaming PC</h2><div class="empty">Loading…</div>`;
+  const addBtn = $("#nu-go");
+  if (addBtn) addBtn.onclick = async function () {
+    const name = $("#nu-name").value.trim();
+    if (!name) return toast("Isi nama unit dulu", "err");
+    try {
+      const r = await api("/api/pcs", { method: "POST", body: JSON.stringify({ name: name, device_type: $("#nu-type").value, default_tier_id: $("#nu-tier").value ? +$("#nu-tier").value : null }) });
+      toast("Unit " + r.pc.name + " (" + r.pc.device_type.toUpperCase() + ") ditambahkan", "ok");
+      $("#nu-name").value = "";
+    } catch (e) { toast(e.message, "err"); }
+  };
+  await loadSetupAgent();
+}
+async function loadSetupAgent() {
+  const el = $("#tab-setup"); if (!el) return;
+  const holder = el.querySelector(".empty"); if (!holder) return;
+  const target = document.createElement("div"); holder.replaceWith(target);
+  let info;
+  try { info = await api("/api/agent-setup"); }
+  catch (e) {
+    const hint = (S.user && S.user.role !== "admin")
+      ? " The ready-made setup contains the enrollment secret, so this step needs the administrator account."
+      : "";
+    target.innerHTML = `<div class="warnbox">${esc(e.message)}.${hint}</div>`;
+    return;
+  }
+  const warn = [];
+  if (!info.agent_dir_found)
+    warn.push(`The agent folder was not found on the server at <code>${esc(info.agent_dir)}</code>. Put the full warnet-management-system folder on the server PC and restart the server.`);
+  else if (!info.exe_present)
+    warn.push("<b>WarnetAgent.exe</b> is not in the server's <b>agent</b> folder yet, so the download would not run on a gaming PC. Build it once: on any Windows PC with Python, open the agent folder and double-click <b>build.bat</b>, then copy <b>dist\\WarnetAgent.exe</b> into the <b>agent</b> folder on the server PC. Already have a WarnetAgent.exe from before? Copying it there is enough.");
+  if (info.secret_is_default)
+    warn.push("The enrollment secret is still the default. Set <b>WARNET_AGENT_ENROLL_SECRET</b> in <b>server\\.env</b> and restart the server, or anyone on the network could enrol a PC.");
+  const urls = info.server_urls || [];
+  target.innerHTML = `
+  ${warn.map(function (w) { return `<div class="warnbox">${w}</div>`; }).join("")}
+  <div class="filters" style="align-items:flex-end">
+    <div><label>Server address for the gaming PCs</label>
+      <select id="agent-url">${urls.map(function (u) { return `<option value="${esc(u)}">${esc(u)}</option>`; }).join("")}</select></div>
+    <div><button class="primary" id="agent-dl">Download ready-made agent setup</button></div>
+  </div>
+  <p class="small muted" style="margin-top:10px">The zip already contains that address, the enrollment secret and SETUP-AGENT.bat — nothing to type on the gaming PC:</p>
+  <ol class="small" style="line-height:1.9;margin:6px 0 0">
+    <li>Copy <b>warnet-agent-setup.zip</b> to the gaming PC (a USB stick is fine) and extract it.</li>
+    <li>Double-click <b>SETUP-AGENT.bat</b> — the agent installs, starts and enrols by itself.</li>
+    <li>The PC appears in the PC grid. Repeat for every gaming PC.</li>
+  </ol>
+  <details class="small" style="margin-top:14px">
+    <summary class="muted" style="cursor:pointer">Manual setup (typing, no download)</summary>
+    <p class="muted" style="margin:8px 0 0">Copy the <b>agent</b> folder and <b>WarnetAgent.exe</b> to the gaming PC and run <b>install.bat</b> there.<br>
+    Server address: <code>${esc(urls[0] || "")}</code><br>Enrollment secret: <code>${esc(info.secret)}</code></p>
+  </details>`;
+  $("#agent-dl").onclick = function () { downloadAgentSetup($("#agent-url").value); };
+}
+
+async function downloadAgentSetup(base) {
+  try {
+    const q = base ? "?base=" + encodeURIComponent(base) : "";
+    const res = await fetch(apiUrl("/api/agent-setup/package" + q), { headers: { "Authorization": "Bearer " + S.token } });
+    if (!res.ok) { const d = await res.json().catch(function () { return {}; }); throw new Error(d.detail || ("HTTP " + res.status)); }
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "warnet-agent-setup.zip";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+    toast("warnet-agent-setup.zip downloaded — extract it on a gaming PC and double-click SETUP-AGENT.bat", "ok", 9000);
+  } catch (e) { toast("Download failed: " + e.message, "err", 9000); }
+}
+
+boot();
+</script>
+</body>
+</html>
