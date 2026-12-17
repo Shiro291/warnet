@@ -1,0 +1,14 @@
+[package]
+name = "warnet-launcher"
+version = "1.0.0"
+edition = "2021"
+description = "One-click launcher for the Warnet server: sets everything up on the first run, opens the dashboard afterwards."
+
+[[bin]]
+name = "warnet-launcher"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
