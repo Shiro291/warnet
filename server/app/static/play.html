@@ -344,10 +344,15 @@ function renderNeedsTime(res) {
       const o = r.order;
       $("#qris-slot").innerHTML = `<div class="qris-box">
         <b style="color:#fff">PREMIUM GAMING - GAME</b><br>
-        <small style="color:#93c5fd">Order ${esc(o.order_code)} · Total <b style="color:#38bdf8">${rp(o.total_amount)}</b>${o.unique_code ? ` (unik +${o.unique_code})` : ""}</small>
-        <div class="qq"><img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis"></div>
-        <small style="color:#a5b4fc">Scan dengan GoPay, DANA, OVO, ShopeePay, BCA, BRI, Mandiri, BNI.<br>Setelah terkonfirmasi, TV langsung menyala.</small>
+        <small style="color:#93c5fd">Order ${esc(o.order_code)} · Total <b style="color:#38bdf8;font-size:16px">${rp(o.total_amount)}</b>${o.unique_code ? ` (unik +${o.unique_code})` : ""}</small>
+        <div class="qq"><img src="${API_BASE}/api/public/qris-svg?amount=0" alt="QRIS Premium Gaming"></div>
+        <button type="button" class="btn primary" id="copy-qris-amt" style="margin:8px auto 10px;max-width:260px">Salin Nominal (${o.total_amount})</button><br>
+        <small style="color:#a5b4fc">QRIS statis resmi ShopeePay (anti-kadaluwarsa).<br>Salin nominal di atas, scan QRIS, lalu tempel saat membayar.</small>
       </div>`;
+      $("#copy-qris-amt").onclick = async () => {
+        try { await navigator.clipboard.writeText(String(o.total_amount)); } catch {}
+        $("#copy-qris-amt").textContent = `Disalin: ${o.total_amount}`;
+      };
     } catch (ex) { $("#e-need").textContent = ex.message; }
   };
 }

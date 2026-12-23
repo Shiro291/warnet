@@ -61,7 +61,8 @@ async function openQrisModal(amount, label) {
   const merchant = b.qris_merchant_name || "PREMIUM GAMING - GAME";
   const nmid = b.qris_nmid || "ID1026670759228";
   const logoSrc = typeof brandLogoSrc === "function" ? brandLogoSrc(b.logo_url) : "/static/logo.png";
-  const qrisSvg = `${apiBase()}/api/public/qris-svg?amount=${amt}`;
+  // Use pure static QRIS (010211, amount=0) inside branded frame so ShopeePay never rejects as expired dynamic order.
+  const qrisStaticSvg = `${apiBase()}/api/public/qris-svg?amount=0`;
   const staticImg = "/static/qris.jpg";
   const d = document.createElement("div");
   d.className = "back";
@@ -76,26 +77,39 @@ async function openQrisModal(amount, label) {
           <div class="nmid">NMID: ${esc(nmid)}</div>
         </div>
       </div>
-      ${amt > 0 ? `<div class="qris-theme-amt">${fmtMoney(amt)}</div>` : `<div class="small" style="color:#7dd3fc;margin-bottom:8px">Scan &amp; masukkan nominal</div>`}
+      ${amt > 0 ? `<div class="qris-theme-amt" id="qamt-copy" title="Klik untuk salin nominal" style="cursor:pointer">${fmtMoney(amt)}</div>` : `<div class="small" style="color:#7dd3fc;margin-bottom:8px">Scan &amp; masukkan nominal</div>`}
       <div class="qris-quiet-zone">
-        <img id="qris-view-img" src="${qrisSvg}" alt="QRIS ${esc(merchant)}" crossorigin="anonymous">
+        <img id="qris-view-img" src="${qrisStaticSvg}" alt="QRIS ${esc(merchant)}" crossorigin="anonymous">
       </div>
       <div class="qris-theme-foot">GoPay · DANA · OVO · ShopeePay · BCA · BRI · Mandiri · BNI</div>
     </div>
-    <div class="actions" style="justify-content:center;margin-top:12px">
-      <button type="button" class="primary" id="qsave">Simpan QR (PNG)</button>
+    <div class="actions" style="justify-content:center;margin-top:12px;flex-wrap:wrap">
+      ${amt > 0 ? `<button type="button" class="primary" id="qcopy">Salin Nominal (${amt})</button>` : ""}
+      <button type="button" class="${amt > 0 ? "" : "primary"}" id="qsave">Simpan QR (PNG)</button>
       <button type="button" id="qtoggle">Standee Resmi</button>
     </div>
-    <p class="small muted" style="margin-bottom:0">${amt > 0 ? "Nominal sudah tertanam otomatis di QRIS (EMVCo + CRC16)." : "QRIS resmi siap di-scan dari semua aplikasi e-wallet & m-banking."}</p>
+    <p class="small muted" style="margin-bottom:0">${amt > 0 ? "QRIS statis resmi (anti-kadaluwarsa). Salin nominal di atas lalu tempel saat membayar." : "QRIS resmi siap di-scan dari semua aplikasi e-wallet &amp; m-banking."}</p>
   </div>`;
   d.onclick = e => { if (e.target === d) d.remove(); };
   document.body.appendChild(d);
   $("#qclose").onclick = () => d.remove();
-  let showingDynamic = true;
+  const copyAmt = async () => {
+    try {
+      await navigator.clipboard.writeText(String(amt));
+      toast(`Nominal ${amt} disalin!`, "ok");
+    } catch {
+      const inp = document.createElement("textarea"); inp.value = String(amt);
+      document.body.appendChild(inp); inp.select(); document.execCommand("copy"); inp.remove();
+      toast(`Nominal ${amt} disalin!`, "ok");
+    }
+  };
+  if ($("#qcopy")) $("#qcopy").onclick = copyAmt;
+  if ($("#qamt-copy")) $("#qamt-copy").onclick = copyAmt;
+  let showingThemed = true;
   $("#qtoggle").onclick = () => {
-    showingDynamic = !showingDynamic;
-    $("#qris-view-img").src = showingDynamic ? qrisSvg : staticImg;
-    $("#qtoggle").textContent = showingDynamic ? "Standee Resmi" : "QRIS Tema Brand";
+    showingThemed = !showingThemed;
+    $("#qris-view-img").src = showingThemed ? qrisStaticSvg : staticImg;
+    $("#qtoggle").textContent = showingThemed ? "Standee Resmi" : "QRIS Tema Brand";
   };
   $("#qsave").onclick = async () => {
     try {
@@ -128,7 +142,7 @@ async function openQrisModal(amount, label) {
       a.click();
       toast("Gambar QRIS berhasil disimpan!", "ok");
     } catch (e) {
-      window.open(qrisSvg, "_blank");
+      window.open(qrisStaticSvg, "_blank");
     }
   };
 }
