@@ -32,25 +32,57 @@ LAN management for an internet cafe & PlayStation/TV rental: one server (FastAPI
    - Pada layar hitam/terminal akan langsung tampil alamat untuk **HP / Tablet** (mis. `http://192.168.1.10:8000`) dan **TV** (`http://192.168.1.10:8000/tv`).
 3. Login pertama kali dengan username **`admin`** dan password yang ada di file `server/data/initial-admin-password.txt` (file ini otomatis terhapus setelah login pertama — segera ganti password di tab **Setup**).
 
-### 3b. Remote Setup (Dipasang oleh Developer dari Jarak Jauh)
+### 3b. Remote Setup — Biar Developer / AI Agent yang Pasangin (Bukan Kamu)
 
-Untuk **Web Portal Member / Owner / Kasir Online** (`https://premiumgaming.vercel.app`), **tidak perlu setup apa pun** di PC klien — langsung buka browser.
+**Penting — bedakan 2 mode dulu:**
+- **Mode Cloud Online (`https://premiumgaming.vercel.app`)**: **0 setup di PC klien.** Sudah live di Vercel + Supabase. Langsung buka `/login` untuk owner/kasir, `/daftar` untuk member, dan `/tv/<token>` di browser Smart TV (klik unit → **Layar TV (QR Login)**).
+- **Mode Server Lokal LAN (opsional)**: hanya dibutuhkan kalau kamu mau server jalan lokal di PC kasir (`C:\PremiumGaming`, auto-start Windows, agent PC gaming, atau mode offline tanpa internet).
 
-Setup lokal (`tools/remote-setup.ps1`) hanya dibutuhkan jika rental ingin **server lokal LAN** (untuk TV kiosk offline, agent PC gaming, atau auto-start Windows). Klien cukup memilih **salah satu** dari dua cara agar developer bisa memasangnya langsung:
+Kalau butuh **Mode Server Lokal LAN**, ikuti langkah ini agar **agent/developer** yang mengendalikan & memasang semuanya dari komputer developer:
 
-1. **RustDesk / AnyDesk (paling mudah untuk non-teknis)**:
-   - Install RustDesk atau AnyDesk di PC kasir klien, lalu kirim **ID + Password sementara** ke developer.
-   - Developer masuk ke layar PC klien, buka PowerShell (*Run as Administrator*), dan jalankan:
-     ```powershell
-     irm https://raw.githubusercontent.com/Shiro291/warnet/main/tools/remote-setup.ps1 -OutFile $env:TEMP\pg.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\pg.ps1 -LockIp
-     ```
-2. **Tailscale + OpenSSH Server (full dari terminal developer)**:
-   - Pasang **Tailscale** & aktifkan **OpenSSH Server** di PC klien satu kali (login akun yang diizinkan klien).
-   - Dari terminal PC developer cukup jalankan:
-     ```powershell
-     ssh user@<IP-TAILSCALE-KLIEN> "irm https://raw.githubusercontent.com/Shiro291/warnet/main/tools/remote-setup.ps1 -OutFile %TEMP%\pg.ps1 && powershell -ExecutionPolicy Bypass -File %TEMP%\pg.ps1 -LockIp"
-     ```
-   Skrip otomatis mengecek/memasang Git & Python 3.12 via `winget`, clone/update repo ke `C:\PremiumGaming`, pasang library Python, membuka Windows Firewall TCP port `8000`, mendaftarkan auto-start Windows, mengunci IP statis (`-LockIp`), dan menyalakan server **Premium Gaming**.
+#### Jalur A — Tailscale + OpenSSH Server (Paling Direkomendasikan — Full Otomatis dari Terminal Agent)
+Kamu cukup lakukan 4 langkah **sekali saja** di PC klien:
+1. **Install Tailscale** di PC klien: buka https://tailscale.com/download/windows → install → login ke akun Tailscale yang kamu izinkan untuk setup ini.
+2. **Aktifkan OpenSSH Server di PC klien**: buka **PowerShell (Run as Administrator)** lalu tempel 1 blok perintah ini:
+   ```powershell
+   Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd; Set-Service -Name sshd -StartupType Automatic; New-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -DisplayName "OpenSSH Server (sshd)" -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -ErrorAction SilentlyContinue
+   ```
+3. **Cek IP Tailscale & Username Windows** di PC klien:
+   ```powershell
+   tailscale ip -4; whoami
+   ```
+4. **Kirim 3 info ini ke developer/agent** (lewat chat):
+   - **IP Tailscale** klien (contoh: `100.x.y.z`)
+   - **Username Windows** (hasil `whoami`, contoh: `pc-kasir\kasir`)
+   - **Password Windows** sementara (atau tambahkan SSH public key developer agar tanpa password)
+
+Setelah itu **developer/agent yang menjalankan semua perintah lewat SSH**:
+```powershell
+ssh <USER>@<IP-TAILSCALE-KLIEN> "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://raw.githubusercontent.com/Shiro291/warnet/main/tools/remote-setup.ps1 -OutFile C:\Windows\Temp\pg.ps1; powershell -ExecutionPolicy Bypass -File C:\Windows\Temp\pg.ps1 -LockIp\""
+```
+Skrip otomatis memasang Git & Python 3.12 (jika belum ada via `winget`), clone/update repo ke `C:\PremiumGaming`, memasang dependencies Python, membuat `server\.env`, membuka Windows Firewall TCP port `8000`, memasang auto-start Windows, mengunci IP LAN/Wi-Fi statis (`-LockIp`), dan menyalakan server **Premium Gaming**.
+
+> Setelah setup selesai & diverifikasi berjalan, kamu bebas mematikan `sshd` atau ganti password Windows kembali (`Stop-Service sshd; Set-Service sshd -StartupType Disabled`).
+
+#### Jalur B — RustDesk / AnyDesk (Fallback Jika Tidak Mau Aktifkan SSH)
+1. Install **RustDesk** (https://rustdesk.com) atau **AnyDesk** di PC klien.
+2. Kirim **ID + Password sementara** ke developer (manusia).
+3. Developer remote layar PC klien, buka **PowerShell (Run as Administrator)**, lalu jalankan:
+   ```powershell
+   irm https://raw.githubusercontent.com/Shiro291/warnet/main/tools/remote-setup.ps1 -OutFile $env:TEMP\pg.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\pg.ps1 -LockIp
+   ```
+
+### 3c. Cara Kerja Login TV QR (Gaya Discord / Netflix / WhatsApp)
+
+1. **Di layar Smart TV**: buka `https://premiumgaming.vercel.app/tv/<tv_token>` (ambil link dari dashboard kasir → klik unit → **Layar TV (QR Login)**).
+2. **Yang tampil di TV**: QR Code besar sebagai identifier unit (pemain **tidak perlu** mengetik password di remote TV!).
+3. **Pelanggan scan QR pakai HP**:
+   - **Belum punya akun / belum login**: HP membuka form masuk atau **Daftar Gratis** (dan mengingatkan untuk **isi waktu / saldo di kasir** atau bayar QRIS dulu — member baru selalu mulai dari `0 menit` & `Rp 0`).
+   - **Sudah login & sisa waktu `> 0`**: HP otomatis login ke akun member, langsung memotong/memakai sisa waktu tersimpan, dan **layar TV otomatis berubah** dalam ≤3 detik ke *"Selamat datang, <Nama>"* + timer live.
+   - **Sudah login & sisa waktu `0`**: HP menampilkan sisa waktu `0 mnt`, saldo, tier, kode member, dan tombol bayar **Saldo / QRIS Dinamis** (atau isi di kasir).
+4. **Selesai main**: tekan **Berhenti & Simpan Sisa Waktu** di HP → sisa menit otomatis kembali ke akun member dan TV kembali ke layar QR kosong.
+
+*(Keamanan cloud dilindungi Row Level Security di seluruh 22 tabel Supabase, `SELECT ... FOR UPDATE` atomic RPC untuk cegah double-spend/double-refund, dan validasi integer ketat.)*
 
 ### 4. Cara Buka dari HP & Fungsi QR Code (Pemilik vs Pelanggan)
 
@@ -90,6 +122,12 @@ flowchart LR
 | **Owner Studio — Laporan Pemasukan Per Kasir** | ![Owner Cashier Report](docs/screenshots/19-owner-cashier-report.png) |
 | **Owner Studio — Custom Brand, Logo & Tema** | ![Owner Brand Studio](docs/screenshots/20-owner-brand-studio.png) |
 | **Panel Master Developer (Buka/Tutup Akses Owner)** | ![Developer Panel](docs/screenshots/21-developer-panel.png) |
+| **Landing Page Bersih (Tanpa QRIS)** | ![Landing](docs/screenshots/25-redesign-landing.png) |
+| **TV Kiosk QR Login (Gaya Discord/Netflix)** | ![TV QR Idle](docs/screenshots/31-tv-qr-login-idle.png) |
+| **HP Scan QR TV — Belum Login / Daftar Dulu** | ![Phone Guest](docs/screenshots/35-phone-guest-daftar.png) |
+| **HP Scan QR TV — Sisa Waktu 0 (Isi di Kasir / QRIS)** | ![Phone Zero](docs/screenshots/36-phone-needs-time-zero.png) |
+| **HP Auto-Login & TV Menyala** | ![Phone Active](docs/screenshots/33-phone-auto-login-active.png) |
+| **Layar TV Otomatis Aktif (Countdown + Mini QR)** | ![TV Playing](docs/screenshots/34-tv-qr-playing.png) |
 
 ### 5a. Login Terpadu, Portal Member (Vercel Tanpa Wi-Fi), Owner & Developer
 

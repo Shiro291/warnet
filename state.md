@@ -1,7 +1,8 @@
 # WARNET — State & Inspiration Extraction (`state.md`)
 
-> Last updated: 2026-12-17
-> Workspace: `C:\Users\fatha\OneDrive\Desktop\WARNET` (`Shiro291/warnet`, `main` @ `5dad5c5`)
+> Last updated: 2026-12-23
+> Workspace: `C:\Users\fatha\OneDrive\Desktop\WARNET` (`Shiro291/warnet`, `main`)
+> Live Cloud Portal: `https://premiumgaming.vercel.app` (Vercel + Supabase `dgmltfhweiisxadmvhpm`, Edge Function `portal-api` v3 `cloud-1.2-atomic`)
 
 ---
 
@@ -51,14 +52,21 @@ Stack `WARNET`: **FastAPI + SQLAlchemy Async + SQLite (WAL) + WebSocket** (`serv
   - Logo resmi: `server/app/static/logo.png` (circular crop), `logo.jpg`, `favicon.png`, plus Android `ic_logo.png` di `mobile-admin/` & `tv-agent/`.
   - QRIS resmi **PREMIUM GAMING - GAME** (`NMID ID1026670759228`): `server/app/static/qris.jpg` + konverter statis→dinamis EMVCo (`server/app/services/qris_dynamic.py`, CRC-16/CCITT-FALSE, round-trip terverifikasi `zxingcpp`), terpasang di header (`💳 QRIS`), Kasir POS, Start/Extend Sesi, Order Mandiri HP (`/main/{token}`), Top-up Member, Billboard (`/billboard`), TV Kiosk (`/tv/{token}`), dan Struk (`receipt.html`).
   - Remote setup 1-perintah untuk PC klien: [remote-setup.ps1](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/tools/remote-setup.ps1) (via RustDesk/AnyDesk atau Tailscale + OpenSSH).
-- **Login Satu Pintu (RBAC Ketat) + Portal Member Vercel + WhatsApp Fonnte + Owner & Developer Panel**:
-  - **Backend Cloud Supabase LIVE (`premium-gaming`, ref `dgmltfhweiisxadmvhpm`, `ap-southeast-1`)**: 22 tabel Postgres dengan **RLS aktif di seluruh tabel** + Edge Function `portal-api` (`https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/portal-api`). Frontend Vercel (`https://premiumgaming.vercel.app` — landing page `/`, login `/login`, daftar `/daftar`, member `/member`) terhubung otomatis ke Supabase Cloud tanpa perlu Cloudflare Tunnel / Wi-Fi pelanggan atau input alamat server.
-  - **Akun Awal Supabase**: tersimpan lokal (gitignored) di `server/data/supabase-initial-accounts.txt` (`developer` & `owner`).
-  - **1 Halaman Login (`/` & `/member`)**: menerima username staf, nomor WhatsApp (`08xxx` → `628xxx`), atau kode member (`MBR-XXXXXX`); backend menentukan peran otomatis (`developer`, `owner`/`admin`, `supervisor`, `cashier`, `teknisi`, `member`).
-  - **Portal Member (tanpa Wi-Fi via Vercel)**: daftar gratis pakai nomor WA valid, kartu member + QR Code (`MBR-XXXXXX`), sisa waktu tersimpan, saldo, poin/tier, status TV kosong + countdown live semua TV main, pesan waktu/extend & F&B (`qris_unik` dinamis / `saldo` / `saved_minutes` / `tunai`), riwayat & batal order pending. Isolasi ketat: `member` ditolak `403` di seluruh endpoint staf dan ditolak di `/api/ws/admin`.
-  - **Scan QR Member di Kasir**: modal header `📷 Scan QR Member` (input USB scanner / kamera `BarcodeDetector` / ketik manual → `/api/members/lookup`) untuk langsung cek sisa waktu/saldo dan mulai sesi pakai member.
-  - **Owner Studio**: **Laporan Pemasukan Per Kasir** (sewa, F&B, tunai, QRIS, transfer/saldo, selisih shift, skor risiko), kelola kasir/staf, kelola cabang (`Branch`), custom brand/logo upload/warna neon, dan **Integrasi WhatsApp Fonnte** (token dimasking untuk non-owner).
-  - **Panel Master Developer**: akun `developer` (password acak awal di `server/data/initial-dev-password.txt` terhapus setelah login pertama), buat akun owner white-label baru, **Buka/Tutup Akses Owner** (otomatis mengunci/membuka seluruh akun kasir di bawah owner tersebut), dan ringkasan sistem.
+- **Login Terpadu (RBAC Ketat) + Portal Member Vercel + TV QR Auto-Login + WhatsApp Fonnte + Owner & Developer Panel**:
+  - **Backend Cloud Supabase LIVE (`premium-gaming`, ref `dgmltfhweiisxadmvhpm`, `ap-southeast-1`)**: 22 tabel Postgres dengan **RLS aktif di seluruh tabel** (hanya `app_branding` read-only publik; seluruh tabel sensitif terkunci `401` bagi publishable/anon key) + Edge Function `portal-api` **v3 (`cloud-1.2-atomic`)** di `https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/portal-api`. Frontend Vercel (`https://premiumgaming.vercel.app` — landing `/`, login `/login`, daftar `/daftar`, member `/member`, billboard `/billboard`, booking `/booking`, TV kiosk `/tv/:token`, phone QR login `/play/:token`) terhubung otomatis ke Supabase Cloud tanpa perlu Cloudflare Tunnel / Wi-Fi pelanggan atau input alamat server.
+  - **Akun Awal Supabase**: tersimpan lokal (gitignored) di `server/data/supabase-initial-accounts.txt` (`developer` & `owner`). Member baru mulai strictly di `0 menit` dan `Rp 0`.
+  - **TV QR Auto-Login (gaya Discord / Netflix / WhatsApp)**:
+    - Layar TV ([tv.html](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/static/tv.html)) menampilkan QR unik unit (`/play/<tv_token>`).
+    - Pemain scan pakai kamera HP → membuka [play.html](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/static/play.html) di HP (bukan mengetik password di TV!).
+    - Jika belum login/punya akun: diarahkan masuk atau **daftar gratis lalu isi waktu / saldo di kasir** (atau bayar QRIS Dinamis).
+    - Jika sudah login & punya sisa waktu > 0: **otomatis login & menyalakan TV**; layar TV otomatis berubah ke *"Selamat datang, <Nama>"* + countdown live + mini QR kontrol (polling 3 detik). Jika sisa waktu 0: menampilkan saldo/tier/kode & instruksi isi waktu/QRIS.
+    - Tombol **Berhenti & Simpan Sisa Waktu** di HP mengakhiri sesi & mengembalikan menit tersisa ke akun member.
+  - **Hardening Keamanan & Atomic Postgres RPCs** (migrasi `add_atomic_tv_qr_rpcs`, terverifikasi E2E paralel):
+    - `tv_checkin_saved_atomic`, `tv_checkin_saldo_atomic`, `tv_checkout_atomic` memakai `SELECT ... FOR UPDATE` row locks (`REVOKE EXECUTE` dari `PUBLIC, anon, authenticated`). Terbukti bebas double-spend (2 checkin paralel `60m` → 1× `201 started`, 1× `200 needs_time`) dan bebas double-refund (3 checkout paralel → 1× `200`, 2× `403`).
+    - Validasi integer ketat (`422`) untuk durasi/qty negatif atau pecahan; `member` ditolak `403` pada seluruh endpoint staf/owner/developer; `/api/tv/:token/status` tidak membocorkan data pribadi.
+  - **Redesign UI/UX Anti-Slop** ([index.html](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/static/index.html), [public.html](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/static/public.html), [warnet_ext.js](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/static/warnet_ext.js), [tv.html](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/static/tv.html), [play.html](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/static/play.html)): tema dark layered (`#09090d` → `#111117` → `#171721`), hairline `#242432`, tipografi `Plus Jakarta Sans` + `JetBrains Mono` (`tabular-nums`), ikon SVG outline (tanpa emoji struktural), landing page bersih tanpa QRIS, login bersih tanpa `"Satu pintu"` maupun input server kecuali `?advanced=1`.
+  - **Owner Studio & Master Developer Panel**: Laporan Pemasukan Per Kasir, kelola kasir/staf, cabang, custom brand/logo/warna, **WhatsApp Fonnte** (token dimasking untuk non-owner), serta panel developer untuk buat owner white-label & buka/tutup akses owner (cascading lock).
+  - **Scan QR Member di Kasir** (opsional selain TV QR): modal header **Scan QR** (scanner USB / kamera `BarcodeDetector` / ketik `MBR-XXXXXX` atau WA).
 - **Mobile, Publik, Android Owner & TV Agent Native (`mobile-admin/` & `tv-agent/`)**:
   - UI dashboard responsif HP + tombol `📱 HP` (QR SVG lokal + URL Vercel/Tunnel), `👁` sembunyi nominal, `🔔` lonceng, `🎮 Tes Stik`, `/billboard`, `/booking`, `/main/{token}` (Self-Order waktu/F&B dengan kode unik 3 digit `100–999`), `/turnamen/{slug}`, serta `/tv`.
   - **Backup Google Drive Pemilik (OAuth Device Code)**: [gdrive.py](file:///c:/Users/fatha/OneDrive/Desktop/WARNET/server/app/services/gdrive.py) & endpoint `/api/backup/gdrive/*` — pemilik rental menghubungkan akun Gmail miliknya sendiri lewat `google.com/device` (scope `drive.file`, retensi otomatis N backup terakhir), tidak pernah masuk ke Drive developer.
@@ -105,8 +113,12 @@ Prinsip adaptasi ke arsitektur `WARNET` (tetap ringan di **FastAPI + SQLite/WAL 
 
 ## 5. Next Step (Deployment & Perangkat Lapangan)
 
-Semua modul inti dan perluasan sudah selesai dibangun dan diverifikasi (`5 passed` di `tests/test_extended_features.py`). Yang tersisa hanya langkah operasional saat siap dipakai di lokasi:
+Semua modul inti, Cloud Supabase + Vercel, TV QR Auto-Login (gaya Discord/Netflix), audit keamanan atomic RPC, dan redesign UI/UX sudah live dan terverifikasi (`docs/screenshots/01`–`36`). Langkah operasional tersisa:
 
-1. **Sync ke GitHub (`SYNC-TO-GITHUB.bat`)**: memicu deploy otomatis ke Vercel dan build APK `WarnetOwner-APK` + `WarnetTvAgent-APK` di GitHub Actions.
-2. **Jalankan Server (`warnet-launcher.exe` / `START-HERE.bat`)**: isi nama rental & jumlah unit di Wizard awal; jalankan `START-HERE.bat /lock-ip` (sebagai Administrator) jika pakai Wi-Fi agar IP server tidak berubah.
-3. **Pasangkan TV & HP**: buka `/tv` di browser TV (atau pasang `WarnetTvAgent.apk`) lalu masukkan kode pairing 6 digit di dashboard; scan QR di tombol **`📱 HP`** untuk akses kasir/pelanggan.
+1. **Test live di perangkat nyata**:
+   - Buka link TV unit di browser Smart TV: `https://premiumgaming.vercel.app/tv/<tv_token>` (ambil tombol **Layar TV (QR Login)** dari dashboard `https://premiumgaming.vercel.app/login`).
+   - Scan QR di layar TV pakai HP → login/daftar member → isi waktu/saldo lewat kasir atau QRIS → TV otomatis menyala.
+2. **Opsional — Mirror endpoint TV QR ke backend lokal FastAPI** (`server/app/routers/tv.py`) bila nantinya rental memakai mode server lokal LAN offline (`warnet-launcher.exe` / `START-HERE.bat`).
+3. **Opsional — Remote Setup PC Klien (dipasang oleh Developer/Agent)**:
+   - Untuk mode **Cloud** (`https://premiumgaming.vercel.app`): **0 setup**.
+   - Untuk mode **Server Lokal LAN**: klien cukup memasang **Tailscale + OpenSSH Server** (atau RustDesk/AnyDesk sebagai fallback) lalu menyerahkan akses sementara agar developer menjalankan `tools/remote-setup.ps1 -LockIp` langsung dari terminal. Tutorial lengkap ada di `README.md` bagian **3b**.
