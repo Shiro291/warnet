@@ -1,4 +1,4 @@
-// Supabase Edge Function: ops-api (v1 - ops, hr, playbox, suppliers, assets, ads, analytics, tax, finance, audit, unit-logs, qris-webhook)
+// Supabase Edge Function: ops-api (v2 - smart anti-collision QRIS webhook + dedup + atomic CAS + ops, hr, playbox, suppliers, assets, ads, analytics, tax, finance, audit, unit-logs)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -72,10 +72,26 @@ async function recordAudit(actor: string, action: string, target?: string | null
   try { await db.from("audit_logs").insert({ actor, action, target: target ?? null, detail: detail ?? null, risk_points: riskPoints }); } catch { /* noop */ }
 }
 function parseRupiah(text: string): number | null {
-  const m = text.match(/(?:rp\.?\s*|idr\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,9})/i);
-  if (!m) return null;
-  const n = parseInt(m[1].replace(/[.,]/g, ""), 10);
-  return Number.isFinite(n) && n >= 100 && n <= 100_000_000 ? n : null;
+  const s = String(text || "").replace(/\s+/g, " ");
+  // Prefer explicit currency prefix (Rp / IDR) to avoid picking years, phone numbers, or order codes.
+  const tagged = s.match(/(?:rp\.?\s*|idr\s*)(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?:[.,]00)?\b/i);
+  if (tagged) {
+    const n = parseInt(tagged[1].replace(/[.,]/g, ""), 10);
+    if (Number.isFinite(n) && n >= 100 && n <= 100_000_000) return n;
+  }
+  const plain = s.match(/\b(\d{1,3}(?:[.,]\d{3})+)\b/);
+  if (plain) {
+    const n = parseInt(plain[1].replace(/[.,]/g, ""), 10);
+    if (Number.isFinite(n) && n >= 100 && n <= 100_000_000) return n;
+  }
+  return null;
+}
+function notifFingerprint(pkg: string, rawText: string, notifId: unknown, postTime: unknown): string {
+  const idPart = notifId !== undefined && notifId !== null && String(notifId) !== "" ? `${notifId}:${postTime ?? ""}` : `${Math.floor(Date.now() / 120_000)}`;
+  const raw = `${pkg}|${rawText.toLowerCase().slice(0, 120)}|${idPart}`;
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) { h ^= raw.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16).padStart(8, "0");
 }
 async function computeTax(year: number, month: number) {
   const start = new Date(Date.UTC(year, month - 1, 1)).toISOString();
@@ -375,21 +391,88 @@ Deno.serve(async (req: Request) => {
       return json({ connected: false, keep_count: 4, cloud_mode: true });
     }
 
-    // QRIS Notification Webhook (Android Owner App v1.5)
+    // Smart Anti-Collision QRIS Notification Webhook (Android Owner App v1.5+)
+    // Rules: strictly Kasir-gated (qris_auto_verify_enabled must be ON), deduped, FIFO unexpired, ambiguity-safe, atomic CAS.
     if (path === "/api/public/qris-webhook" && method === "POST") {
       const savedSec = String((await getSet("qris_webhook_secret", "")) || "").trim();
       const gotSec = (req.headers.get("x-webhook-secret") || "").trim();
       if (!savedSec || !gotSec || !tsEq(savedSec, gotSec)) return err(401, "invalid_secret", "Webhook secret tidak valid.");
-      const b = await rBody(req), rawText = `${String(b.title || "")} ${String(b.text || "")}`.trim();
-      const amount = parseRupiah(rawText), autoOn = Boolean(await getSet("qris_auto_verify_enabled", false));
-      if (!amount) return json({ matched: false, reason: "no_amount_detected" });
-      const { data: ord } = await db.from("self_orders").select("*").eq("status", "pending").eq("pay_method", "qris_unik").eq("total_amount", amount).order("created_at", { ascending: false }).limit(1).maybeSingle();
-      if (!ord) return json({ matched: false, amount, reason: "no_matching_order" });
-      await db.from("self_orders").update({ notif_raw: rawText.slice(0, 250) }).eq("id", ord.id);
-      if (!autoOn) {
-        await db.from("notifications").insert({ category: "qris", severity: "info", title: `Notif QRIS Cocok (${ord.order_code})`, body: `Rp${amount.toLocaleString("id-ID")} masuk. Mode manual aktif, silakan ACC.`, link_tab: "ops" });
-        return json({ matched: true, auto_approved: false, order_code: ord.order_code, amount });
+
+      const b = await rBody(req);
+      const pkg = String(b.package_name || "app").trim().slice(0, 80);
+      const rawText = `${String(b.title || "")} ${String(b.text || "")}`.trim();
+      const amount = parseRupiah(rawText);
+      const autoOn = Boolean(await getSet("qris_auto_verify_enabled", false));
+      if (!amount) return json({ matched: false, auto_approved: false, reason: "no_amount_detected" });
+
+      const fp = notifFingerprint(pkg, rawText, b.notif_id, b.post_time);
+      const dedupTag = `[fp:${fp}]`;
+      const recentCutoff = new Date(Date.now() - 5 * 60_000).toISOString();
+      const { data: dup } = await db
+        .from("self_orders")
+        .select("order_code,status")
+        .ilike("notif_raw", `${dedupTag}%`)
+        .gte("created_at", recentCutoff)
+        .limit(1)
+        .maybeSingle();
+      if (dup) {
+        return json({ matched: true, deduplicated: true, auto_approved: false, order_code: dup.order_code, amount });
       }
+
+      const { data: candidates } = await db
+        .from("self_orders")
+        .select("*")
+        .eq("status", "pending")
+        .eq("pay_method", "qris_unik")
+        .eq("total_amount", amount)
+        .gt("expires_at", nowIso())
+        .order("created_at", { ascending: true })
+        .limit(5);
+
+      const list = candidates || [];
+      if (!list.length) return json({ matched: false, auto_approved: false, amount, reason: "no_matching_order" });
+
+      // Ambiguity guard: if >1 pending unexpired order share the exact same total, NEVER auto-approve.
+      if (list.length > 1) {
+        const codes = list.map((o) => o.order_code).join(", ");
+        await db.from("notifications").insert({
+          category: "qris",
+          severity: "warn",
+          title: `Notif QRIS Ambigu (Rp${amount.toLocaleString("id-ID")})`,
+          body: `Ada ${list.length} order pending bernominal sama (${codes}). Sistem menahan auto-ACC, kasir wajib cek manual.`,
+          link_tab: "ops",
+        });
+        return json({ matched: true, ambiguous: true, auto_approved: false, count: list.length, order_codes: list.map((o) => o.order_code), amount });
+      }
+
+      const ord = list[0];
+      const storedRaw = `${dedupTag} ${rawText}`.slice(0, 250);
+      await db.from("self_orders").update({ notif_raw: storedRaw }).eq("id", ord.id);
+
+      // Strict Kasir gate: auto-verify is OFF unless explicitly enabled by kasir/owner.
+      if (!autoOn) {
+        await db.from("notifications").insert({
+          category: "qris",
+          severity: "info",
+          title: `Notif QRIS Cocok (${ord.order_code})`,
+          body: `Rp${amount.toLocaleString("id-ID")} masuk. Mode otomatis mati, kasir silakan ACC manual.`,
+          link_tab: "ops",
+        });
+        return json({ matched: true, auto_approved: false, reason: "auto_verify_disabled", order_code: ord.order_code, amount });
+      }
+
+      // Atomic CAS transition so concurrent webhooks can never double-credit F&B or TV time.
+      const { data: claimed } = await db
+        .from("self_orders")
+        .update({ status: "approved", approved_by: `qris_auto:${pkg}`, resolved_at: nowIso(), notif_raw: storedRaw })
+        .eq("id", ord.id)
+        .eq("status", "pending")
+        .select()
+        .maybeSingle();
+      if (!claimed) {
+        return json({ matched: true, deduplicated: true, auto_approved: false, reason: "already_processed", order_code: ord.order_code, amount });
+      }
+
       if (ord.order_type === "fnb") {
         const items = ord.items_json ? JSON.parse(ord.items_json) : [];
         const { data: sale } = await db.from("pos_sales").insert({ pay_method: "qris", seat: ord.pc_name, note: ord.order_code, total: ord.base_amount, cashier: "qris-auto", receipt_token: randHex(12) }).select().single();
@@ -408,8 +491,14 @@ Deno.serve(async (req: Request) => {
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: ord.minutes, amount_paid: ord.base_amount, pay_method: "qris", cashier: "qris-auto", note: ord.order_code, member_id: ord.member_id, receipt_token: randHex(12) });
         }
       }
-      await db.from("self_orders").update({ status: "approved", approved_by: `qris_auto:${String(b.package_name || "app")}`, resolved_at: nowIso() }).eq("id", ord.id);
-      return json({ matched: true, auto_approved: true, order_code: ord.order_code, amount });
+      await db.from("notifications").insert({
+        category: "qris",
+        severity: "info",
+        title: `QRIS Auto-ACC (${ord.order_code})`,
+        body: `Rp${amount.toLocaleString("id-ID")} terverifikasi otomatis dari ${pkg}.`,
+        link_tab: "ops",
+      });
+      return json({ matched: true, auto_approved: true, order_code: ord.order_code, amount, fingerprint: fp });
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di ops-api.`);

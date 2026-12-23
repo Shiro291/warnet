@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 
 class QrisNotifListener : NotificationListenerService() {
     private val pool = Executors.newSingleThreadExecutor()
+    private val recentKeys = LinkedHashMap<String, Long>(64)
 
     private val allowedPackages = setOf(
         "com.gojek.gopaymerchant",
@@ -46,6 +47,20 @@ class QrisNotifListener : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
         if (title.isBlank() && text.isBlank()) return
 
+        // Client-side 60s dedup so updated/re-posted notifications don't spam the webhook.
+        val now = System.currentTimeMillis()
+        val dedupKey = "$pkg|${sbn.id}|$title|$text"
+        synchronized(recentKeys) {
+            val prev = recentKeys[dedupKey]
+            if (prev != null && now - prev < 60_000L) return
+            recentKeys[dedupKey] = now
+            val it = recentKeys.entries.iterator()
+            while (it.hasNext() && recentKeys.size > 100) {
+                it.next()
+                it.remove()
+            }
+        }
+
         pool.execute {
             runCatching {
                 val url = URL("$apiBase/api/public/qris-webhook")
@@ -61,6 +76,8 @@ class QrisNotifListener : NotificationListenerService() {
                     .put("package_name", pkg)
                     .put("title", title)
                     .put("text", text)
+                    .put("notif_id", sbn.id)
+                    .put("post_time", sbn.postTime)
                     .toString()
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
                 conn.responseCode

@@ -449,8 +449,8 @@ async function loadOpsTab() {
       </div>
       <div class="filters" style="background:var(--panel2);padding:12px;border-radius:10px;border:1px solid var(--line);align-items:center">
         <div style="display:flex;flex-direction:column;gap:8px;min-width:240px">
-          <label style="display:flex;gap:10px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-uniq" style="width:18px;min-width:18px;height:18px;min-height:18px;flex:0 0 18px;accent-color:var(--neon-blue);margin:0" ${st.qris_unique_code_enabled ? "checked" : ""}> <span><b>Aktifkan Kode Unik 3 Digit (+100..999)</b></span></label>
-          <label style="display:flex;gap:10px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-auto" style="width:18px;min-width:18px;height:18px;min-height:18px;flex:0 0 18px;accent-color:var(--neon-blue);margin:0" ${st.qris_auto_verify_enabled ? "checked" : ""}> <span><b>Mode Otomatis Baca Notif QRIS</b> (jika mati: wajib klik ACC / Tolak manual)</span></label>
+          <label style="display:flex;gap:10px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-uniq" style="width:18px;min-width:18px;height:18px;min-height:18px;flex:0 0 18px;accent-color:var(--neon-blue);margin:0" ${st.qris_unique_code_enabled ? "checked" : ""}> <span><b>Aktifkan Kode Unik Kecil (+1..99, anti-bentrok)</b></span></label>
+          <label style="display:flex;gap:10px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-auto" style="width:18px;min-width:18px;height:18px;min-height:18px;flex:0 0 18px;accent-color:var(--neon-blue);margin:0" ${st.qris_auto_verify_enabled ? "checked" : ""}> <span><b>Mode Otomatis Baca Notif QRIS</b> (default mati: sistem tidak akan menyalakan TV tanpa izin kasir)</span></label>
         </div>
         <div style="flex:1;min-width:200px"><label style="margin-top:0">Webhook Secret (untuk App Android)</label><input id="or-sec" value="${esc(st.qris_webhook_secret || "")}"></div>
         <button class="primary" id="or-save">Simpan Mode</button>

@@ -1,4 +1,4 @@
-// Supabase Edge Function: member-api (v2 - hybrid QRIS 010211+tag54, rotating TV QR nonce, unique-code toggle, min 60m, product deskripsi & item notes)
+// Supabase Edge Function: member-api (v3 - collision-free tiny unique code 1..99, hybrid QRIS 010211+tag54, rotating TV QR nonce, min 60m, product deskripsi & item notes)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
@@ -155,7 +155,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "2.0.0", qris_mode: "hybrid" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.0.0", qris_mode: "hybrid", unique_code_max: 99 });
 
     if (path === "/api/public/qris-payload" && method === "GET") {
       const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0)));
@@ -305,9 +305,21 @@ Deno.serve(async (req: Request) => {
       } else return err(422, "invalid_order_type", "Jenis pesanan tidak valid.");
       if (pay === "saldo" && m.saldo < base) return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
 
-      // Only add unique code when explicitly enabled in kasir!
+      // Only add tiny collision-free unique code (1..99) when explicitly enabled in kasir!
       const useUnique = Boolean(await getSet("qris_unique_code_enabled", false));
-      const uniq = pay === "qris_unik" && base > 0 && useUnique ? 100 + Math.floor(Math.random() * 899) : 0;
+      let uniq = 0;
+      if (pay === "qris_unik" && base > 0 && useUnique) {
+        const { data: activePend } = await db
+          .from("self_orders")
+          .select("total_amount")
+          .eq("status", "pending")
+          .eq("pay_method", "qris_unik")
+          .gt("expires_at", nowIso());
+        const usedAmounts = new Set((activePend || []).map((r) => Number(r.total_amount)));
+        for (let c = 1; c <= 99; c++) {
+          if (!usedAmounts.has(base + c)) { uniq = c; break; }
+        }
+      }
       const total = base + uniq, code = `ORD-${randHex(3).toUpperCase()}`, b = await getBrand();
       const { data: ord, error: oE } = await db.from("self_orders").insert({
         order_code: code, pc_id: pc.id, pc_name: pc.name, order_type: oType, tier_id: tid || null,
