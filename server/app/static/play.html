@@ -139,8 +139,8 @@ function renderAuth(defaultTab = "login", errMsg = "") {
   let tab = defaultTab;
   $("#root").innerHTML = `<div class="card">
     <div class="eyebrow">Scan berhasil · ${esc(tvInfo?.unit || "TV")}</div>
-    <h1>Masuk untuk langsung main</h1>
-    <p class="sub">Akun tersimpan di HP ini. Scan berikutnya otomatis login &amp; menyalakan TV tanpa ketik password.</p>
+    <h1>Belum login member?</h1>
+    <p class="sub">Masuk dengan akun member Anda, atau <b>daftar gratis</b> lalu <b>isi waktu / saldo di kasir</b> (atau QRIS) sebelum main. Scan berikutnya otomatis login tanpa ketik password.</p>
     <div class="tabs">
       <button type="button" id="t-log" class="${tab === "login" ? "active" : ""}">Masuk</button>
       <button type="button" id="t-reg" class="${tab === "register" ? "active" : ""}">Daftar Gratis</button>
@@ -215,6 +215,11 @@ function renderActive(res) {
       <div class="stat"><div class="k">Sisa Waktu Tersimpan</div><div class="v">${m.saved_minutes || 0} mnt</div></div>
       <div class="stat"><div class="k">Saldo Member</div><div class="v">${rp(m.saldo || 0)}</div></div>
     </div>
+    <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin:-4px 2px 12px">
+      <span>Tier: <b style="color:var(--text)">${esc(m.tier || "Reguler")}</b></span>
+      <span>Kode: <b style="color:var(--text);font-family:var(--font-mono)">${esc(m.kode || "-")}</b></span>
+      <span>Poin: <b style="color:var(--text)">${m.poin || 0} pt</b></span>
+    </div>
     <button class="btn primary" id="go-order">Tambah Waktu / Pesan F&amp;B</button>
     <button class="btn danger" id="btn-stop">Berhenti &amp; Simpan Sisa Waktu</button>
   </div>`;
@@ -248,13 +253,21 @@ function renderNeedsTime(res) {
   let selTier = tiers.find(t => t.id === u.default_tier_id) || tiers[0] || null;
   const calc = () => selTier ? Math.max(0, Math.round((selTier.price_per_hour * mins) / 60 / 100) * 100) : 0;
 
+  const noBalance = (m.saldo || 0) <= 0;
   $("#root").innerHTML = `<div class="card">
-    <div class="eyebrow warn">Sisa waktu member: 0 menit</div>
+    <div class="eyebrow warn">Belum ada sisa waktu · 0 menit</div>
     <h1>Halo, ${esc(m.nama || "Member")}!</h1>
-    <p class="sub">Pilih durasi untuk langsung menyalakan <b>${esc(u.name)}</b> pakai saldo atau QRIS.</p>
+    <p class="sub">${noBalance
+      ? `Akun Anda belum punya waktu main atau saldo. <b>Silakan isi waktu / saldo member di kasir</b> dulu, atau langsung bayar <b>QRIS Dinamis</b> di bawah untuk menyalakan <b>${esc(u.name)}</b>.`
+      : `Sisa waktu tersimpan Anda 0 menit. Pilih durasi di bawah untuk menyalakan <b>${esc(u.name)}</b> pakai saldo atau QRIS.`}</p>
     <div class="stat-row">
+      <div class="stat"><div class="k">Sisa Waktu Tersimpan</div><div class="v">0 mnt</div></div>
       <div class="stat"><div class="k">Saldo Member</div><div class="v">${rp(m.saldo || 0)}</div></div>
-      <div class="stat"><div class="k">Estimasi Biaya</div><div class="v" id="est-cost">${rp(calc())}</div></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin:-4px 2px 12px">
+      <span>Tier: <b style="color:var(--text)">${esc(m.tier || "Reguler")}</b></span>
+      <span>Kode: <b style="color:var(--text);font-family:var(--font-mono)">${esc(m.kode || "-")}</b></span>
+      <span>Estimasi: <b style="color:var(--text)" id="est-cost">${rp(calc())}</b></span>
     </div>
     ${tiers.length > 1 ? `<label for="tier-sel">Paket Tarif</label><select id="tier-sel">${tiers.map(t => `<option value="${t.id}" ${selTier && selTier.id === t.id ? "selected" : ""}>${esc(t.tier_name)} — ${rp(t.price_per_hour)}/jam</option>`).join("")}</select>` : ""}
     <div class="quick-grid">
