@@ -26,7 +26,7 @@ if (pubHtml.includes(marker)) {
   pubHtml = pubHtml.replace(marker, `const BUILD_API_BASE = ${JSON.stringify(base)};`);
 }
 await writeFile(new URL("../dist/public.html", import.meta.url), pubHtml);
-for (const page of ["tv.html", "play.html"]) {
+for (const page of ["tv.html", "play.html", "invoice.html"]) {
   let pgHtml = await readFile(new URL(`../server/app/static/${page}`, import.meta.url), "utf8");
   if (pgHtml.includes(marker)) {
     pgHtml = pgHtml.replace(marker, `const BUILD_API_BASE = ${JSON.stringify(base)};`);

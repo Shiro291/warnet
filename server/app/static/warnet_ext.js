@@ -133,6 +133,37 @@ window.openPc = async function (id) {
   const dlg = $("#pcdlg");
   if (!dlg) return;
   const actions = dlg.querySelector(".actions");
+  if (p.device_type !== "pc") {
+    const cBox = document.createElement("div");
+    cBox.style.cssText = "margin:8px 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between";
+    const curMode = p.console_detect_mode === "manual" ? "manual" : "auto";
+    const curModel = (p.console_model || "ps4").toLowerCase();
+    cBox.innerHTML = `<div style="font-size:12.5px"><b>Konsol Terdeteksi:</b> <span class="role-tag">${esc(curModel.toUpperCase())}</span> <span class="small muted">(${curMode === "auto" ? "otomatis dari nama" : "manual"})</span></div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <select id="x-console-sel" style="width:auto;min-height:34px;padding:4px 8px;font-size:12.5px">
+          <option value="auto" ${curMode === "auto" ? "selected" : ""}>Auto Detect</option>
+          <option value="ps3" ${curMode === "manual" && curModel === "ps3" ? "selected" : ""}>PS3 (Rp 5.000/jam)</option>
+          <option value="ps4" ${curMode === "manual" && curModel === "ps4" ? "selected" : ""}>PS4 (Rp 10.000/jam)</option>
+          <option value="ps5" ${curMode === "manual" && curModel === "ps5" ? "selected" : ""}>PS5 (Rp 20.000/jam)</option>
+          <option value="tv" ${curMode === "manual" && curModel === "tv" ? "selected" : ""}>TV Lain</option>
+        </select>
+        <button type="button" class="small" id="x-console-save">Simpan</button>
+      </div>`;
+    const hd = dlg.querySelector("h2");
+    if (hd && hd.nextSibling) hd.parentNode.insertBefore(cBox, hd.nextSibling);
+    else dlg.appendChild(cBox);
+    $("#x-console-save").onclick = async () => {
+      const v = $("#x-console-sel").value;
+      try {
+        const body = v === "auto" ? { console_detect_mode: "auto" } : { console_detect_mode: "manual", console_model: v };
+        const res = await api(`/api/pcs/${p.id}`, { method: "PATCH", body: JSON.stringify(body) });
+        S.pcs.set(res.pc.id, Object.assign({}, res.pc, { receivedAt: Date.now() }));
+        if (typeof updateGrid === "function") updateGrid();
+        toast(`Unit ${p.name} diset ke ${res.pc.console_model.toUpperCase()} (${res.pc.console_detect_mode})`, "ok");
+        closeDialog();
+      } catch (e) { toast(e.message, "err"); }
+    };
+  }
   if (actions) {
     if (p.mac_address) {
       const wol = document.createElement("button");
@@ -207,12 +238,7 @@ window.openPc = async function (id) {
       catch (e) { toast(e.message, "err"); }
     };
     $("#x-move").onclick = async () => {
-      const avail = Array.from(S.pcs.values()).filter(u => u.id !== p.id && !u.session && u.status !== "offline");
-      if (!avail.length) return toast("Tidak ada unit kosong yang online", "err");
-      const list = avail.map(u => `${u.id}: ${u.name} (${u.device_type.toUpperCase()})`).join("\n");
-      const tid = +prompt("Pindah ke Unit ID:\n" + list); if (!tid) return;
-      try { const r = await api(`/api/sessions/${s.id}/move`, { method: "POST", body: JSON.stringify({ target_pc_id: tid }) }); toast(`Dipindahkan! Selisih tarif: ${fmtMoney(r.price_diff)}`, "ok"); refreshToday(); closeDialog(); }
-      catch (e) { toast(e.message, "err"); }
+      openMoveUnitModal(p);
     };
   } else {
     const ext = document.createElement("div");
@@ -253,7 +279,8 @@ window.openPc = async function (id) {
             voucher_code: ($("#newvoucher") || {}).value || null,
             discount_amount: +($("#newdisc") || {}).value || 0,
           }) });
-          toast(isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`, "ok");
+          if (r && r.invoice_url) showInvoiceToast(isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`, r.invoice_url);
+          else toast(isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`, "ok");
           refreshToday(); loadShift(); closeDialog();
         } catch (e) { toast(e.message, "err"); }
       };
@@ -611,6 +638,12 @@ window.loadSetup = async function () {
         <div><label>Telegram Chat ID</label><input id="st-tci" value="${esc(st.telegram_chat_id || "")}" style="width:130px"></div>
         <button class="primary" id="st-save">Simpan Pengaturan</button>
       </div>
+      <div class="filters" style="align-items:center">
+        <label style="display:flex;gap:8px;align-items:center;margin:4px 0;color:var(--text);cursor:pointer">
+          <input id="st-conv" type="checkbox" ${st.auto_convert_time !== false ? "checked" : ""} style="width:auto;min-height:auto">
+          <b>Otomatis Konversi Waktu saat Pindah PS</b> (mis. PS5 20k → PS4 10k: sisa 30 mnt otomatis jadi 60 mnt, presisi mikrodetik)
+        </label>
+      </div>
       <div class="filters">
         <div style="flex:1;min-width:220px"><label>Nama Merchant QRIS</label><input id="st-qm" value="${esc(st.qris_merchant_name || "PREMIUM GAMING - GAME")}"></div>
         <div><label>NMID QRIS</label><input id="st-qn" value="${esc(st.qris_nmid || "ID1026670759228")}" style="width:180px"></div>
@@ -654,6 +687,7 @@ window.loadSetup = async function () {
         qris_nmid: $("#st-qn").value.trim(),
         qris_static_payload: $("#st-qp").value.trim(),
         running_text: $("#st-rt").value,
+        auto_convert_time: !!($("#st-conv") && $("#st-conv").checked),
         telegram_bot_token: $("#st-tbt").value,
         telegram_chat_id: $("#st-tci").value,
       }) });
@@ -1169,6 +1203,95 @@ window.openMemberQrScanModal = function (preselectPcId) {
       }, 450);
     } catch (e) {
       toast("Kamera gagal diakses: " + e.message, "err");
+    }
+  };
+};
+
+window.showInvoiceToast = function (msg, url) {
+  const wrap = $("#toasts") || document.body;
+  const el = document.createElement("div");
+  el.className = "toast ok";
+  el.style.cssText = "display:flex;flex-direction:column;gap:8px;max-width:360px";
+  const waText = encodeURIComponent(`${msg}\nUnduh struk digital:\n${url}`);
+  el.innerHTML = `<div><b>${esc(msg)}</b></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <a href="${esc(url)}" target="_blank" rel="noopener"><button type="button" class="small primary">Buka Struk</button></a>
+      <a href="https://wa.me/?text=${waText}" target="_blank" rel="noopener"><button type="button" class="small">Kirim WA</button></a>
+      <button type="button" class="small ghost" id="_icp">Salin Link</button>
+    </div>`;
+  el.querySelector("#_icp").onclick = () => {
+    navigator.clipboard && navigator.clipboard.writeText(url);
+    toast("Link struk disalin!", "ok", 2000);
+  };
+  wrap.appendChild(el);
+  setTimeout(() => el.remove(), 12000);
+};
+
+window.openMoveUnitModal = async function (fromPc) {
+  const avail = Array.from(S.pcs.values()).filter(u => u.id !== fromPc.id && !u.session && u.status !== "offline");
+  if (!avail.length) return toast("Tidak ada unit kosong untuk tujuan pindah.", "err");
+  const d = document.createElement("div");
+  d.className = "back";
+  d.innerHTML = `<div class="modal" style="max-width:460px" onclick="event.stopPropagation()">
+    <h2>Pindah Unit — ${esc(fromPc.name)}<button class="close" id="mv-c">×</button></h2>
+    <label for="mv-to">Pindah ke Unit Kosong</label>
+    <select id="mv-to">${avail.map(u => `<option value="${u.id}">${esc(u.name)} (${esc((u.console_model || u.device_type || "ps").toUpperCase())})</option>`).join("")}</select>
+    <label style="display:flex;gap:8px;align-items:center;margin:14px 0 6px;color:var(--text);cursor:pointer">
+      <input type="checkbox" id="mv-conv" checked style="width:auto;min-height:auto">
+      <span><b>Otomatis konversi sisa waktu sesuai tarif PS</b></span>
+    </label>
+    <div id="mv-prev" class="warnbox" style="margin:10px 0">Menghitung estimasi konversi…</div>
+    <div class="actions">
+      <button type="button" class="primary" id="mv-go" style="flex:1">Konfirmasi Pindah Unit</button>
+      <button type="button" id="mv-cancel">Batal</button>
+    </div>
+  </div>`;
+  const close = () => d.remove();
+  d.onclick = e => { if (e.target === d) close(); };
+  document.body.appendChild(d);
+  $("#mv-c").onclick = $("#mv-cancel").onclick = close;
+
+  let loadedPrev = null;
+  const drawPrev = () => {
+    const pv = $("#mv-prev");
+    if (!pv || !loadedPrev) return;
+    const conv = $("#mv-conv").checked;
+    const oldMin = (loadedPrev.old_remaining_seconds / 60).toFixed(1);
+    const newMin = (loadedPrev.new_remaining_seconds / 60).toFixed(1);
+    if (conv) {
+      pv.innerHTML = `<b>${esc(loadedPrev.from_tier)}</b> (Rp${Number(loadedPrev.rate_from).toLocaleString("id-ID")}/jam): <b>${oldMin} mnt</b> (nilai <b>${fmtMoney(loadedPrev.preserved_value_rp)}</b>)<br>
+        → <b>${esc(loadedPrev.to_tier)}</b> (Rp${Number(loadedPrev.rate_to).toLocaleString("id-ID")}/jam): <b>${newMin} mnt</b><br>
+        <span class="small muted">Rumus presisi: sisa detik × (tarif asal ÷ tarif tujuan), tanpa pembulatan ke atas.</span>`;
+    } else {
+      pv.innerHTML = `Konversi dimatikan: sisa waktu tetap <b>${oldMin} mnt</b> di <b>${esc(loadedPrev.to_name)}</b> (${esc(loadedPrev.to_tier)}).`;
+    }
+  };
+  let first = true;
+  const fetchPrev = async () => {
+    try {
+      loadedPrev = await api(`/api/sessions/${fromPc.id}/move-preview?to_pc_id=${encodeURIComponent($("#mv-to").value)}`);
+      if (first) { $("#mv-conv").checked = loadedPrev.default_auto_convert !== false; first = false; }
+      drawPrev();
+    } catch (e) { $("#mv-prev").textContent = e.message; }
+  };
+  $("#mv-to").onchange = fetchPrev;
+  $("#mv-conv").onchange = drawPrev;
+  await fetchPrev();
+
+  $("#mv-go").onclick = async () => {
+    $("#mv-go").disabled = true;
+    try {
+      const r = await api(`/api/sessions/${fromPc.id}/move`, {
+        method: "POST",
+        body: JSON.stringify({ to_pc_id: +$("#mv-to").value, convert_time: $("#mv-conv").checked }),
+      });
+      toast(`Pindah ke ${r.to_name}: ${(r.new_remaining_seconds / 60).toFixed(1)} mnt (${r.auto_converted ? "dikonversi otomatis" : "tetap"})`, "ok", 6000);
+      if (typeof loadPcs === "function") await loadPcs();
+      close();
+      closeDialog();
+    } catch (e) {
+      toast(e.message, "err");
+      $("#mv-go").disabled = false;
     }
   };
 };

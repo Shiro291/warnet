@@ -143,6 +143,11 @@ def create_app() -> FastAPI:
         """Phone destination after scanning a TV QR code (auto-login & start saved time)."""
         return FileResponse(STATIC_DIR / "play.html", media_type="text/html")
 
+    @app.get("/invoice/{receipt_token}", include_in_schema=False)
+    async def invoice_page() -> FileResponse:
+        """Public downloadable invoice page (used as link in free-tier Fonnte WhatsApp messages)."""
+        return FileResponse(STATIC_DIR / "invoice.html", media_type="text/html")
+
     @app.get("/member", include_in_schema=False)
     @app.get("/login", include_in_schema=False)
     @app.get("/daftar", include_in_schema=False)

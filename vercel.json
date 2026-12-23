@@ -13,6 +13,7 @@
     { "source": "/tv", "destination": "/tv.html" },
     { "source": "/tv/:token", "destination": "/tv.html" },
     { "source": "/play/:token", "destination": "/play.html" },
+    { "source": "/invoice/:token", "destination": "/invoice.html" },
     { "source": "/main/:token", "destination": "/public.html" },
     { "source": "/turnamen/:slug", "destination": "/public.html" }
   ],
