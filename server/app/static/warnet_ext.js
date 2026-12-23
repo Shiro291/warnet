@@ -1182,13 +1182,14 @@ window.loadOwnerTab = async function () {
   if (!el || !isOwnerRole()) return;
   el.innerHTML = `<div class="subtabs">
     <button class="${OWN_SUB === "cashiers" ? "active" : ""}" data-osub="cashiers">Laporan Per Kasir</button>
-    <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">Kasir &amp; Staf</button>
+    <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">Buat Akun Kasir / Staf</button>
     <button class="${OWN_SUB === "branches" ? "active" : ""}" data-osub="branches">Cabang</button>
     <button class="${OWN_SUB === "brand" ? "active" : ""}" data-osub="brand">Brand &amp; Logo</button>
     <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">WhatsApp Fonnte</button>
   </div><div id="own-body">Memuat…</div>`;
   el.querySelectorAll("[data-osub]").forEach(b => b.onclick = () => { OWN_SUB = b.dataset.osub; window.loadOwnerTab(); });
   const body = $("#own-body");
+  const curSub = OWN_SUB;
 
   if (OWN_SUB === "cashiers") {
     const today = new Date().toISOString().slice(0, 10);
@@ -1197,7 +1198,9 @@ window.loadOwnerTab = async function () {
       if (f) q.set("from_date", f);
       if (t) q.set("to_date", t);
       const r = await api("/api/platform/cashier-report" + (q.toString() ? "?" + q.toString() : ""));
-      $("#cr-out").innerHTML = `
+      const out = $("#cr-out");
+      if (!out || OWN_SUB !== "cashiers") return;
+      out.innerHTML = `
         <div class="stats">
           <div class="stat"><div class="k">Total Omzet Semua Kasir</div><div class="v">${fmtMoney(r.totals.grand_total)}</div></div>
           <div class="stat"><div class="k">Total Sewa</div><div class="v">${fmtMoney(r.totals.sewa_total)}</div></div>
@@ -1232,6 +1235,7 @@ window.loadOwnerTab = async function () {
     await load("", "");
   } else if (OWN_SUB === "staff") {
     const [stRes, brRes] = await Promise.all([api("/api/platform/staff"), api("/api/platform/branches")]);
+    if (OWN_SUB !== curSub || !body.isConnected) return;
     const brs = brRes.branches || [];
     const brMap = Object.fromEntries(brs.map(b => [b.id, b.nama]));
     body.innerHTML = `<h3 style="margin-top:0">Kelola Akun Kasir, Supervisor & Teknisi</h3>
@@ -1245,13 +1249,13 @@ window.loadOwnerTab = async function () {
         <button class="primary" id="sf-add">Buat Akun</button>
       </div>
       <table><thead><tr><th>Akun</th><th>Peran</th><th>Cabang</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
-        ${stRes.staff.map(u => `<tr>
+        ${stRes.staff.length ? stRes.staff.map(u => `<tr>
           <td><b>${esc(u.username)}</b><div class="small muted">${esc(u.full_name || "-")} · ${esc(u.whatsapp || "-")}</div></td>
           <td><span class="role-tag">${esc(u.role)}</span></td>
           <td>${esc(u.branch_id ? (brMap[u.branch_id] || "#" + u.branch_id) : "Pusat")}</td>
           <td><span class="toggle-pill ${u.is_active ? "on" : "off"}">${u.is_active ? "Aktif" : "Nonaktif"}</span></td>
           <td>${u.id !== S.user.id && !["owner", "admin"].includes(u.role) ? `<button class="small" data-stog="${u.id}" data-sact="${u.is_active ? 0 : 1}">${u.is_active ? "Nonaktifkan" : "Aktifkan"}</button> <button class="small" data-spw="${u.id}">Reset PW</button>` : "—"}</td>
-        </tr>`).join("")}
+        </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada akun kasir / staf. Isi form di atas lalu klik Buat Akun.</td></tr>'}
       </tbody></table>`;
     $("#sf-add").onclick = async () => {
       try {
