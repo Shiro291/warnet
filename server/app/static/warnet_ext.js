@@ -819,6 +819,7 @@ window.renderMemberShell = async function () {
       <div><h1>${esc(cafeTitle)}</h1><small>PORTAL MEMBER · ${esc((S.user && (S.user.full_name || S.user.username)) || "")}</small></div>
     </div>
     <span class="role-tag member">MEMBER</span>
+    <button class="small" id="mbr-account">Akun &amp; Password</button>
     <button class="ghost" id="mbr-refresh">Muat ulang</button>
     <button class="ghost" id="mbr-out">Keluar</button>
   </header>
@@ -829,6 +830,7 @@ window.renderMemberShell = async function () {
   </nav>
   <main id="mbr-main"><div class="empty">Memuat data member…</div></main>`;
   $("#mbr-out").onclick = () => doLogout();
+  if ($("#mbr-account")) $("#mbr-account").onclick = () => window.openAccountModal && window.openAccountModal();
   $("#mbr-refresh").onclick = () => loadMemberData(true);
   document.querySelectorAll("[data-mtab]").forEach(btn => {
     btn.onclick = () => {
@@ -1651,4 +1653,139 @@ window.loadDevTab = async function () {
     await api(`/api/developer/owners/${b.dataset.dpw}`, { method: "PATCH", body: JSON.stringify({ new_password: pw }) });
     toast("Password owner direset", "ok");
   });
+};
+
+/* =====================================================================
+   ACCOUNT SECURITY MODAL (ALL ROLES: Member, Kasir, Owner, Developer)
+   Ganti Password, Profil Email/WA, & 2FA (Authenticator / WA / Email)
+   ===================================================================== */
+window.openAccountModal = async function () {
+  const d = document.createElement("div");
+  d.className = "back";
+  d.innerHTML = `<div class="modal" style="max-width:520px" onclick="event.stopPropagation()">
+    <h2>Keamanan Akun<button class="close" id="acc-x">x</button></h2>
+    <div id="acc-body" class="small muted">Memuat profil...</div>
+  </div>`;
+  d.onclick = e => { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  $("#acc-x").onclick = () => d.remove();
+
+  const render = async () => {
+    let me = S.user || {};
+    try { const r = await api("/api/auth/me"); me = r.user || me; S.user = Object.assign({}, S.user, me); } catch (e) {}
+    const isOwner = typeof isOwnerRole === "function" && isOwnerRole();
+    let integ = null;
+    if (isOwner) { try { integ = await api("/api/auth/integrations"); } catch (e) {} }
+    $("#acc-body").innerHTML = `
+      <div class="small muted" style="margin-bottom:10px">Login sebagai <b>${esc(me.username)}</b> <span class="role-tag">${esc(me.role)}</span></div>
+      <h3 style="margin:6px 0 4px">Ganti Password</h3>
+      <form id="acc-pw-form">
+        <label for="acc-old">Password Lama</label>
+        <input id="acc-old" type="password" autocomplete="current-password" placeholder="Masukkan password lama" required>
+        <label for="acc-new">Password Baru (min. 6 karakter)</label>
+        <input id="acc-new" type="password" autocomplete="new-password" placeholder="Masukkan password baru" required>
+        <div class="actions"><button type="submit" class="primary">Simpan Password Baru</button></div>
+      </form>
+      <hr>
+      <h3 style="margin:6px 0 4px">Gmail / Email &amp; WhatsApp</h3>
+      <div class="filters">
+        <div style="flex:1;min-width:180px"><label>Email / Gmail</label><input id="acc-em" type="email" value="${esc(me.email || "")}" placeholder="nama@gmail.com"></div>
+        <div style="flex:1;min-width:160px"><label>Nomor WhatsApp</label><input id="acc-wa" value="${esc(me.whatsapp || "")}" placeholder="0812xxx"></div>
+        <button type="button" id="acc-prof-save">Simpan Profil</button>
+      </div>
+      <div class="small muted">Status: Email ${me.email_verified ? "<b>terverifikasi</b>" : "belum verifikasi"} · Google ${me.google_linked ? "<b>tertaut</b>" : "belum tertaut"}</div>
+      <hr>
+      <h3 style="margin:6px 0 4px">Verifikasi 2 Langkah (2FA)</h3>
+      <div class="small" style="margin-bottom:8px">Status: <span class="toggle-pill ${me.twofa_enabled ? "on" : "off"}">${me.twofa_enabled ? "AKTIF (" + esc(me.twofa_method) + ")" : "NONAKTIF"}</span></div>
+      ${me.twofa_enabled ? `
+        <div class="filters">
+          <input id="acc-2fa-pw" type="password" placeholder="Password untuk matikan 2FA" style="flex:1">
+          <button type="button" class="danger" id="acc-2fa-off">Matikan 2FA</button>
+        </div>
+      ` : `
+        <div class="actions" style="margin-top:6px">
+          <button type="button" class="primary small" id="acc-totp-start">Aktifkan Authenticator (Gratis)</button>
+          <button type="button" class="small" id="acc-otp-wa">Kirim OTP via WA</button>
+          <button type="button" class="small" id="acc-otp-em">Kirim OTP via Email</button>
+        </div>
+        <div id="acc-2fa-box" style="margin-top:10px"></div>
+      `}
+      ${isOwner && integ ? `
+        <hr>
+        <h3 style="margin:6px 0 4px">Integrasi Gmail &amp; Email Gratis (Owner/Dev)</h3>
+        <p class="small muted" style="margin:4px 0">Gratis: <b>Google Sign-In</b> pakai Client ID OAuth, <b>Email OTP &amp; Struk</b> pakai Brevo (300/hari gratis) atau Resend (3.000/bulan gratis).</p>
+        <label>Google OAuth Client ID (untuk tombol Login Google)</label>
+        <input id="int-gcid" value="${esc(integ.google_client_id || "")}" placeholder="xxxx.apps.googleusercontent.com">
+        <div class="filters">
+          <div style="flex:1"><label>Email Pengirim</label><input id="int-from" value="${esc(integ.email_from || "")}" placeholder="onboarding@resend.dev"></div>
+          <div style="flex:1"><label>Brevo API Key (${integ.brevo_configured ? "terisi" : "kosong"})</label><input id="int-brevo" type="password" placeholder="xkeysib-..."></div>
+          <div style="flex:1"><label>Resend API Key (${integ.resend_configured ? "terisi" : "kosong"})</label><input id="int-resend" type="password" placeholder="re_..."></div>
+        </div>
+        <div class="actions"><button type="button" class="primary small" id="int-save">Simpan Integrasi</button></div>
+      ` : ""}`;
+
+    $("#acc-pw-form").onsubmit = async ev => {
+      ev.preventDefault();
+      try {
+        await api("/api/auth/change-password", { method: "POST", body: JSON.stringify({ current_password: $("#acc-old").value, new_password: $("#acc-new").value }) });
+        toast("Password berhasil diganti!", "ok");
+        $("#acc-old").value = ""; $("#acc-new").value = "";
+      } catch (e) { toast(e.message, "err"); }
+    };
+    $("#acc-prof-save").onclick = async () => {
+      try {
+        await api("/api/auth/profile", { method: "PATCH", body: JSON.stringify({ email: $("#acc-em").value.trim(), whatsapp: $("#acc-wa").value.trim() }) });
+        toast("Profil disimpan!", "ok"); render();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    if ($("#acc-2fa-off")) $("#acc-2fa-off").onclick = async () => {
+      try {
+        await api("/api/auth/2fa/disable", { method: "POST", body: JSON.stringify({ current_password: $("#acc-2fa-pw").value }) });
+        toast("2FA dimatikan", "ok"); render();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    if ($("#acc-totp-start")) $("#acc-totp-start").onclick = async () => {
+      try {
+        const s = await api("/api/auth/2fa/totp/setup", { method: "POST" });
+        $("#acc-2fa-box").innerHTML = `<div class="warnbox">
+          Scan QR ini pakai <b>Google Authenticator / Authy</b>:<br>
+          <img src="${esc(s.qr_svg_url)}" style="width:160px;height:160px;background:#fff;padding:6px;border-radius:8px;margin:8px 0;display:block">
+          <div class="small">Kode manual: <code>${esc(s.secret)}</code></div>
+          <div class="filters" style="margin-top:8px"><input id="acc-totp-code" maxlength="6" placeholder="Kode 6 digit"><button type="button" class="primary small" id="acc-totp-ok">Verifikasi</button></div>
+        </div>`;
+        $("#acc-totp-ok").onclick = async () => {
+          try { await api("/api/auth/2fa/enable", { method: "POST", body: JSON.stringify({ method: "totp", code: $("#acc-totp-code").value.trim() }) }); toast("2FA Authenticator aktif!", "ok"); render(); }
+          catch (e) { toast(e.message, "err"); }
+        };
+      } catch (e) { toast(e.message, "err"); }
+    };
+    const wireOtp = (btnId, ch) => {
+      const btn = $(btnId); if (!btn) return;
+      btn.onclick = async () => {
+        try {
+          await api("/api/auth/2fa/send-otp", { method: "POST", body: JSON.stringify({ channel: ch }) });
+          toast(`OTP dikirim via ${ch}!`, "ok");
+          $("#acc-2fa-box").innerHTML = `<div class="filters"><input id="acc-otp-code" maxlength="6" placeholder="Kode 6 digit dari ${ch}"><button type="button" class="primary small" id="acc-otp-ok">Aktifkan</button></div>`;
+          $("#acc-otp-ok").onclick = async () => {
+            try { await api("/api/auth/2fa/enable", { method: "POST", body: JSON.stringify({ method: ch, code: $("#acc-otp-code").value.trim() }) }); toast(`2FA ${ch} aktif!`, "ok"); render(); }
+            catch (e) { toast(e.message, "err"); }
+          };
+        } catch (e) { toast(e.message, "err"); }
+      };
+    };
+    wireOtp("#acc-otp-wa", "whatsapp");
+    wireOtp("#acc-otp-em", "email");
+    if ($("#int-save")) $("#int-save").onclick = async () => {
+      try {
+        await api("/api/auth/integrations", { method: "PUT", body: JSON.stringify({
+          google_client_id: $("#int-gcid").value.trim(),
+          email_from: $("#int-from").value.trim(),
+          brevo_api_key: $("#int-brevo").value.trim(),
+          resend_api_key: $("#int-resend").value.trim(),
+        }) });
+        toast("Integrasi Gmail/Email disimpan!", "ok"); render();
+      } catch (e) { toast(e.message, "err"); }
+    };
+  };
+  await render();
 };

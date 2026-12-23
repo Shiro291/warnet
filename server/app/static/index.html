@@ -321,6 +321,17 @@ function apiUrl(path, method) {
       (p.startsWith("/api/queue") && m !== "GET") ||
       (p.startsWith("/api/tournaments") && m !== "GET");
     if (isOps) return base.replace("/functions/v1/portal-api", "/functions/v1/ops-api") + path;
+    const isAuth =
+      p === "/api/auth/login-v2" ||
+      p === "/api/auth/providers" ||
+      p === "/api/auth/google" ||
+      p === "/api/auth/me" ||
+      p === "/api/auth/profile" ||
+      p === "/api/auth/change-password" ||
+      p === "/api/auth/integrations" ||
+      p.startsWith("/api/auth/2fa/") ||
+      p === "/api/email/send-invoice";
+    if (isAuth) return base.replace("/functions/v1/portal-api", "/functions/v1/auth-api") + path;
   }
   return base + path;
 }
@@ -622,22 +633,31 @@ function renderLogin(message, startMode) {
       <button type="button" id="lt-reg" role="tab" aria-selected="${mode === "register"}" class="${mode === "register" ? "active" : ""}">Daftar Member</button>
     </div>
     <form id="f-login" ${mode === "login" ? "" : "hidden"}>
-      <label for="lu">Username, WhatsApp, atau Kode Member</label>
-      <input id="lu" autocomplete="username" placeholder="0812xxx atau MBR-XXXXXX">
+      <label for="lu">Username, Email, WhatsApp, atau Kode Member</label>
+      <input id="lu" autocomplete="username" placeholder="owner, nama@gmail.com, atau 0812xxx">
       <label for="lp">Password</label>
       <input id="lp" type="password" autocomplete="current-password" placeholder="Masukkan password">
       <div class="err" id="lerr" role="alert">${esc(message || "")}</div>
       <button class="primary" type="submit" style="width:100%;margin-top:8px;min-height:42px">Masuk</button>
+      <div id="g-signin-wrap" style="margin-top:12px"></div>
+    </form>
+    <form id="f-2fa" hidden>
+      <p id="tfa-msg" class="small muted">Masukkan kode verifikasi 6 digit.</p>
+      <label for="tfa-code">Kode 2FA (6 digit)</label>
+      <input id="tfa-code" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" style="letter-spacing:4px;font-family:var(--font-mono);text-align:center;font-size:18px">
+      <div class="err" id="tfa-err" role="alert"></div>
+      <button class="primary" type="submit" style="width:100%;margin-top:8px;min-height:42px">Verifikasi &amp; Masuk</button>
+      <button type="button" class="ghost" id="tfa-back" style="width:100%;margin-top:6px">Kembali ke Login</button>
     </form>
     <form id="f-reg" ${mode === "register" ? "" : "hidden"}>
       <label for="rg-nama">Nama Lengkap</label>
       <input id="rg-nama" placeholder="Nama lengkap" required>
-      <label for="rg-wa">Nomor WhatsApp</label>
+      <label for="rg-wa">Nomor WhatsApp (wajib)</label>
       <input id="rg-wa" type="tel" placeholder="081234567890" required>
+      <label for="rg-em">Gmail / Email valid (wajib untuk struk &amp; 2FA)</label>
+      <input id="rg-em" type="email" placeholder="nama@gmail.com" required>
       <label for="rg-pw">Password (minimal 6 karakter)</label>
       <input id="rg-pw" type="password" autocomplete="new-password" placeholder="Buat password" required>
-      <label for="rg-em">Email (opsional)</label>
-      <input id="rg-em" type="email" placeholder="nama@email.com">
       ${branches.length > 1 ? `<label for="rg-br">Cabang</label><select id="rg-br">${branches.map(br => `<option value="${br.id}">${esc(br.nama)}</option>`).join("")}</select>` : ""}
       <div class="err" id="rerr" role="alert"></div>
       <button class="primary" type="submit" style="width:100%;margin-top:8px;min-height:42px">Daftar Member Gratis</button>
@@ -674,20 +694,79 @@ function renderLogin(message, startMode) {
     localStorage.setItem("warnet_server", base);
     return base;
   };
+  let pending2faToken = "";
   $("#f-login").addEventListener("submit", async function (ev) {
     ev.preventDefault();
     $("#lerr").textContent = "";
     let base = "";
     try { base = readBase(); } catch (e) { return $("#lerr").textContent = e.message; }
     try {
-      const r = await fetch(apiBase() + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      const loginPath = /supabase\.co\/functions\//i.test(apiBase()) ? "/api/auth/login-v2" : "/api/auth/login";
+      const r = await fetch(apiUrl(loginPath, "POST"), { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: $("#lu").value.trim(), password: $("#lp").value }) });
       const data = await r.json().catch(function () { return {}; });
       if (!r.ok) throw new Error(data.detail || "Sign-in failed");
+      if (data.requires_2fa && data.temp_token) {
+        pending2faToken = data.temp_token;
+        $("#f-login").hidden = true;
+        $("#f-2fa").hidden = false;
+        $("#tfa-msg").textContent = `Kode 2FA dikirim via ${data.method.toUpperCase()} (${data.masked_target || ""}).`;
+        $("#tfa-code").focus();
+        return;
+      }
       S.token = data.access_token; localStorage.setItem("warnet_token", S.token);
       boot();
     } catch (e) { $("#lerr").textContent = reachProblem(base, e); }
   });
+  $("#f-2fa").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    $("#tfa-err").textContent = "";
+    try {
+      const r = await fetch(apiUrl("/api/auth/2fa/verify-login", "POST"), { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ temp_token: pending2faToken, code: $("#tfa-code").value.trim() }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.detail || "Kode 2FA salah");
+      S.token = data.access_token; localStorage.setItem("warnet_token", S.token);
+      boot();
+    } catch (e) { $("#tfa-err").textContent = e.message; }
+  });
+  $("#tfa-back").onclick = () => { pending2faToken = ""; $("#f-2fa").hidden = true; $("#f-login").hidden = false; $("#lp").value = ""; $("#lp").focus(); };
+  if (/supabase\.co\/functions\//i.test(apiBase())) {
+    fetch(apiUrl("/api/auth/providers", "GET")).then(r => r.json()).then(p => {
+      const wrap = $("#g-signin-wrap");
+      if (!wrap) return;
+      if (!p.google_enabled || !p.google_client_id) return;
+      const runG = () => {
+        if (!window.google || !google.accounts || !google.accounts.id) return;
+        google.accounts.id.initialize({
+          client_id: p.google_client_id,
+          callback: async resp => {
+            try {
+              const gr = await fetch(apiUrl("/api/auth/google", "POST"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ credential: resp.credential }) });
+              let gd = await gr.json().catch(() => ({}));
+              if (gd.needs_whatsapp) {
+                const wa = prompt(`Halo ${gd.name || gd.email}! Masukkan nomor WhatsApp aktif Anda untuk menyelesaikan pendaftaran member:`);
+                if (!wa) return;
+                const gr2 = await fetch(apiUrl("/api/auth/google", "POST"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ credential: resp.credential, whatsapp: wa }) });
+                gd = await gr2.json().catch(() => ({}));
+                if (!gr2.ok) throw new Error(gd.detail || "Daftar Google gagal");
+              } else if (!gr.ok) throw new Error(gd.detail || "Login Google gagal");
+              S.token = gd.access_token; localStorage.setItem("warnet_token", S.token);
+              boot();
+            } catch (e) { $("#lerr").textContent = e.message; }
+          }
+        });
+        wrap.innerHTML = `<div style="text-align:center;color:var(--subtle);font-size:11.5px;margin:10px 0 8px">atau lanjutkan dengan</div><div id="g-btn-slot" style="display:flex;justify-content:center"></div>`;
+        google.accounts.id.renderButton($("#g-btn-slot"), { theme: "filled_black", size: "large", width: 320, text: "continue_with" });
+      };
+      if (window.google && google.accounts) runG();
+      else {
+        const sc = document.createElement("script");
+        sc.src = "https://accounts.google.com/gsi/client"; sc.async = true; sc.onload = runG;
+        document.head.appendChild(sc);
+      }
+    }).catch(() => {});
+  }
   $("#f-reg").addEventListener("submit", async function (ev) {
     ev.preventDefault();
     $("#rerr").textContent = "";
@@ -752,6 +831,7 @@ function renderShell() {
       <button class="icon-btn" id="btn-eye" title="Sembunyikan nominal" aria-label="Sembunyikan nominal">${IC.eye}</button>
       <button id="btn-bell" title="Notifikasi" aria-label="Notifikasi">${IC.bell}<span id="bell-count">0</span></button>
       <button class="icon-btn" id="btn-hp" title="QR HP & TV" aria-label="QR HP & TV">${IC.phone}</button>
+      <button class="small" id="btn-account" title="Akun, Ganti Password & 2FA">Akun</button>
       <button class="ghost icon-btn" id="signout" title="Keluar" aria-label="Keluar">${IC.logout}</button>
     </div>
   </header>
@@ -785,6 +865,7 @@ function renderShell() {
   $("#btn-eye").onclick = function () { window.HIDE_MONEY = !window.HIDE_MONEY; $("#today-income").textContent = fmtMoney(S.today ? S.today.total_amount : 0); switchTab(S.tab); };
   $("#btn-bell").onclick = function () { openBellModal(); };
   $("#btn-hp").onclick = function () { openHpModal(); };
+  if ($("#btn-account")) $("#btn-account").onclick = function () { if (window.openAccountModal) window.openAccountModal(); };
   document.querySelectorAll("nav button").forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
   updateGrid();
   loadShift();
