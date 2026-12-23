@@ -138,6 +138,11 @@ def create_app() -> FastAPI:
         """The TV-side kiosk page (pairing when opened at /tv, running at /tv/{token})."""
         return FileResponse(STATIC_DIR / "tv.html", media_type="text/html")
 
+    @app.get("/play/{tv_token}", include_in_schema=False)
+    async def phone_play_page() -> FileResponse:
+        """Phone destination after scanning a TV QR code (auto-login & start saved time)."""
+        return FileResponse(STATIC_DIR / "play.html", media_type="text/html")
+
     @app.get("/member", include_in_schema=False)
     @app.get("/login", include_in_schema=False)
     @app.get("/daftar", include_in_schema=False)

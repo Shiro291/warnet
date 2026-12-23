@@ -150,6 +150,11 @@ window.openPc = async function (id) {
       actions.appendChild(cln);
     }
     if (p.device_type !== "pc" && p.tv_token) {
+      const tvBtn = document.createElement("button");
+      tvBtn.className = "primary";
+      tvBtn.textContent = "Layar TV (QR Login)";
+      tvBtn.onclick = () => window.open(`/tv/${encodeURIComponent(p.tv_token)}`, "_blank", "noopener");
+      actions.appendChild(tvBtn);
       const em = document.createElement("button");
       em.textContent = "Kode Darurat TV";
       em.onclick = async () => {
@@ -760,6 +765,57 @@ setInterval(() => {
   });
 }, 1000);
 
+function openMemberTvScanModal() {
+  let camStream = null, scanTimer = null;
+  const stopCam = () => {
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+    if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  };
+  const goToken = raw => {
+    const val = String(raw || "").trim();
+    if (!val) return;
+    const m = val.match(/\/(?:play|tv|main)\/([a-zA-Z0-9_-]+)/);
+    const token = m ? m[1] : val;
+    stopCam();
+    location.href = `/play/${encodeURIComponent(token)}`;
+  };
+  const d = document.createElement("div");
+  d.className = "back";
+  d.innerHTML = `<div class="modal" style="max-width:440px" onclick="event.stopPropagation()">
+    <h2>Scan QR di Layar TV<button class="close" id="mtv-c">×</button></h2>
+    <p class="small muted">Arahkan kamera ke QR yang muncul di layar TV untuk otomatis login &amp; memakai sisa waktu member Anda (atau gunakan aplikasi kamera bawaan HP).</p>
+    <video id="mtv-vid" class="cam-box" hidden playsinline muted></video>
+    <div class="filters" style="margin-top:8px">
+      <div style="flex:1"><input id="mtv-in" placeholder="Atau tempel link / token TV"></div>
+      <button type="button" class="primary" id="mtv-go">Buka TV</button>
+    </div>
+    <button type="button" id="mtv-cam" style="width:100%">Aktifkan Kamera</button>
+  </div>`;
+  const closeAll = () => { stopCam(); d.remove(); };
+  d.onclick = e => { if (e.target === d) closeAll(); };
+  document.body.appendChild(d);
+  $("#mtv-c").onclick = closeAll;
+  $("#mtv-go").onclick = () => goToken($("#mtv-in").value);
+  $("#mtv-in").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); goToken($("#mtv-in").value); } });
+  $("#mtv-cam").onclick = async () => {
+    const video = $("#mtv-vid");
+    if (!("BarcodeDetector" in window)) {
+      return toast("Browser tidak mendukung scanner bawaan. Gunakan aplikasi Kamera HP langsung ke QR di layar TV.", "err", 6000);
+    }
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      video.srcObject = camStream; video.hidden = false; await video.play();
+      const det = new BarcodeDetector({ formats: ["qr_code"] });
+      scanTimer = setInterval(async () => {
+        try {
+          const codes = await det.detect(video);
+          if (codes.length && codes[0].rawValue) goToken(codes[0].rawValue);
+        } catch (e) {}
+      }, 400);
+    } catch (e) { toast("Kamera gagal dibuka: " + e.message, "err"); }
+  };
+}
+
 function openMemberQrZoom(kode, nama) {
   const qrUrl = `${apiBase()}/api/public/qr?text=${encodeURIComponent(kode)}`;
   const d = document.createElement("div");
@@ -799,7 +855,8 @@ function renderMemberBody() {
           <h2 style="margin:4px 0 2px;font-size:24px">${esc(m.nama)} <span class="badge available">${esc(m.tier)}${m.discount_pct ? " · -" + m.discount_pct + "%" : ""}</span></h2>
           <div class="small muted">WhatsApp: ${esc(m.hp || "-")} · Kode: <b style="color:var(--neon-blue);font-family:monospace">${esc(m.kode)}</b></div>
           <div class="actions" style="margin-top:10px">
-            <button class="primary small" id="mc-zoom">Perbesar QR</button>
+            <button class="primary small" id="mc-scan-tv">Scan QR TV</button>
+            <button class="small" id="mc-zoom">Perbesar QR</button>
             <button class="small" id="mc-copy">Salin Kode</button>
             <button class="qris-btn small" id="mc-order-btn">Pesan Waktu / F&amp;B</button>
           </div>
@@ -838,6 +895,7 @@ function renderMemberBody() {
           </div>`;
         }).join("") : '<div class="empty">Belum ada unit terdaftar.</div>'}
       </div>`;
+    if ($("#mc-scan-tv")) $("#mc-scan-tv").onclick = () => openMemberTvScanModal();
     $("#mc-zoom").onclick = $("#mc-qr-click").onclick = () => openMemberQrZoom(m.kode, m.nama);
     $("#mc-copy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(m.kode); toast("Kode disalin: " + m.kode, "ok"); };
     $("#mc-order-btn").onclick = () => { MBR_TAB = "order"; document.querySelectorAll("[data-mtab]").forEach(x => x.classList.toggle("active", x.dataset.mtab === "order")); renderMemberBody(); };

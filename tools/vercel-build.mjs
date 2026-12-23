@@ -26,6 +26,13 @@ if (pubHtml.includes(marker)) {
   pubHtml = pubHtml.replace(marker, `const BUILD_API_BASE = ${JSON.stringify(base)};`);
 }
 await writeFile(new URL("../dist/public.html", import.meta.url), pubHtml);
+for (const page of ["tv.html", "play.html"]) {
+  let pgHtml = await readFile(new URL(`../server/app/static/${page}`, import.meta.url), "utf8");
+  if (pgHtml.includes(marker)) {
+    pgHtml = pgHtml.replace(marker, `const BUILD_API_BASE = ${JSON.stringify(base)};`);
+  }
+  await writeFile(new URL(`../dist/${page}`, import.meta.url), pgHtml);
+}
 for (const asset of ["warnet_ext.js", "logo.png", "logo.jpg", "favicon.png", "qris.jpg"]) {
   await copyFile(
     new URL(`../server/app/static/${asset}`, import.meta.url),

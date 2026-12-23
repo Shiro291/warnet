@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Premium Gaming — Login TV</title>
+<link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    color-scheme:dark;
+    --bg:#09090d;--surface:#111117;--surface2:#171721;--surface3:#1e1e2b;
+    --line:#242432;--line-strong:#343448;
+    --text:#ededf2;--muted:#9898aa;--subtle:#6e6e82;
+    --accent:#0ea5e9;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;
+    --font-sans:"Plus Jakarta Sans",system-ui,-apple-system,sans-serif;
+    --font-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:400 14px/1.55 var(--font-sans);min-height:100vh;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:440px;margin:0 auto;padding:24px 16px 40px}
+  .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand img{width:34px;height:34px;border-radius:50%;border:1px solid var(--line-strong);background:#000}
+  .brand b{font-size:15px;display:block}
+  .brand small{color:var(--muted);font-size:11px;display:block}
+  .unit-tag{
+    font:700 12px var(--font-mono);color:#7dd3fc;
+    background:rgba(14,165,233,.1);border:1px solid rgba(14,165,233,.35);
+    padding:5px 10px;border-radius:999px;
+  }
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;margin-bottom:14px}
+  .eyebrow{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#86efac;background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.3);padding:4px 10px;border-radius:999px;margin-bottom:12px}
+  .eyebrow.warn{color:#fcd34d;background:rgba(245,158,11,.1);border-color:rgba(245,158,11,.3)}
+  .eyebrow.busy{color:#fca5a5;background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.3)}
+  h1{margin:0 0 6px;font-size:21px;font-weight:700;letter-spacing:-.3px}
+  p.sub{margin:0 0 18px;color:var(--muted);font-size:13.5px}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px;margin-bottom:14px}
+  .tabs button{border:none;background:transparent;color:var(--muted);min-height:38px;border-radius:7px;font-size:13px;font-weight:500;cursor:pointer}
+  .tabs button.active{background:var(--surface3);color:var(--text);font-weight:600}
+  label{display:block;font-size:12px;font-weight:500;color:var(--muted);margin:10px 0 4px}
+  input,select{
+    width:100%;min-height:44px;background:var(--bg);border:1px solid var(--line);
+    border-radius:8px;padding:10px 12px;color:var(--text);font:400 14px var(--font-sans);
+  }
+  input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(14,165,233,.16)}
+  button.btn{
+    width:100%;min-height:44px;border-radius:9px;font:600 14px var(--font-sans);
+    background:var(--surface2);border:1px solid var(--line-strong);color:var(--text);cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;
+  }
+  button.btn.primary{background:var(--accent);border-color:var(--accent);color:#04121d}
+  button.btn.danger{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.45);color:#fca5a5}
+  button.btn:disabled{opacity:.45;cursor:not-allowed}
+  .err{color:#fca5a5;font-size:13px;min-height:18px;margin-top:8px}
+  .timer-big{font:800 44px var(--font-mono);text-align:center;margin:10px 0 4px;font-variant-numeric:tabular-nums;color:var(--text)}
+  .stat-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+  .stat{background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .stat .k{font-size:11px;color:var(--muted)}
+  .stat .v{font:700 16px var(--font-mono);margin-top:2px}
+  .quick-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+  .quick-grid button{min-height:42px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);color:var(--text);font:600 13px var(--font-sans);cursor:pointer}
+  .quick-grid button.sel{border-color:var(--accent);background:rgba(14,165,233,.12);color:#7dd3fc}
+  .qris-box{background:#fff;color:#09090d;border-radius:12px;padding:14px;text-align:center;margin-top:12px}
+  .qris-box img{width:220px;height:220px;display:block;margin:8px auto}
+  .links{display:flex;justify-content:center;gap:18px;font-size:12.5px;margin-top:14px}
+  .links a{color:var(--muted);text-decoration:none}
+  .links a:hover{color:var(--text)}
+  .btn-link{background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;padding:4px 8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div class="brand">
+      <img src="/static/logo.png" alt="Logo">
+      <div><b id="cafe">Premium Gaming</b><small>Login TV Otomatis</small></div>
+    </div>
+    <div class="unit-tag" id="unit-tag">MEMUAT</div>
+  </div>
+  <div id="root"><div class="card"><p class="sub" style="margin:0">Menghubungkan ke unit TV…</p></div></div>
+  <div class="links">
+    <a href="/member">Portal Member</a>
+    <a href="/billboard">Status Unit</a>
+    <button type="button" class="btn-link" id="logout-btn" hidden>Ganti Akun</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+const BUILD_API_BASE = "";
+const API_BASE = String(localStorage.getItem("warnet_server") || BUILD_API_BASE).replace(/\/+$/, "");
+const TOKEN_KEY = "warnet_token";
+const $ = s => document.querySelector(s);
+const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const rp = n => "Rp " + Number(n || 0).toLocaleString("id-ID");
+const fmtClock = s => {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return (h ? h + ":" : "") + String(m).padStart(2, "0") + ":" + String(x).padStart(2, "0");
+};
+
+const pathParts = location.pathname.replace(/\/+$/, "").split("/");
+const tvToken = pathParts[2] || "";
+let tvInfo = null, timerHandle = null, remSeconds = 0, timerLocalAt = 0;
+
+function authHeaders() {
+  const t = localStorage.getItem(TOKEN_KEY) || "";
+  return Object.assign({ "Content-Type": "application/json" }, t ? { Authorization: "Bearer " + t } : {});
+}
+
+async function api(path, opts) {
+  const r = await fetch(API_BASE + path, Object.assign({ headers: authHeaders() }, opts || {}));
+  const d = r.status === 204 ? null : await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.detail || ("HTTP " + r.status)), { status: r.status, code: d.code });
+  return d;
+}
+
+function stopTimer() {
+  if (timerHandle) { clearInterval(timerHandle); timerHandle = null; }
+}
+function startTimer(sec) {
+  stopTimer();
+  remSeconds = Math.max(0, sec || 0);
+  timerLocalAt = Date.now();
+  timerHandle = setInterval(() => {
+    const left = remSeconds - (Date.now() - timerLocalAt) / 1000;
+    const el = $("#live-tm");
+    if (el) el.textContent = fmtClock(left);
+    if (left <= 0) stopTimer();
+  }, 1000);
+}
+
+function renderAuth(defaultTab = "login", errMsg = "") {
+  stopTimer();
+  $("#logout-btn").hidden = true;
+  let tab = defaultTab;
+  $("#root").innerHTML = `<div class="card">
+    <div class="eyebrow">Scan berhasil · ${esc(tvInfo?.unit || "TV")}</div>
+    <h1>Masuk untuk langsung main</h1>
+    <p class="sub">Akun tersimpan di HP ini. Scan berikutnya otomatis login &amp; menyalakan TV tanpa ketik password.</p>
+    <div class="tabs">
+      <button type="button" id="t-log" class="${tab === "login" ? "active" : ""}">Masuk</button>
+      <button type="button" id="t-reg" class="${tab === "register" ? "active" : ""}">Daftar Gratis</button>
+    </div>
+    <form id="f-log" ${tab === "login" ? "" : "hidden"}>
+      <label for="u-in">WhatsApp / Username / Kode Member</label>
+      <input id="u-in" placeholder="0812xxx atau MBR-XXXXXX" autocomplete="username" required>
+      <label for="p-in">Password</label>
+      <input id="p-in" type="password" placeholder="Masukkan password" autocomplete="current-password" required>
+      <div class="err" id="e-log">${esc(errMsg)}</div>
+      <button class="btn primary" type="submit">Masuk &amp; Nyalakan TV</button>
+    </form>
+    <form id="f-reg" ${tab === "register" ? "" : "hidden"}>
+      <label for="r-nama">Nama Lengkap</label>
+      <input id="r-nama" placeholder="Nama Anda" required>
+      <label for="r-wa">Nomor WhatsApp</label>
+      <input id="r-wa" type="tel" placeholder="081234567890" required>
+      <label for="r-pw">Password (min. 6 karakter)</label>
+      <input id="r-pw" type="password" autocomplete="new-password" placeholder="Buat password" required>
+      <div class="err" id="e-reg"></div>
+      <button class="btn primary" type="submit">Daftar &amp; Lanjut ke TV</button>
+    </form>
+  </div>`;
+  const setTab = t => {
+    tab = t;
+    $("#t-log").classList.toggle("active", t === "login");
+    $("#t-reg").classList.toggle("active", t === "register");
+    $("#f-log").hidden = t !== "login";
+    $("#f-reg").hidden = t !== "register";
+  };
+  $("#t-log").onclick = () => setTab("login");
+  $("#t-reg").onclick = () => setTab("register");
+  $("#f-log").onsubmit = async e => {
+    e.preventDefault();
+    $("#e-log").textContent = "";
+    try {
+      const r = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ username: $("#u-in").value.trim(), password: $("#p-in").value }) });
+      if (r.user.role !== "member") {
+        $("#e-log").textContent = "Halaman ini khusus akun member. Staf silakan login lewat dashboard kasir.";
+        return;
+      }
+      localStorage.setItem(TOKEN_KEY, r.access_token);
+      await autoCheckin();
+    } catch (ex) { $("#e-log").textContent = ex.message; }
+  };
+  $("#f-reg").onsubmit = async e => {
+    e.preventDefault();
+    $("#e-reg").textContent = "";
+    try {
+      const r = await api("/api/auth/register-member", { method: "POST", body: JSON.stringify({ nama: $("#r-nama").value.trim(), whatsapp: $("#r-wa").value.trim(), password: $("#r-pw").value }) });
+      localStorage.setItem(TOKEN_KEY, r.access_token);
+      await autoCheckin();
+    } catch (ex) { $("#e-reg").textContent = ex.message; }
+  };
+}
+
+function renderActive(res) {
+  $("#logout-btn").hidden = false;
+  const m = res.member || {};
+  const u = res.unit || tvInfo;
+  const msg = res.status === "started"
+    ? (res.pay_method === "saldo"
+        ? `TV menyala — ${res.minutes_used} mnt dibayar dari saldo (${rp(res.amount_paid)}).`
+        : `Otomatis login — memakai ${res.minutes_used} mnt dari sisa waktu member.`)
+    : `Anda sedang login di ${u.name}.`;
+  $("#root").innerHTML = `<div class="card">
+    <div class="eyebrow">${res.status === "started" ? "TV berhasil dinyalakan" : "Sedang bermain"}</div>
+    <h1>${esc(u.name)} — ${esc(m.nama || "Member")}</h1>
+    <p class="sub">${esc(msg)}</p>
+    <div class="timer-big" id="live-tm">${fmtClock(res.remaining_seconds)}</div>
+    <div class="stat-row">
+      <div class="stat"><div class="k">Sisa Waktu Tersimpan</div><div class="v">${m.saved_minutes || 0} mnt</div></div>
+      <div class="stat"><div class="k">Saldo Member</div><div class="v">${rp(m.saldo || 0)}</div></div>
+    </div>
+    <button class="btn primary" id="go-order">Tambah Waktu / Pesan F&amp;B</button>
+    <button class="btn danger" id="btn-stop">Berhenti &amp; Simpan Sisa Waktu</button>
+  </div>`;
+  startTimer(res.remaining_seconds);
+  $("#go-order").onclick = () => { location.href = "/member"; };
+  $("#btn-stop").onclick = async () => {
+    if (!confirm("Akhiri sesi di TV ini? Sisa menit akan otomatis dikembalikan ke akun member Anda.")) return;
+    $("#btn-stop").disabled = true;
+    try {
+      const out = await api(`/api/tv/${encodeURIComponent(tvToken)}/checkout`, { method: "POST" });
+      stopTimer();
+      $("#root").innerHTML = `<div class="card">
+        <div class="eyebrow">Sesi selesai</div>
+        <h1>Terima kasih sudah bermain!</h1>
+        <p class="sub">${out.saved_back_minutes > 0 ? `<b>${out.saved_back_minutes} menit</b> berhasil disimpan kembali ke akun Anda.` : "Waktu telah habis."} Total sisa waktu sekarang: <b>${out.member?.saved_minutes ?? 0} menit</b>.</p>
+        <a href="/member" style="text-decoration:none"><button class="btn primary" type="button">Buka Portal Member</button></a>
+      </div>`;
+    } catch (ex) {
+      alert(ex.message);
+      $("#btn-stop").disabled = false;
+    }
+  };
+}
+
+function renderNeedsTime(res) {
+  $("#logout-btn").hidden = false;
+  const m = res.member || {};
+  const u = res.unit || tvInfo;
+  const tiers = res.tiers || [];
+  let mins = 60;
+  let selTier = tiers.find(t => t.id === u.default_tier_id) || tiers[0] || null;
+  const calc = () => selTier ? Math.max(0, Math.round((selTier.price_per_hour * mins) / 60 / 100) * 100) : 0;
+
+  $("#root").innerHTML = `<div class="card">
+    <div class="eyebrow warn">Sisa waktu member: 0 menit</div>
+    <h1>Halo, ${esc(m.nama || "Member")}!</h1>
+    <p class="sub">Pilih durasi untuk langsung menyalakan <b>${esc(u.name)}</b> pakai saldo atau QRIS.</p>
+    <div class="stat-row">
+      <div class="stat"><div class="k">Saldo Member</div><div class="v">${rp(m.saldo || 0)}</div></div>
+      <div class="stat"><div class="k">Estimasi Biaya</div><div class="v" id="est-cost">${rp(calc())}</div></div>
+    </div>
+    ${tiers.length > 1 ? `<label for="tier-sel">Paket Tarif</label><select id="tier-sel">${tiers.map(t => `<option value="${t.id}" ${selTier && selTier.id === t.id ? "selected" : ""}>${esc(t.tier_name)} — ${rp(t.price_per_hour)}/jam</option>`).join("")}</select>` : ""}
+    <div class="quick-grid">
+      <button type="button" data-m="30">30 mnt</button>
+      <button type="button" data-m="60" class="sel">1 jam</button>
+      <button type="button" data-m="120">2 jam</button>
+    </div>
+    <div class="err" id="e-need"></div>
+    <button class="btn primary" id="pay-saldo" ${(m.saldo || 0) < calc() ? "disabled" : ""}>Mulai Pakai Saldo</button>
+    <button class="btn" id="pay-qris">Bayar QRIS Dinamis</button>
+    <div id="qris-slot"></div>
+  </div>`;
+
+  const syncCost = () => {
+    const c = calc();
+    $("#est-cost").textContent = rp(c);
+    $("#pay-saldo").disabled = (m.saldo || 0) < c;
+  };
+  document.querySelectorAll("[data-m]").forEach(b => {
+    b.onclick = () => {
+      mins = +b.dataset.m;
+      document.querySelectorAll("[data-m]").forEach(x => x.classList.toggle("sel", +x.dataset.m === mins));
+      syncCost();
+    };
+  });
+  if ($("#tier-sel")) $("#tier-sel").onchange = e => { selTier = tiers.find(t => t.id === +e.target.value); syncCost(); };
+  $("#pay-saldo").onclick = async () => {
+    $("#e-need").textContent = "";
+    try {
+      const r = await api(`/api/tv/${encodeURIComponent(tvToken)}/checkin`, {
+        method: "POST", body: JSON.stringify({ pay_method: "saldo", minutes: mins, tier_id: selTier?.id || null }),
+      });
+      renderActive(r);
+    } catch (ex) { $("#e-need").textContent = ex.message; }
+  };
+  $("#pay-qris").onclick = async () => {
+    $("#e-need").textContent = "";
+    try {
+      const r = await api("/api/member/order", {
+        method: "POST",
+        body: JSON.stringify({ pc_id: u.id, order_type: "session", tier_id: selTier?.id || null, minutes: mins, pay_method: "qris_unik" }),
+      });
+      const o = r.order;
+      $("#qris-slot").innerHTML = `<div class="qris-box">
+        <b>PREMIUM GAMING - GAME</b><br>
+        <small>Scan QRIS (${o.order_code}) — Total <b>${rp(o.total_amount)}</b></small>
+        <img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis">
+        <small>Setelah pembayaran terkonfirmasi kasir/otomatis, TV akan langsung menyala.</small>
+      </div>`;
+    } catch (ex) { $("#e-need").textContent = ex.message; }
+  };
+}
+
+async function autoCheckin() {
+  const tok = localStorage.getItem(TOKEN_KEY);
+  if (!tok) { renderAuth("login"); return; }
+  $("#root").innerHTML = `<div class="card"><p class="sub" style="margin:0">Memeriksa akun &amp; menyalakan ${esc(tvInfo?.unit || "TV")}…</p></div>`;
+  try {
+    const res = await api(`/api/tv/${encodeURIComponent(tvToken)}/checkin`, { method: "POST", body: JSON.stringify({ pay_method: "auto" }) });
+    if (res.status === "started" || res.status === "already_active") renderActive(res);
+    else renderNeedsTime(res);
+  } catch (ex) {
+    if (ex.status === 401 || ex.status === 403) {
+      localStorage.removeItem(TOKEN_KEY);
+      renderAuth("login", ex.status === 403 ? "Silakan masuk dengan akun member." : "");
+    } else if (ex.code === "unit_busy") {
+      $("#logout-btn").hidden = false;
+      $("#root").innerHTML = `<div class="card">
+        <div class="eyebrow busy">Unit sedang terisi</div>
+        <h1>${esc(tvInfo?.unit || "TV")} sedang dipakai</h1>
+        <p class="sub">${esc(ex.message)}</p>
+        <a href="/member" style="text-decoration:none"><button class="btn primary" type="button">Lihat TV yang Kosong</button></a>
+      </div>`;
+    } else {
+      $("#root").innerHTML = `<div class="card"><h1>Gagal menghubungkan</h1><p class="sub">${esc(ex.message)}</p></div>`;
+    }
+  }
+}
+
+$("#logout-btn").onclick = () => {
+  localStorage.removeItem(TOKEN_KEY);
+  renderAuth("login");
+};
+
+(async function boot() {
+  if (!tvToken) {
+    $("#unit-tag").textContent = "ERROR";
+    $("#root").innerHTML = `<div class="card"><h1>QR tidak lengkap</h1><p class="sub">Silakan scan ulang QR yang tampil di layar TV.</p></div>`;
+    return;
+  }
+  try {
+    tvInfo = await api(`/api/tv/${encodeURIComponent(tvToken)}/status`);
+    $("#cafe").textContent = tvInfo.cafe_name || "Premium Gaming";
+    $("#unit-tag").textContent = tvInfo.unit || "TV";
+    await autoCheckin();
+  } catch (e) {
+    $("#unit-tag").textContent = "TIDAK DITEMUKAN";
+    $("#root").innerHTML = `<div class="card"><h1>Unit TV tidak ditemukan</h1><p class="sub">${esc(e.message)}</p></div>`;
+  }
+})();
+</script>
+</body>
+</html>

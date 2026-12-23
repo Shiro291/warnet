@@ -321,6 +321,8 @@ function pcToDict(p: Record<string, unknown>) {
       minutes_added: 0,
       total_paid: p.session_total_paid || 0,
       cashier: p.session_cashier,
+      member_id: p.session_member_id || null,
+      member_name: p.session_member_name || null,
       is_open_billing: Boolean(p.is_open_billing),
       is_paused: Boolean(p.is_paused),
     } : null,
@@ -342,7 +344,7 @@ async function getBranding(): Promise<Record<string, unknown>> {
     qris_nmid: b?.qris_nmid || "ID1026670759228",
     qris_static_payload: b?.qris_static_payload || DEFAULT_QRIS_STATIC,
     running_text: b?.running_text || "",
-    public_url: b?.public_url || "https://premium-gaming-psi.vercel.app",
+    public_url: b?.public_url || "https://premiumgaming.vercel.app",
     branches: branches || [],
   };
 }
@@ -734,6 +736,8 @@ Deno.serve(async (req: Request) => {
             session_minutes: (pc.status === "in_use" && curExpMs > nowMs ? (pc.session_minutes || 0) : 0) + mins,
             session_total_paid: (pc.status === "in_use" && curExpMs > nowMs ? (pc.session_total_paid || 0) : 0) + baseAmount,
             session_cashier: m.kode,
+            session_member_id: m.id,
+            session_member_name: m.nama,
           }).eq("id", pc.id);
           await db.from("transactions").insert({
             pc_id: pc.id, pc_name: pc.name, kind: payMethod === "saved_minutes" ? "saved_minutes" : "sale",
@@ -762,6 +766,197 @@ Deno.serve(async (req: Request) => {
       if (!o) return err(404, "not_found", "Order pending tidak ditemukan.");
       const { data: upd } = await db.from("self_orders").update({ status: "rejected", approved_by: "member", resolved_at: nowIso() }).eq("id", oid).select().single();
       return json({ order: upd });
+    }
+
+    // ---------- TV Kiosk & Phone-Scan-TV Auto-Login ----------
+    const tvStatusMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/status$/);
+    if (tvStatusMatch && method === "GET") {
+      const token = tvStatusMatch[1];
+      const { data: pc } = await db.from("pcs").select("*").eq("tv_token", token).maybeSingle();
+      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "QR / Token TV tidak ditemukan.");
+      const b = await getBranding();
+      const d = pcToDict(pc);
+      const nowMs = Date.now();
+      const expMs = pc.session_expires_at ? new Date(String(pc.session_expires_at)).getTime() : 0;
+      const recentlyEnded = pc.status !== "in_use" && expMs > 0 && expMs <= nowMs && (nowMs - expMs) < 30 * 60_000;
+      const layar = d.is_cleaning ? "dibersihkan" : d.status === "in_use" ? "berjalan" : recentlyEnded ? "habis" : "siaga";
+      const pubUrl = String(b.public_url || "https://premiumgaming.vercel.app").replace(/\/+$/, "");
+      const playUrl = `${pubUrl}/play/${encodeURIComponent(token)}`;
+      return json({
+        unit: d.name,
+        pc_id: d.id,
+        device_type: d.device_type,
+        tv_token: token,
+        cafe_name: b.cafe_name,
+        logo_url: b.logo_url,
+        running_text: b.running_text || "",
+        layar,
+        sisa_detik: d.remaining_seconds,
+        elapsed_seconds: d.session?.started_at ? Math.max(0, Math.floor((nowMs - new Date(String(d.session.started_at)).getTime()) / 1000)) : 0,
+        is_paused: Boolean(d.session?.is_paused),
+        is_open_billing: Boolean(d.session?.is_open_billing),
+        member_id: pc.session_member_id || null,
+        member_name: pc.session_member_name || null,
+        sesi: d.session ? { tier: d.session.tier, member_name: pc.session_member_name || null } : null,
+        pengaturan: { ambang_menit: 5 },
+        play_url: playUrl,
+        qr_svg_url: `/api/public/qr?text=${encodeURIComponent(playUrl)}`,
+        qris_merchant_name: b.qris_merchant_name,
+        qris_nmid: b.qris_nmid,
+        slides: [],
+        server_time: nowIso(),
+      });
+    }
+
+    const tvCallMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/panggil$/);
+    if (tvCallMatch && method === "POST") {
+      const token = tvCallMatch[1];
+      const { data: pc } = await db.from("pcs").select("id,name,is_hidden").eq("tv_token", token).maybeSingle();
+      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "TV tidak ditemukan.");
+      await db.from("notifications").insert({ category: "tv", severity: "warn", title: `Panggilan dari ${pc.name}`, body: "Pelanggan menekan tombol Panggil Kasir di layar TV.", link_tab: "grid" });
+      return json({ status: "ok" });
+    }
+
+    const tvCheckinMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/checkin$/);
+    if (tvCheckinMatch && method === "POST") {
+      const u = await requireRole(req, "member");
+      if (u instanceof Response) return u;
+      const token = tvCheckinMatch[1];
+      const body = await readBody(req);
+      const { data: pc } = await db.from("pcs").select("*").eq("tv_token", token).maybeSingle();
+      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "Unit TV tidak ditemukan.");
+      const { data: m } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
+      if (!m || !m.is_active) return err(404, "member_not_found", "Profil member tidak ditemukan.");
+      const { data: tiers } = await db.from("pricing").select("*").eq("is_active", true).order("sort_order");
+      const nowMs = Date.now();
+      const d = pcToDict(pc);
+
+      // Already logged in on this TV by this exact member — idempotent return!
+      if (d.status === "in_use" && pc.session_member_id === m.id) {
+        return json({
+          status: "already_active",
+          unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token },
+          member: memberDict(m),
+          remaining_seconds: d.remaining_seconds,
+          expires_at: pc.session_expires_at,
+          tiers: tiers || [],
+        });
+      }
+
+      // Occupied by someone else
+      if (d.status === "in_use") {
+        return err(409, "unit_busy", `${pc.name} sedang dipakai pemain lain (sisa ${Math.ceil(d.remaining_seconds / 60)} menit).`);
+      }
+
+      // Optional explicit paid start via member saldo when requested
+      const requestedPay = String(body.pay_method || "auto");
+      const reqMins = Number(body.minutes) || 0;
+      if (requestedPay === "saldo" && reqMins >= 1) {
+        const tierId = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
+        const { data: tier } = tierId ? await db.from("pricing").select("*").eq("id", tierId).maybeSingle() : { data: (tiers && tiers[0]) || null };
+        if (!tier) return err(422, "tier_required", "Paket tarif tidak tersedia.");
+        let cost = computePrice(tier.price_per_hour, reqMins);
+        if (m.discount_pct > 0) cost = Math.max(0, cost - Math.round((cost * m.discount_pct) / 100));
+        if (m.saldo < cost) return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
+        const newSaldo = m.saldo - cost;
+        const expIso = new Date(nowMs + reqMins * 60_000).toISOString();
+        await db.from("members").update({ saldo: newSaldo }).eq("id", m.id);
+        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -cost, saldo_akhir: newSaldo, keterangan: `Scan TV ${pc.name} — ${reqMins}m`, created_by: m.kode });
+        const { data: sess } = await db.from("sessions").insert({
+          pc_id: pc.id, tier_id: tier.id, tier_name: tier.tier_name, status: "active",
+          started_at: nowIso(), expires_at: expIso, minutes_purchased: reqMins, total_paid: cost,
+          created_by: u.id, cashier: "tv-qr", member_id: m.id,
+        }).select().single();
+        await db.from("transactions").insert({
+          pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: "sale", tier: tier.tier_name,
+          price_per_hour: tier.price_per_hour, start_time: nowIso(), end_time: expIso,
+          duration_minutes: reqMins, amount_paid: cost, pay_method: "saldo", cashier: "tv-qr", note: `TV QR ${m.kode}`, member_id: m.id,
+        });
+        await db.from("pcs").update({
+          status: "in_use", active_tier: tier.tier_name, session_started_at: nowIso(), session_expires_at: expIso,
+          session_cashier: m.kode, session_minutes: reqMins, session_total_paid: cost,
+          session_member_id: m.id, session_member_name: m.nama, is_open_billing: false, is_paused: false,
+        }).eq("id", pc.id);
+        return json({
+          status: "started", pay_method: "saldo", minutes_used: reqMins, amount_paid: cost,
+          remaining_seconds: reqMins * 60, expires_at: expIso,
+          unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token },
+          member: memberDict({ ...m, saldo: newSaldo }), tiers: tiers || [],
+        }, 201);
+      }
+
+      // Default automatic flow: if member has saved_minutes > 0, login & start TV immediately!
+      if (m.saved_minutes > 0) {
+        const useMins = reqMins > 0 ? Math.min(reqMins, m.saved_minutes) : m.saved_minutes;
+        const leftSaved = m.saved_minutes - useMins;
+        const expIso = new Date(nowMs + useMins * 60_000).toISOString();
+        await db.from("members").update({ saved_minutes: leftSaved }).eq("id", m.id);
+        await db.from("member_mutasi").insert({
+          member_id: m.id, jenis: "pakai_waktu", jumlah: -useMins, saldo_akhir: m.saldo,
+          keterangan: `Auto login TV ${pc.name} (scan QR)`, created_by: m.kode,
+        });
+        const { data: sess } = await db.from("sessions").insert({
+          pc_id: pc.id, tier_id: pc.default_tier_id || null, tier_name: "Member", status: "active",
+          started_at: nowIso(), expires_at: expIso, minutes_purchased: useMins, total_paid: 0,
+          created_by: u.id, cashier: "tv-qr", member_id: m.id,
+        }).select().single();
+        await db.from("transactions").insert({
+          pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: "saved_minutes", tier: "Member",
+          price_per_hour: 0, start_time: nowIso(), end_time: expIso,
+          duration_minutes: useMins, amount_paid: 0, pay_method: "saved_minutes",
+          cashier: "tv-qr", note: `TV QR ${m.kode}`, member_id: m.id,
+        });
+        await db.from("pcs").update({
+          status: "in_use", active_tier: "Member", session_started_at: nowIso(), session_expires_at: expIso,
+          session_cashier: m.kode, session_minutes: useMins, session_total_paid: 0,
+          session_member_id: m.id, session_member_name: m.nama, is_open_billing: false, is_paused: false,
+        }).eq("id", pc.id);
+        await db.from("notifications").insert({ category: "member", severity: "info", title: `${m.nama} Login ke ${pc.name}`, body: `Scan QR TV · pakai ${useMins} mnt tersimpan`, link_tab: "grid" });
+        return json({
+          status: "started", pay_method: "saved_minutes", minutes_used: useMins, amount_paid: 0,
+          remaining_seconds: useMins * 60, expires_at: expIso,
+          unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token },
+          member: memberDict({ ...m, saved_minutes: leftSaved }), tiers: tiers || [],
+        }, 201);
+      }
+
+      // Member has 0 saved_minutes -> prompt quick start with Saldo / QRIS
+      return json({
+        status: "needs_time",
+        unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token, default_tier_id: pc.default_tier_id },
+        member: memberDict(m),
+        tiers: tiers || [],
+      });
+    }
+
+    const tvCheckoutMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/checkout$/);
+    if (tvCheckoutMatch && method === "POST") {
+      const u = await requireRole(req, "member");
+      if (u instanceof Response) return u;
+      const token = tvCheckoutMatch[1];
+      const { data: pc } = await db.from("pcs").select("*").eq("tv_token", token).maybeSingle();
+      if (!pc) return err(404, "tv_unknown", "Unit TV tidak ditemukan.");
+      if (pc.status !== "in_use" || pc.session_member_id !== u.member_id) {
+        return err(403, "not_your_session", "Sesi di TV ini bukan milik akun Anda.");
+      }
+      const remSec = pc.session_expires_at ? Math.max(0, Math.floor((new Date(String(pc.session_expires_at)).getTime() - Date.now()) / 1000)) : 0;
+      const saveMin = Math.floor(remSec / 60);
+      const { data: m } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
+      let newSaved = m?.saved_minutes || 0;
+      if (m && saveMin > 0) {
+        newSaved = m.saved_minutes + saveMin;
+        await db.from("members").update({ saved_minutes: newSaved }).eq("id", m.id);
+        await db.from("member_mutasi").insert({
+          member_id: m.id, jenis: "simpan_waktu", jumlah: saveMin, saldo_akhir: m.saldo,
+          keterangan: `Keluar TV ${pc.name} — sisa ${saveMin}m disimpan kembali`, created_by: m.kode,
+        });
+      }
+      await db.from("pcs").update({
+        status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0,
+        session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false,
+      }).eq("id", pc.id);
+      await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "member_checkout" }).eq("pc_id", pc.id).eq("status", "active");
+      return json({ status: "checked_out", saved_back_minutes: saveMin, member: m ? memberDict({ ...m, saved_minutes: newSaved }) : null });
     }
 
     // ---------- Staff: Member QR Lookup ----------
@@ -808,7 +1003,7 @@ Deno.serve(async (req: Request) => {
       const dtype = String(body.device_type || "ps");
       const { data, error } = await db.from("pcs").insert({
         identity: `${dtype}-${name.toLowerCase().replace(/\s+/g, "-")}-${randHex(3)}`,
-        name, device_type: dtype, default_tier_id: body.default_tier_id ? Number(body.default_tier_id) : null, status: "available",
+        name, device_type: dtype, default_tier_id: body.default_tier_id ? Number(body.default_tier_id) : null, status: "available", tv_token: randHex(8),
       }).select().single();
       if (error) return err(400, "pc_error", error.message);
       return json({ pc: pcToDict(data) }, 201);
@@ -824,7 +1019,7 @@ Deno.serve(async (req: Request) => {
       const rows = Array.from({ length: count }, (_, i) => ({
         identity: `${dtype}-${prefix.toLowerCase().replace(/\s+/g, "-")}-${i + 1}-${randHex(2)}`,
         name: `${prefix} ${String(i + 1).padStart(2, "0")}`,
-        device_type: dtype, status: "available", sort_order: i + 1,
+        device_type: dtype, status: "available", sort_order: i + 1, tv_token: randHex(8),
       }));
       await db.from("pcs").insert(rows);
       return json({ created: count, names: rows.map((r) => r.name) }, 201);
@@ -897,7 +1092,7 @@ Deno.serve(async (req: Request) => {
       const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle();
       if (!pc) return err(404, "not_found", "Sesi/unit tidak ditemukan.");
       if (action === "end") {
-        await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, is_paused: false, is_open_billing: false }).eq("id", pc.id);
+        await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
         await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "admin_lock" }).eq("pc_id", pc.id).eq("status", "active");
         return json({ status: "ended" });
       }
@@ -931,7 +1126,7 @@ Deno.serve(async (req: Request) => {
         if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
         await db.from("members").update({ saved_minutes: m.saved_minutes + remMin }).eq("id", m.id);
         await db.from("member_mutasi").insert({ member_id: m.id, jenis: "simpan_waktu", jumlah: remMin, saldo_akhir: m.saldo, keterangan: `Simpan ${remMin}m dari ${pc.name}`, created_by: u.username });
-        await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0 }).eq("id", pc.id);
+        await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null }).eq("id", pc.id);
         return json({ saved_minutes: remMin, member_saved_total: m.saved_minutes + remMin });
       }
     }
@@ -1462,7 +1657,7 @@ Deno.serve(async (req: Request) => {
     if (path === "/api/network/info" && method === "GET") {
       const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
       const b = await getBranding();
-      const pub = String(b.public_url || "https://premium-gaming-psi.vercel.app").replace(/\/+$/, "");
+      const pub = String(b.public_url || "https://premiumgaming.vercel.app").replace(/\/+$/, "");
       return json({ dashboard_url: pub, billboard_url: `${pub}/billboard`, booking_url: `${pub}/booking`, tv_kiosk_url: `${pub}/tv` });
     }
 

@@ -10,6 +10,9 @@
     { "source": "/member/", "destination": "/index.html" },
     { "source": "/billboard", "destination": "/public.html" },
     { "source": "/booking", "destination": "/public.html" },
+    { "source": "/tv", "destination": "/tv.html" },
+    { "source": "/tv/:token", "destination": "/tv.html" },
+    { "source": "/play/:token", "destination": "/play.html" },
     { "source": "/main/:token", "destination": "/public.html" },
     { "source": "/turnamen/:slug", "destination": "/public.html" }
   ],
