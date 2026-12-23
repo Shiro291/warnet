@@ -139,8 +139,10 @@ def create_app() -> FastAPI:
         return FileResponse(STATIC_DIR / "tv.html", media_type="text/html")
 
     @app.get("/member", include_in_schema=False)
+    @app.get("/login", include_in_schema=False)
+    @app.get("/daftar", include_in_schema=False)
     async def member_portal_page() -> FileResponse:
-        """Unified login/dashboard entry (auto-routes members to Member Portal)."""
+        """Unified landing/login/dashboard entry (auto-routes by role)."""
         return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
 
     @app.get("/billboard", include_in_schema=False)

@@ -4,6 +4,8 @@
   "outputDirectory": "dist",
   "cleanUrls": false,
   "rewrites": [
+    { "source": "/login", "destination": "/index.html" },
+    { "source": "/daftar", "destination": "/index.html" },
     { "source": "/member", "destination": "/index.html" },
     { "source": "/member/", "destination": "/index.html" },
     { "source": "/billboard", "destination": "/public.html" },
