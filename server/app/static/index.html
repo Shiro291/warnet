@@ -375,7 +375,7 @@ function renderLogin(message, startMode) {
       <summary class="small muted" style="cursor:pointer">Pengaturan alamat server</summary>
       <label>Server address</label>
       <input id="ls" autocomplete="url" placeholder="https://server-rental.kamu.com" value="${esc(apiBase())}">
-      <p class="small muted" style="margin:4px 0 0">Kosongkan bila dibuka dari komputer server lokal. Di Vercel, isi alamat https:// backend (Cloudflare Tunnel / VPS) atau tambahkan <code>?server=https://...</code> di URL.</p>
+      <p class="small muted" style="margin:4px 0 0">Di Vercel, default otomatis terhubung ke <b>Supabase Cloud</b> (tanpa perlu Wi-Fi/tunnel). Kosongkan hanya bila dibuka dari komputer kasir lokal.</p>
     </details>
   </div>`;
   const setMode = m => {
@@ -545,6 +545,11 @@ function refreshToday() {
 }
 
 function connectWS() {
+  if (/supabase\.co\/functions\//i.test(apiBase())) {
+    S.ws = null; S.wsOk = false;
+    setConn("ok", "cloud live");
+    return;
+  }
   let ws;
   try { ws = new WebSocket(wsUrl("/api/ws/admin?token=" + encodeURIComponent(S.token))); }
   catch (e) {

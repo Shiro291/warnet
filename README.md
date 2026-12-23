@@ -95,7 +95,7 @@ flowchart LR
   - **`owner` / `admin`**: semua fitur kasir + tab **Owner Studio**: **Laporan Pemasukan Per Kasir** (*kasir A/B masuk berapa*), kelola kasir/staf, kelola **cabang**, custom nama brand/logo/warna tema, dan **WhatsApp Fonnte** (token disimpan rahasia & disamarkan untuk staf).
   - **`developer`** (master): akun otomatis dibuat saat start pertama (password awal di `server/data/initial-dev-password.txt`, terhapus otomatis setelah login pertama). Bisa membuat akun **owner baru** dengan custom brand/logo serta **Buka / Tutup Akses Owner** (menutup akses owner langsung mengunci owner tersebut beserta seluruh kasir di bawahnya).
 - **WhatsApp Fonnte (Struk & Welcome Member)**: buka **Owner Studio → WhatsApp Fonnte**, isi API Token dari `fonnte.com`, centang aktifkan, lalu gunakan tombol **Kirim Tes WA**.
-- **Portal Pelanggan di Vercel (Tanpa Wi-Fi)**: karena pelanggan tidak masuk ke Wi-Fi rental, deploy folder `dist/` ke Vercel dan isi alamat backend HTTPS (`https://...` dari Cloudflare Tunnel / VPS) pada `WARNET_API_BASE` di Vercel atau parameter `?server=https://...` pada QR.
+- **Portal Pelanggan di Vercel + Supabase Cloud (Tanpa Wi-Fi)**: `https://premium-gaming-psi.vercel.app` sudah terhubung otomatis ke backend **Supabase** (`premium-gaming`, region `ap-southeast-1`, Edge Function `portal-api`, 22 tabel Postgres + RLS penuh) untuk menyimpan akun login, member, sisa waktu, saldo, menu F&B, unit TV/PS, order, cabang, branding, dan transaksi. Untuk mode lokal LAN PC kasir (SQLite + agent PC), buka dashboard langsung dari `http://localhost:8000` atau isi alamat server di bagian *Pengaturan alamat server*.
 
 ### 5b. Aplikasi Android Owner (`Warnet Owner`) & Auto-ACC QRIS Tanpa Gateway
 

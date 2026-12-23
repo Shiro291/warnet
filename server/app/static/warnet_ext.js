@@ -58,11 +58,11 @@ async function openHpModal() {
 async function openQrisModal(amount, label) {
   const amt = Math.max(0, Math.round(Number(amount) || 0));
   const qrisSvg = `${apiBase()}/api/public/qris-svg?amount=${amt}`;
-  const staticImg = `${apiBase()}/static/qris.jpg`;
+  const staticImg = "/static/qris.jpg";
   const d = document.createElement("div");
   d.className = "back";
   d.innerHTML = `<div class="modal" style="max-width:440px;text-align:center" onclick="event.stopPropagation()">
-    <h2><span style="display:flex;align-items:center;gap:8px"><img src="${apiBase()}/static/logo.png" style="width:28px;height:28px;border-radius:50%"> QRIS Pembayaran</span><button class="close" id="qclose">✕</button></h2>
+    <h2><span style="display:flex;align-items:center;gap:8px"><img src="/static/logo.png" style="width:28px;height:28px;border-radius:50%"> QRIS Pembayaran</span><button class="close" id="qclose">✕</button></h2>
     <p class="small muted" style="margin:6px 0">${esc(label || "PREMIUM GAMING - GAME")} · NMID: <b>ID1026670759228</b></p>
     ${amt > 0 ? `<div style="font-size:22px;font-weight:800;color:var(--neon-blue);margin:6px 0">${fmtMoney(amt)}</div>` : ""}
     <div style="background:#fff;border-radius:14px;padding:12px;display:inline-block;max-width:100%">

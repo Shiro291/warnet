@@ -9,7 +9,8 @@ const outDir = new URL("../dist/", import.meta.url);
 const outFile = new URL("../dist/index.html", import.meta.url);
 const marker = 'const BUILD_API_BASE = "";';
 
-const base = (process.env.WARNET_API_BASE || "").replace(/\/+$/, "");
+const DEFAULT_SUPABASE_API = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/portal-api";
+const base = (process.env.WARNET_API_BASE || DEFAULT_SUPABASE_API).replace(/\/+$/, "");
 let html = await readFile(source, "utf8");
 if (!html.includes(marker)) {
   throw new Error(`BUILD_API_BASE marker not found in ${fileURLToPath(source)}`);

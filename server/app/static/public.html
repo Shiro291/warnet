@@ -51,7 +51,8 @@ const rp = n => "Rp" + Number(n||0).toLocaleString("id-ID");
 const path = location.pathname;
 
 function header(title, active){
-  return `<div class="top"><div class="brand"><img src="${API_BASE}/static/logo.png" alt="Premium Gaming"><div><h1>${esc(title)}</h1><small>PS Rental</small></div></div><div class="nav">
+  return `<div class="top"><div class="brand"><img src="/static/logo.png" alt="Premium Gaming"><div><h1>${esc(title)}</h1><small>PS Rental</small></div></div><div class="nav">
+    <a href="/member">Portal Member</a>
     <a href="/billboard" class="${active==='billboard'?'active':''}">Billboard</a>
     <a href="/booking" class="${active==='booking'?'active':''}">Booking & Antrean</a>
     <a href="/">Kasir / Admin</a>
@@ -77,7 +78,7 @@ async function renderBillboard(){
   if(ps.length) html += `<div class="card"><b>PlayStation & TV (${ps.filter(x=>x.status==='available').length} siap)</b><div class="grid" style="margin-top:10px">${ps.map(card).join("")}</div></div>`;
   if(pc.length) html += `<div class="card"><b>PC Gaming (${pc.filter(x=>x.status==='available').length} siap)</b><div class="grid" style="margin-top:10px">${pc.map(card).join("")}</div></div>`;
   html += `<div class="card"><b>Tarif</b><div class="grid" style="margin-top:8px">${res.tiers.map(t=>`<div class="unit available"><b>${esc(t.tier_name)}</b><div class="st">${rp(t.price_per_hour)} / jam</div></div>`).join("")}</div><button class="sec" onclick="window.print()">Cetak Poster Billboard</button></div>`;
-  html += `<div class="card"><b>Pembayaran QRIS Resmi</b><div class="qris-box"><b>${esc(res.qris_merchant_name || "PREMIUM GAMING - GAME")}</b><br><small>NMID: ${esc(res.qris_nmid || "ID1026670759228")}</small><img src="${API_BASE}/static/qris.jpg" alt="QRIS Premium Gaming"></div></div>`;
+  html += `<div class="card"><b>Pembayaran QRIS Resmi</b><div class="qris-box"><b>${esc(res.qris_merchant_name || "PREMIUM GAMING - GAME")}</b><br><small>NMID: ${esc(res.qris_nmid || "ID1026670759228")}</small><img src="/static/qris.jpg" alt="QRIS Premium Gaming"></div></div>`;
   document.getElementById("root").innerHTML = html;
 }
 
@@ -151,7 +152,7 @@ window.submitSelfOrder = async (token, isExtend) => {
   const o = res.order;
   document.getElementById("so-msg").innerHTML = res.auto_approved
     ? `<div class="msg"><b>Berhasil!</b> ${esc(o.order_code)} langsung aktif otomatis.</div>`
-    : `<div class="msg"><b>Pesanan ${esc(o.order_code)} dibuat!</b><br>Total bayar: <b style="font-size:18px;color:#00d4ff">${rp(o.total_amount)}</b>${o.unique_code ? ` (termasuk kode unik <b>${o.unique_code}</b>)` : ""}${o.pay_method === "qris_unik" ? `<div class="qris-box"><b>PREMIUM GAMING - GAME</b><br><small>Scan QRIS Dinamis (nominal otomatis ${rp(o.total_amount)})</small><img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis"><button class="sec" type="button" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'block':'none'">Lihat QRIS Standee Resmi</button><div style="display:none"><img src="${API_BASE}/static/qris.jpg" alt="QRIS Resmi"><small>NMID: ID1026670759228</small></div></div>` : `<br><small>Silakan bayar tunai di kasir dan sebutkan kode <b>${esc(o.order_code)}</b>.</small>`}</div>`;
+    : `<div class="msg"><b>Pesanan ${esc(o.order_code)} dibuat!</b><br>Total bayar: <b style="font-size:18px;color:#00d4ff">${rp(o.total_amount)}</b>${o.unique_code ? ` (termasuk kode unik <b>${o.unique_code}</b>)` : ""}${o.pay_method === "qris_unik" ? `<div class="qris-box"><b>PREMIUM GAMING - GAME</b><br><small>Scan QRIS Dinamis (nominal otomatis ${rp(o.total_amount)})</small><img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis"><button class="sec" type="button" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'block':'none'">Lihat QRIS Standee Resmi</button><div style="display:none"><img src="/static/qris.jpg" alt="QRIS Resmi"><small>NMID: ID1026670759228</small></div></div>` : `<br><small>Silakan bayar tunai di kasir dan sebutkan kode <b>${esc(o.order_code)}</b>.</small>`}</div>`;
 };
 
 async function renderTurnamen(slug){
