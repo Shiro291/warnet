@@ -358,6 +358,8 @@ function apiUrl(path, method) {
     const isMember =
       p === "/api/member/live" ||
       p === "/api/member/order" ||
+      p === "/api/public/qris-svg" ||
+      p === "/api/public/qris-payload" ||
       /^\/api\/tv\/[^/]+\/(status|checkin|checkout)$/.test(p) ||
       (p === "/api/products" && (m === "GET" || m === "POST")) ||
       (/^\/api\/products\/\d+$/.test(p) && m === "PATCH");

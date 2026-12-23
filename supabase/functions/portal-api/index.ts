@@ -63,16 +63,16 @@ function crc16(payload: string): string {
   }
   return c.toString(16).toUpperCase().padStart(4, "0");
 }
-function dynamicQris(staticPayload: string, amount?: number): string {
+function dynamicQris(staticPayload: string, amount?: number, mode: "hybrid" | "dynamic" | "static" = "hybrid"): string {
   const clean = (staticPayload || DEFAULT_QRIS).trim();
-  if (!amount || amount <= 0) return clean;
+  if (!amount || amount <= 0 || mode === "static") return clean;
   const idx = clean.indexOf("6304"), body = idx >= 0 ? clean.slice(0, idx) : clean;
   const tags: Array<[string, string]> = [];
   for (let i = 0; i + 4 <= body.length;) {
     const id = body.slice(i, i + 2), len = parseInt(body.slice(i + 2, i + 4), 10);
     if (isNaN(len) || i + 4 + len > body.length) break;
     const val = body.slice(i + 4, i + 4 + len); i += 4 + len;
-    if (id === "01") tags.push([id, "12"]);
+    if (id === "01") tags.push([id, mode === "dynamic" ? "12" : "11"]);
     else if (id !== "54" && id !== "63") tags.push([id, val]);
   }
   const amt = String(Math.round(amount)), out: string[] = [];

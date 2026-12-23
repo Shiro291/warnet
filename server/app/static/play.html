@@ -114,7 +114,7 @@ let tvInfo = null, timerHandle = null, remSeconds = 0, timerLocalAt = 0;
 function apiUrl(path) {
   if (API_BASE.includes("/functions/v1/portal-api")) {
     const p = String(path || "").split("?")[0];
-    if (p === "/api/member/order" || /^\/api\/tv\/[^/]+\/(status|checkin|checkout)$/.test(p)) {
+    if (p === "/api/member/order" || p === "/api/public/qris-svg" || p === "/api/public/qris-payload" || /^\/api\/tv\/[^/]+\/(status|checkin|checkout)$/.test(p)) {
       return API_BASE.replace("/functions/v1/portal-api", "/functions/v1/member-api") + path;
     }
   }
@@ -345,9 +345,9 @@ function renderNeedsTime(res) {
       $("#qris-slot").innerHTML = `<div class="qris-box">
         <b style="color:#fff">PREMIUM GAMING - GAME</b><br>
         <small style="color:#93c5fd">Order ${esc(o.order_code)} · Total <b style="color:#38bdf8;font-size:16px">${rp(o.total_amount)}</b>${o.unique_code ? ` (unik +${o.unique_code})` : ""}</small>
-        <div class="qq"><img src="${API_BASE}/api/public/qris-svg?amount=0" alt="QRIS Premium Gaming"></div>
+        <div class="qq"><img src="${apiUrl(`/api/public/qris-svg?amount=${o.total_amount}`)}" alt="QRIS Premium Gaming"></div>
         <button type="button" class="btn primary" id="copy-qris-amt" style="margin:8px auto 10px;max-width:260px">Salin Nominal (${o.total_amount})</button><br>
-        <small style="color:#a5b4fc">QRIS statis resmi ShopeePay (anti-kadaluwarsa).<br>Salin nominal di atas, scan QRIS, lalu tempel saat membayar.</small>
+        <small style="color:#a5b4fc">Nominal otomatis terisi (QRIS Hybrid 010211+Tag54).<br>Jika app lain meminta input manual, klik Salin Nominal di atas.</small>
       </div>`;
       $("#copy-qris-amt").onclick = async () => {
         try { await navigator.clipboard.writeText(String(o.total_amount)); } catch {}

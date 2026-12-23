@@ -41,15 +41,17 @@ def _parse_tlv(payload: str) -> list[tuple[str, str]]:
     return items
 
 
-def build_dynamic_qris(static_payload: str | None = None, amount: int | None = None) -> str:
+def build_dynamic_qris(static_payload: str | None = None, amount: int | None = None, mode: str = "hybrid") -> str:
     """Return a valid EMVCo QRIS string with exact IDR amount (Tag 54) when amount > 0.
 
-    When amount is None or <= 0, returns the static QRIS payload unchanged.
+    Default mode="hybrid" keeps Tag 01=11 (static) + Tag 54 (amount) + CRC-16 so ShopeePay
+    auto-fills the exact amount without rejecting it as an expired dynamic order.
+    Use mode="dynamic" for Tag 01=12, or mode="static" to omit Tag 54.
     """
     base = (static_payload or DEFAULT_QRIS_STATIC).strip()
     if not base:
         base = DEFAULT_QRIS_STATIC
-    if not amount or int(amount) <= 0:
+    if not amount or int(amount) <= 0 or mode == "static":
         return base
 
     amt_str = str(int(amount))
@@ -61,8 +63,8 @@ def build_dynamic_qris(static_payload: str | None = None, amount: int | None = N
     inserted_54 = False
     for tag, val in entries:
         if tag == "01":
-            # 11 = static, 12 = dynamic (single transaction with preset amount)
-            out.append(("01", "12"))
+            # hybrid keeps 11 (verified working on ShopeePay); dynamic uses 12
+            out.append(("01", "12" if mode == "dynamic" else "11"))
             continue
         out.append((tag, val))
         if tag == "53" and not inserted_54:

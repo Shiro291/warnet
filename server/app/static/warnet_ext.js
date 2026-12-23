@@ -61,8 +61,8 @@ async function openQrisModal(amount, label) {
   const merchant = b.qris_merchant_name || "PREMIUM GAMING - GAME";
   const nmid = b.qris_nmid || "ID1026670759228";
   const logoSrc = typeof brandLogoSrc === "function" ? brandLogoSrc(b.logo_url) : "/static/logo.png";
-  // Use pure static QRIS (010211, amount=0) inside branded frame so ShopeePay never rejects as expired dynamic order.
-  const qrisStaticSvg = `${apiBase()}/api/public/qris-svg?amount=0`;
+  // Hybrid QRIS (010211 + Tag 54 + CRC-16) via member-api v2: auto-fills exact amount on ShopeePay without expired-order error.
+  const qrisHybridSvg = apiUrl(`/api/public/qris-svg?amount=${amt}`);
   const staticImg = "/static/qris.jpg";
   const d = document.createElement("div");
   d.className = "back";
@@ -79,7 +79,7 @@ async function openQrisModal(amount, label) {
       </div>
       ${amt > 0 ? `<div class="qris-theme-amt" id="qamt-copy" title="Klik untuk salin nominal" style="cursor:pointer">${fmtMoney(amt)}</div>` : `<div class="small" style="color:#7dd3fc;margin-bottom:8px">Scan &amp; masukkan nominal</div>`}
       <div class="qris-quiet-zone">
-        <img id="qris-view-img" src="${qrisStaticSvg}" alt="QRIS ${esc(merchant)}" crossorigin="anonymous">
+        <img id="qris-view-img" src="${qrisHybridSvg}" alt="QRIS ${esc(merchant)}" crossorigin="anonymous">
       </div>
       <div class="qris-theme-foot">GoPay · DANA · OVO · ShopeePay · BCA · BRI · Mandiri · BNI</div>
     </div>
@@ -88,7 +88,7 @@ async function openQrisModal(amount, label) {
       <button type="button" class="${amt > 0 ? "" : "primary"}" id="qsave">Simpan QR (PNG)</button>
       <button type="button" id="qtoggle">Standee Resmi</button>
     </div>
-    <p class="small muted" style="margin-bottom:0">${amt > 0 ? "QRIS statis resmi (anti-kadaluwarsa). Salin nominal di atas lalu tempel saat membayar." : "QRIS resmi siap di-scan dari semua aplikasi e-wallet &amp; m-banking."}</p>
+    <p class="small muted" style="margin-bottom:0">${amt > 0 ? "Nominal otomatis terisi (QRIS Hybrid 010211+Tag54). Jika app meminta input manual, klik Salin Nominal." : "QRIS resmi siap di-scan dari semua aplikasi e-wallet &amp; m-banking."}</p>
   </div>`;
   d.onclick = e => { if (e.target === d) d.remove(); };
   document.body.appendChild(d);
@@ -108,7 +108,7 @@ async function openQrisModal(amount, label) {
   let showingThemed = true;
   $("#qtoggle").onclick = () => {
     showingThemed = !showingThemed;
-    $("#qris-view-img").src = showingThemed ? qrisStaticSvg : staticImg;
+    $("#qris-view-img").src = showingThemed ? qrisHybridSvg : staticImg;
     $("#qtoggle").textContent = showingThemed ? "Standee Resmi" : "QRIS Tema Brand";
   };
   $("#qsave").onclick = async () => {
@@ -142,7 +142,7 @@ async function openQrisModal(amount, label) {
       a.click();
       toast("Gambar QRIS berhasil disimpan!", "ok");
     } catch (e) {
-      window.open(qrisStaticSvg, "_blank");
+      window.open(qrisHybridSvg, "_blank");
     }
   };
 }
