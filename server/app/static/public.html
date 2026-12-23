@@ -85,6 +85,7 @@ async function renderBillboard(){
   if(pc.length) html += `<div class="card"><b>PC Gaming (${pc.filter(x=>x.status==='available').length} siap)</b><div class="grid" style="margin-top:10px">${pc.map(card).join("")}</div></div>`;
   html += `<div class="card"><b>Tarif</b><div class="grid" style="margin-top:8px">${res.tiers.map(t=>`<div class="unit available"><b>${esc(t.tier_name)}</b><div class="st">${rp(t.price_per_hour)} / jam</div></div>`).join("")}</div><button class="sec" onclick="window.print()">Cetak Poster Billboard</button></div>`;
   html += `<div class="card"><b>Pembayaran QRIS Resmi</b><div class="qris-box"><b>${esc(res.qris_merchant_name || "PREMIUM GAMING - GAME")}</b><br><small>NMID: ${esc(res.qris_nmid || "ID1026670759228")}</small><img src="/static/qris.jpg" alt="QRIS Premium Gaming"></div></div>`;
+  html += `<div style="text-align:center;font-size:12px;color:#6e6e82;padding:12px 0 6px">Sistem oleh <b style="color:#9898aa">ArenaOS</b> · Mau sistem rental seperti ini? <a href="https://wa.me/6283874671027?text=Halo%20ArenaOS%2C%20saya%20tertarik%20sistem%20billing%20rental" target="_blank" rel="noopener" style="color:#0ea5e9;text-decoration:none;font-weight:600">Hubungi WA 083874671027</a></div>`;
   document.getElementById("root").innerHTML = html;
 }
 
@@ -120,7 +121,8 @@ window.submitQueue = async () => {
     customer_hp: document.getElementById("q-hp").value || null,
     device_type: document.getElementById("q-type").value,
   })}).then(r=>r.json());
-  document.getElementById("q-msg").innerHTML = res.id ? `<div class="msg">Masuk antrean #${res.id}. Kasir akan memanggil Anda saat unit kosong.</div>` : `<div class="msg">${esc(res.detail||"Gagal")}</div>`;
+  const qid = (res.queue && res.queue.id) || res.id;
+  document.getElementById("q-msg").innerHTML = qid ? `<div class="msg">Masuk antrean #${qid}. Kasir akan memanggil Anda saat unit kosong.</div>` : `<div class="msg">${esc(res.detail||"Gagal")}</div>`;
 };
 
 async function renderSelfPay(token){

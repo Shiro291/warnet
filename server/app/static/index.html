@@ -486,8 +486,8 @@ async function renderLanding() {
       <div class="lp-feat-grid">
         <div class="lp-feat">
           <div class="fi">${IC.qr}</div>
-          <h4>Kartu Member QR</h4>
-          <p>Simpan sisa waktu bermain dan saldo di satu akun. Cukup tunjukkan kode QR ke kasir untuk langsung mulai sesi.</p>
+          <h4>Login TV via Scan QR</h4>
+          <p>Simpan sisa waktu bermain dan saldo di satu akun. Cukup scan QR di layar TV dengan HP untuk langsung login dan mulai sesi.</p>
         </div>
         <div class="lp-feat">
           <div class="fi">${IC.tv}</div>
@@ -515,7 +515,11 @@ async function renderLanding() {
     </section>
 
     <footer class="lp-footer">
-      <div>&copy; ${new Date().getFullYear()} ${esc(cafeName)}</div>
+      <div>
+        <span style="color:var(--text);font-weight:600">ArenaOS</span>
+        <span> · Powered for ${esc(cafeName)} · Mau sistem rental seperti ini? </span>
+        <a href="https://wa.me/6283874671027?text=Halo%20ArenaOS%2C%20saya%20mau%20buat%20sistem%20billing%20rental%20seperti%20${encodeURIComponent(cafeName)}" target="_blank" rel="noopener" style="color:var(--neon-blue);font-weight:600">Hubungi WA 083874671027</a>
+      </div>
       <div style="display:flex;gap:18px;flex-wrap:wrap">
         <a href="/billboard">Billboard</a>
         <a href="/booking">Booking</a>
@@ -602,6 +606,9 @@ function renderLogin(message, startMode) {
       <input id="ls" autocomplete="url" placeholder="https://..." value="${esc(apiBase())}">
       <button type="button" class="small" style="margin-top:8px" id="ls-reset">Reset ke Default</button>
     </details>` : ""}
+    <div style="margin-top:18px;padding-top:12px;border-top:1px solid var(--line);text-align:center;font-size:11.5px;color:var(--subtle)">
+      Sistem oleh <b style="color:var(--muted)">ArenaOS</b> · Butuh sistem seperti ini? <a href="https://wa.me/6283874671027?text=Halo%20ArenaOS%2C%20saya%20tertarik%20sistem%20billing%20rental" target="_blank" rel="noopener">WA 083874671027</a>
+    </div>
   </div>`;
   $("#l-back").onclick = () => { history.replaceState(null, "", "/"); renderLanding(); };
   if ($("#ls-reset")) $("#ls-reset").onclick = () => { localStorage.removeItem("warnet_server"); location.href = "/login"; };
