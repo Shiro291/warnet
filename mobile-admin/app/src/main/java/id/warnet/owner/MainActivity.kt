@@ -6,12 +6,15 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -21,9 +24,20 @@ import java.security.MessageDigest
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val prefs by lazy { getSharedPreferences("warnet_owner", Context.MODE_PRIVATE) }
+    private var fileUploadCb: ValueCallback<Array<Uri>>? = null
+
+    private val defaultDash = "https://premiumgaming.vercel.app/login"
+    private val defaultApi = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/ops-api"
+    private val fileReqCode = 1001
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if ((prefs.getString("dashboard_url", "") ?: "").isEmpty()) {
+            prefs.edit()
+                .putString("dashboard_url", defaultDash)
+                .putString("api_base", defaultApi)
+                .apply()
+        }
         requirePinThenLoad()
     }
 
@@ -37,7 +51,7 @@ class MainActivity : Activity() {
             hint = if (savedHash == null) "Buat PIN Keamanan (4-8 angka)" else "Masukkan PIN Keamanan"
         }
         AlertDialog.Builder(this)
-            .setTitle("Premium Gaming Owner")
+            .setTitle("Premium Gaming Owner v1.5")
             .setView(input)
             .setCancelable(false)
             .setPositiveButton("Masuk") { _, _ ->
@@ -64,50 +78,93 @@ class MainActivity : Activity() {
     private fun buildMainUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#050812"))
+            setBackgroundColor(Color.parseColor("#09090d"))
         }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 16, 24, 16)
-            setBackgroundColor(Color.parseColor("#0b1124"))
+            setPadding(24, 14, 16, 14)
+            setBackgroundColor(Color.parseColor("#111117"))
         }
         val title = TextView(this).apply {
             text = "PREMIUM GAMING"
-            setTextColor(Color.parseColor("#00d4ff"))
-            textSize = 15f
+            setTextColor(Color.parseColor("#0ea5e9"))
+            textSize = 14f
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         }
         val toggle = Switch(this).apply {
             text = "Auto QRIS "
-            setTextColor(Color.parseColor("#ff85d8"))
+            setTextColor(Color.parseColor("#f9a8d4"))
             isChecked = prefs.getBoolean("notif_enabled", false)
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean("notif_enabled", checked).apply()
                 if (checked) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
         }
+        val reloadBtn = Button(this).apply {
+            text = "Muat"
+            textSize = 11f
+            setOnClickListener { webView.reload() }
+        }
         val cfgBtn = Button(this).apply {
-            text = "⚙"
+            text = "Atur"
+            textSize = 11f
             setOnClickListener { showConfigDialog() }
         }
         bar.addView(title)
         bar.addView(toggle)
+        bar.addView(reloadBtn)
         bar.addView(cfgBtn)
 
         webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#09090d"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             webViewClient = WebViewClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    view: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    fileUploadCb?.onReceiveValue(null)
+                    fileUploadCb = filePathCallback
+                    val intent = fileChooserParams?.createIntent() ?: return false
+                    return runCatching {
+                        startActivityForResult(intent, fileReqCode)
+                        true
+                    }.getOrElse {
+                        fileUploadCb = null
+                        false
+                    }
+                }
+            }
         }
         root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(webView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(root)
 
-        val url = prefs.getString("dashboard_url", "") ?: ""
-        if (url.isEmpty()) showConfigDialog() else webView.loadUrl(url)
+        val url = prefs.getString("dashboard_url", defaultDash) ?: defaultDash
+        webView.loadUrl(if (url.isNotEmpty()) url else defaultDash)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == fileReqCode) {
+            val cb = fileUploadCb ?: return
+            fileUploadCb = null
+            cb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
+        else super.onBackPressed()
     }
 
     private fun showConfigDialog() {
@@ -116,12 +173,12 @@ class MainActivity : Activity() {
             setPadding(40, 20, 40, 10)
         }
         val dashIn = EditText(this).apply {
-            hint = "URL Dashboard (Vercel / Tunnel, mis. https://warnet.vercel.app)"
-            setText(prefs.getString("dashboard_url", ""))
+            hint = "URL Dashboard (default: $defaultDash)"
+            setText(prefs.getString("dashboard_url", defaultDash))
         }
         val apiIn = EditText(this).apply {
-            hint = "URL API Server (mis. https://tunnel.trycloudflare.com)"
-            setText(prefs.getString("api_base", ""))
+            hint = "URL API Webhook (default: Supabase portal-api)"
+            setText(prefs.getString("api_base", defaultApi))
         }
         val secIn = EditText(this).apply {
             hint = "Webhook Secret (dari Tab Operasional -> Order Mandiri)"
@@ -131,18 +188,18 @@ class MainActivity : Activity() {
         box.addView(apiIn)
         box.addView(secIn)
         AlertDialog.Builder(this)
-            .setTitle("Pengaturan Server & Webhook")
+            .setTitle("Pengaturan Cloud & Webhook")
             .setView(box)
             .setPositiveButton("Simpan") { _, _ ->
-                val dash = dashIn.text.toString().trim().trimEnd('/')
-                val api = apiIn.text.toString().trim().trimEnd('/')
+                val dash = dashIn.text.toString().trim().trimEnd('/').ifEmpty { defaultDash }
+                val api = apiIn.text.toString().trim().trimEnd('/').ifEmpty { defaultApi }
                 val sec = secIn.text.toString().trim()
                 prefs.edit()
                     .putString("dashboard_url", dash)
-                    .putString("api_base", if (api.isNotEmpty()) api else dash)
+                    .putString("api_base", api)
                     .putString("webhook_secret", sec)
                     .apply()
-                if (dash.isNotEmpty()) webView.loadUrl(dash)
+                webView.loadUrl(dash)
             }
             .setNegativeButton("Batal", null)
             .show()

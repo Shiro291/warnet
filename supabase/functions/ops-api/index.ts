@@ -1,0 +1,417 @@
+// Supabase Edge Function: ops-api (v1 - ops, hr, playbox, suppliers, assets, ads, analytics, tax, finance, audit, unit-logs, qris-webhook)
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const CORS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
+};
+const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
+const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
+const enc = new TextEncoder();
+
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
+const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
+const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
+const tsEq = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join(""); };
+const nowIso = () => new Date().toISOString();
+const parsePosInt = (v: unknown, min: number, max: number): number | null => {
+  const n = Number(v); return Number.isFinite(n) && Number.isInteger(n) && n >= min && n <= max ? n : null;
+};
+const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
+const getPath = (u: URL) => {
+  let p = u.pathname;
+  const idx = p.indexOf("/api/");
+  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/ops-api/, "").replace(/^\/ops-api/, "") || "/";
+  return p.length > 1 ? p.replace(/\/+$/, "") : p;
+};
+const getSet = async (k: string, fb: unknown = null) => {
+  const { data } = await db.from("app_settings").select("value_json").eq("key", k).maybeSingle();
+  if (!data?.value_json) return fb;
+  try { return JSON.parse(data.value_json); } catch { return fb; }
+};
+let cachedSec: string | null = null;
+async function jwtSecret(): Promise<string | null> {
+  const e = Deno.env.get("PORTAL_JWT_SECRET"); if (e) return e;
+  if (cachedSec) return cachedSec;
+  const { data } = await db.from("app_settings").select("value_json").eq("key", "portal_jwt_secret").maybeSingle();
+  if (data?.value_json) { try { cachedSec = JSON.parse(data.value_json); return cachedSec; } catch { /* noop */ } }
+  return null;
+}
+async function verifyJwt(tok: string): Promise<Record<string, unknown> | null> {
+  try {
+    const p = tok.split("."); if (p.length !== 3) return null;
+    const sec = await jwtSecret(); if (!sec) return null;
+    const k = await crypto.subtle.importKey("raw", enc.encode(sec), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("HMAC", k, b64uDec(p[2]), enc.encode(`${p[0]}.${p[1]}`)))) return null;
+    const pl = JSON.parse(new TextDecoder().decode(b64uDec(p[1])));
+    return pl.exp && pl.exp >= Math.floor(Date.now() / 1000) ? pl : null;
+  } catch { return null; }
+}
+async function reqRole(req: Request, role: "staff" | "owner") {
+  const a = req.headers.get("authorization") || "";
+  if (!a.toLowerCase().startsWith("bearer ")) return err(401, "unauthorized", "Sesi berakhir, silakan masuk kembali.");
+  const pl = await verifyJwt(a.slice(7).trim()); if (!pl?.sub) return err(401, "unauthorized", "Sesi berakhir, silakan masuk kembali.");
+  const { data: u } = await db.from("users").select("*").eq("id", Number(pl.sub)).maybeSingle();
+  if (!u || !u.is_active) return err(401, "unauthorized", "Akun tidak aktif.");
+  if (u.owner_id) {
+    const { data: o } = await db.from("users").select("is_active").eq("id", u.owner_id).maybeSingle();
+    if (o && !o.is_active) return err(403, "owner_locked", "Akses owner ditutup.");
+  }
+  const r = String(u.role);
+  if (role === "staff" && !STAFF_ROLES.has(r)) return err(403, "forbidden", "Akses ditolak untuk akun member.");
+  if (role === "owner" && !OWNER_ROLES.has(r)) return err(403, "forbidden", "Khusus pemilik (owner) / admin.");
+  return u;
+}
+async function recordAudit(actor: string, action: string, target?: string | null, detail?: string | null, riskPoints = 0) {
+  try { await db.from("audit_logs").insert({ actor, action, target: target ?? null, detail: detail ?? null, risk_points: riskPoints }); } catch { /* noop */ }
+}
+function parseRupiah(text: string): number | null {
+  const m = text.match(/(?:rp\.?\s*|idr\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,9})/i);
+  if (!m) return null;
+  const n = parseInt(m[1].replace(/[.,]/g, ""), 10);
+  return Number.isFinite(n) && n >= 100 && n <= 100_000_000 ? n : null;
+}
+async function computeTax(year: number, month: number) {
+  const start = new Date(Date.UTC(year, month - 1, 1)).toISOString();
+  const end = new Date(Date.UTC(month === 12 ? year + 1 : year, month === 12 ? 0 : month, 1)).toISOString();
+  const yStart = new Date(Date.UTC(year, 0, 1)).toISOString();
+  const [txsR, posR, pbR, yTxR, yPosR] = await Promise.all([
+    db.from("transactions").select("amount_paid,category,is_void").gte("sold_at", start).lt("sold_at", end),
+    db.from("pos_sales").select("total").gte("sold_at", start).lt("sold_at", end),
+    db.from("playbox_rentals").select("total_biaya,denda,status").gte("started_at", start).lt("started_at", end),
+    db.from("transactions").select("amount_paid,is_void").gte("sold_at", yStart).lt("sold_at", end),
+    db.from("pos_sales").select("total").gte("sold_at", yStart).lt("sold_at", end),
+  ]);
+  const validTxs = (txsR.data || []).filter((t) => !t.is_void);
+  const omzet_sewa = validTxs.filter((t) => t.category !== "aksesoris").reduce((a, t) => a + Math.max(0, t.amount_paid || 0), 0);
+  const omzet_aksesoris = validTxs.filter((t) => t.category === "aksesoris").reduce((a, t) => a + Math.max(0, t.amount_paid || 0), 0);
+  const omzet_fnb = (posR.data || []).reduce((a, s) => a + (s.total || 0), 0);
+  const omzet_playbox = (pbR.data || []).filter((p) => p.status !== "batal").reduce((a, p) => a + (p.total_biaya || 0) + (p.denda || 0), 0);
+  const pbjtH = Number(await getSet("tax_pbjt_hiburan_pct", 10)) || 10;
+  const pbjtF = Number(await getSet("tax_pbjt_fnb_pct", 10)) || 10;
+  const pphP = Number(await getSet("tax_pph_umkm_pct", 0.5)) || 0.5;
+  const incl = Boolean(await getSet("tax_harga_termasuk", true));
+  const hibGross = omzet_sewa + omzet_aksesoris;
+  const pbjt_hiburan = incl ? Math.round((hibGross * pbjtH) / (100 + pbjtH)) : Math.round((hibGross * pbjtH) / 100);
+  const dpp_hiburan = incl ? hibGross - pbjt_hiburan : hibGross;
+  const pbjt_fnb = incl ? Math.round((omzet_fnb * pbjtF) / (100 + pbjtF)) : Math.round((omzet_fnb * pbjtF) / 100);
+  const dpp_fnb = incl ? omzet_fnb - pbjt_fnb : omzet_fnb;
+  const omzet_total = hibGross + omzet_fnb + omzet_playbox;
+  const ytd_omzet = (yTxR.data || []).filter((t) => !t.is_void).reduce((a, t) => a + (t.amount_paid || 0), 0) + (yPosR.data || []).reduce((a, s) => a + (s.total || 0), 0);
+  const pph_final_umkm = ytd_omzet > 500_000_000 ? Math.round((omzet_total * pphP) / 100) : 0;
+  return {
+    periode: `${year}-${String(month).padStart(2, "0")}`,
+    omzet_sewa, omzet_aksesoris, omzet_fnb, omzet_playbox, omzet_total,
+    dpp_hiburan, pbjt_hiburan, dpp_fnb, pbjt_fnb, ytd_omzet, pph_final_umkm,
+    kode_billing_pph: "411128-420",
+  };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const url = new URL(req.url), path = getPath(url), method = req.method;
+  try {
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.5.0" });
+
+    // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
+    if (path === "/api/unit-logs" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const lim = Math.max(1, Math.min(300, Number(url.searchParams.get("limit") || 100)));
+      const pcId = url.searchParams.get("pc_id");
+      let q = db.from("unit_logs").select("*").order("created_at", { ascending: false }).limit(lim);
+      if (pcId) q = q.eq("pc_id", Number(pcId));
+      const { data, error } = await q;
+      return error ? err(500, "log_error", error.message) : json({ logs: data || [] });
+    }
+
+    // Audit Logs
+    if (path === "/api/audit" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const lim = Math.max(1, Math.min(300, Number(url.searchParams.get("limit") || 100)));
+      return json({ logs: (await db.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(lim)).data || [] });
+    }
+
+    // Smart Analytics
+    if (path === "/api/analytics/smart" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const now = new Date(), mStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+      const s30 = new Date(Date.now() - 30 * 86400_000).toISOString();
+      const [audR, shR, txR, posR, expR, pcsR, prodR] = await Promise.all([
+        db.from("audit_logs").select("*").gte("created_at", s30).limit(300),
+        db.from("shifts").select("*").eq("status", "tutup").gte("opened_at", s30),
+        db.from("transactions").select("amount_paid,is_void").gte("sold_at", mStart),
+        db.from("pos_sales").select("total").gte("sold_at", mStart),
+        db.from("expenses").select("jumlah,status").gte("created_at", mStart),
+        db.from("pcs").select("id").eq("is_hidden", false),
+        db.from("products").select("nama,stok").eq("is_active", true).not("stok", "is", null).lte("stok", 5),
+      ]);
+      const riskMap = new Map<string, { actor: string; score: number; events: number; notes: string[] }>();
+      for (const a of audR.data || []) {
+        const k = String(a.actor || "system");
+        const rec = riskMap.get(k) || { actor: k, score: 0, events: 0, notes: [] };
+        rec.score = Math.min(100, rec.score + (Number(a.risk_points) || 0)); rec.events += 1;
+        if (rec.notes.length < 5) rec.notes.push(`${a.action}: ${a.detail || a.target || ""}`);
+        riskMap.set(k, rec);
+      }
+      for (const s of shR.data || []) {
+        if (s.selisih && s.selisih < 0) {
+          const k = String(s.closed_by || "kasir");
+          const rec = riskMap.get(k) || { actor: k, score: 0, events: 0, notes: [] };
+          rec.score = Math.min(100, rec.score + 15); rec.events += 1;
+          rec.notes.push(`Selisih kas Rp${Number(s.selisih).toLocaleString("id-ID")}`);
+          riskMap.set(k, rec);
+        }
+      }
+      const revM = (txR.data || []).filter((t) => !t.is_void).reduce((a, t) => a + (t.amount_paid || 0), 0);
+      const posM = (posR.data || []).reduce((a, s) => a + (s.total || 0), 0);
+      const expM = (expR.data || []).filter((e) => e.status === "aktif").reduce((a, e) => a + (e.jumlah || 0), 0);
+      const daysEl = Math.max(1, now.getUTCDate()), totRev = revM + posM, dailyAvg = Math.floor(totRev / daysEl);
+      return json({
+        fraud_audit: Array.from(riskMap.values()).sort((a, b) => b.score - a.score),
+        financial: { omzet_bulan_ini: totRev, rata_rata_harian: dailyAvg, proyeksi_akhir_bulan: dailyAvg * 30, titik_impas_harian: expM > 0 ? Math.floor(expM / daysEl) : 0, pengeluaran_bulan_ini: expM },
+        operational: { total_unit: (pcsR.data || []).length, stok_menipis: (prodR.data || []).map((p) => p.nama) },
+      });
+    }
+
+    // Tax & Finance
+    if (path === "/api/tax/summary" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const now = new Date();
+      return json(await computeTax(Number(url.searchParams.get("year") || now.getUTCFullYear()), Number(url.searchParams.get("month") || now.getUTCMonth() + 1)));
+    }
+    if (path === "/api/tax/sptpd.csv" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const now = new Date(), data = await computeTax(Number(url.searchParams.get("year") || now.getUTCFullYear()), Number(url.searchParams.get("month") || now.getUTCMonth() + 1));
+      const csv = ["Metrik,Nilai", ...Object.entries(data).map(([k, v]) => `${k},${v}`)].join("\n");
+      return new Response(csv, { headers: { ...CORS, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="sptpd-${data.periode}.csv"` } });
+    }
+    if (path === "/api/finance/summary" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const now = new Date(), mStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+      const [txR, posR, expR, asR, ptR, itR, prR] = await Promise.all([
+        db.from("transactions").select("amount_paid,is_void").gte("sold_at", mStart),
+        db.from("pos_sales").select("total").gte("sold_at", mStart),
+        db.from("expenses").select("jumlah,status").gte("created_at", mStart),
+        db.from("assets").select("nilai_beli"),
+        db.from("partners").select("*"),
+        db.from("pos_sale_items").select("product_id,nama,qty,subtotal"),
+        db.from("products").select("id,hpp"),
+      ]);
+      const omzet_rental = (txR.data || []).filter((t) => !t.is_void).reduce((a, t) => a + (t.amount_paid || 0), 0);
+      const omzet_fnb = (posR.data || []).reduce((a, s) => a + (s.total || 0), 0);
+      const pengeluaran = (expR.data || []).filter((e) => e.status === "aktif").reduce((a, e) => a + (e.jumlah || 0), 0);
+      const aset_tetap = (asR.data || []).reduce((a, x) => a + (x.nilai_beli || 0), 0);
+      const modal_mitra = (ptR.data || []).reduce((a, p) => a + (p.modal || 0), 0);
+      const hppMap = new Map((prR.data || []).map((p) => [p.id, Number(p.hpp) || 0]));
+      const fnbMap = new Map<string, { nama: string; qty: number; omzet: number; hpp: number; laba: number }>();
+      let hpp_fnb = 0;
+      for (const it of itR.data || []) {
+        const hppSum = (hppMap.get(it.product_id) || 0) * (it.qty || 0);
+        hpp_fnb += hppSum;
+        const row = fnbMap.get(it.nama) || { nama: it.nama, qty: 0, omzet: 0, hpp: 0, laba: 0 };
+        row.qty += it.qty || 0; row.omzet += it.subtotal || 0; row.hpp += hppSum; row.laba = row.omzet - row.hpp;
+        fnbMap.set(it.nama, row);
+      }
+      const laba_bersih = omzet_rental + omzet_fnb - pengeluaran - hpp_fnb;
+      return json({
+        periode: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`,
+        omzet_rental, omzet_fnb, hpp_fnb, pengeluaran, laba_bersih,
+        neraca: { aset_tetap, kas_estimasi: Math.max(0, omzet_rental + omzet_fnb - pengeluaran), modal_mitra, ekuitas_bersih: aset_tetap + Math.max(0, laba_bersih) },
+        fnb_profit: Array.from(fnbMap.values()).sort((a, b) => b.omzet - a.omzet),
+        bagi_hasil: (ptR.data || []).map((p) => ({ nama: p.nama, porsi_persen: Number(p.porsi_persen) || 0, modal: p.modal || 0, estimasi_bagian: Math.round((Math.max(0, laba_bersih) * (Number(p.porsi_persen) || 0)) / 100) })),
+      });
+    }
+
+    // HR: Employees, Absen PIN, Kasbon, Payroll
+    if (path === "/api/employees" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [emR, atR, kbR, pyR] = await Promise.all([
+        db.from("employees").select("*").eq("is_active", true).order("id"),
+        db.from("attendances").select("*").order("clock_in", { ascending: false }).limit(30),
+        db.from("kasbons").select("*").eq("lunas", false).order("created_at", { ascending: false }),
+        db.from("payrolls").select("*").order("paid_at", { ascending: false }).limit(20),
+      ]);
+      return json({ employees: emR.data || [], attendances: atR.data || [], kasbons: kbR.data || [], payrolls: pyR.data || [] });
+    }
+    if (path === "/api/employees" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const b = await rBody(req), nama = String(b.nama || "").trim();
+      if (!nama) return err(422, "invalid_name", "Nama karyawan wajib diisi.");
+      const { data, error } = await db.from("employees").insert({ nama, jabatan: String(b.jabatan || "Kasir"), pin_code: String(b.pin_code || "1234"), gaji_pokok: Math.max(0, Math.floor(Number(b.gaji_pokok) || 0)) }).select().single();
+      return error ? err(400, "employee_error", error.message) : json({ employee: data }, 201);
+    }
+    if (path === "/api/employees/absen" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data: emp } = await db.from("employees").select("*").eq("id", Number(b.employee_id)).maybeSingle();
+      if (!emp || String(emp.pin_code) !== String(b.pin_code || "")) return err(401, "wrong_pin", "PIN karyawan salah.");
+      const { data: openAtt } = await db.from("attendances").select("*").eq("employee_id", emp.id).is("clock_out", null).order("clock_in", { ascending: false }).limit(1).maybeSingle();
+      if (openAtt) return json({ action: "clock_out", attendance: (await db.from("attendances").update({ clock_out: nowIso() }).eq("id", openAtt.id).select().single()).data });
+      return json({ action: "clock_in", attendance: (await db.from("attendances").insert({ employee_id: emp.id, clock_in: nowIso() }).select().single()).data });
+    }
+    if (path === "/api/employees/kasbon" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const jml = parsePosInt(b.jumlah, 1000, 50_000_000); if (jml === null) return err(422, "invalid_amount", "Nominal kasbon minimal Rp1.000.");
+      const { data, error } = await db.from("kasbons").insert({ employee_id: Number(b.employee_id), jumlah: jml, keterangan: b.keterangan ? String(b.keterangan) : null }).select().single();
+      return error ? err(400, "kasbon_error", error.message) : json({ kasbon: data }, 201);
+    }
+    if (path === "/api/employees/payroll" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data: emp } = await db.from("employees").select("*").eq("id", Number(b.employee_id)).maybeSingle();
+      if (!emp) return err(404, "not_found", "Karyawan tidak ditemukan.");
+      const { data: kbs } = await db.from("kasbons").select("*").eq("employee_id", emp.id).eq("lunas", false);
+      const pot = (kbs || []).reduce((a, k) => a + (k.jumlah || 0), 0), bonus = Math.max(0, Math.floor(Number(b.bonus) || 0));
+      const { data: py } = await db.from("payrolls").insert({ employee_id: emp.id, periode: String(b.periode || nowIso().slice(0, 7)), gaji_pokok: emp.gaji_pokok || 0, bonus, potongan_kasbon: pot, total_diterima: Math.max(0, (emp.gaji_pokok || 0) + bonus - pot) }).select().single();
+      if ((kbs || []).length) await db.from("kasbons").update({ lunas: true }).eq("employee_id", emp.id).eq("lunas", false);
+      return json({ payroll: py }, 201);
+    }
+
+    // Playbox
+    if (path === "/api/playbox" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [uR, rR] = await Promise.all([db.from("playbox_units").select("*").order("kode"), db.from("playbox_rentals").select("*").order("started_at", { ascending: false }).limit(100)]);
+      return json({ units: uR.data || [], rentals: rR.data || [] });
+    }
+    if (path === "/api/playbox/units" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("playbox_units").insert({ kode: String(b.kode || "").trim().toUpperCase(), nama: String(b.nama || "").trim(), tarif_hari: Math.max(0, Math.floor(Number(b.tarif_hari) || 120000)) }).select().single();
+      return error ? err(400, "playbox_error", error.message) : json({ unit: data }, 201);
+    }
+    if (path === "/api/playbox/rentals" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data: unit } = await db.from("playbox_units").select("*").eq("id", Number(b.playbox_id)).maybeSingle();
+      if (!unit || unit.status !== "tersedia") return err(409, "playbox_unavailable", "Unit Playbox tidak tersedia.");
+      const jam = parsePosInt(b.durasi_jam ?? 24, 1, 720) ?? 24;
+      const { data: rental, error } = await db.from("playbox_rentals").insert({ playbox_id: unit.id, penyewa_nama: String(b.penyewa_nama || "").trim(), penyewa_hp: String(b.penyewa_hp || "").trim(), total_biaya: Math.max(0, Math.floor(Number(b.total_biaya) || 0)), due_at: new Date(Date.now() + jam * 3600_000).toISOString(), cashier: u.username }).select().single();
+      if (error) return err(400, "rental_error", error.message);
+      await db.from("playbox_units").update({ status: "disewa" }).eq("id", unit.id);
+      return json({ rental }, 201);
+    }
+    const pbRetM = path.match(/^\/api\/playbox\/rentals\/(\d+)\/return$/);
+    if (pbRetM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const denda = Math.max(0, Math.floor(Number(url.searchParams.get("denda") || 0)));
+      const { data: r } = await db.from("playbox_rentals").select("*").eq("id", Number(pbRetM[1])).eq("status", "berjalan").maybeSingle();
+      if (!r) return err(404, "not_found", "Sewa Playbox aktif tidak ditemukan.");
+      const { data: upd } = await db.from("playbox_rentals").update({ status: "selesai", returned_at: nowIso(), denda }).eq("id", r.id).select().single();
+      await db.from("playbox_units").update({ status: "tersedia" }).eq("id", r.playbox_id);
+      return json({ rental: upd });
+    }
+
+    // Suppliers, Purchases, Assets, Ads, Vouchers, Queue, Tournaments, Void, Backup status
+    if (path === "/api/suppliers" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [sR, pR, mR] = await Promise.all([db.from("suppliers").select("*").order("nama"), db.from("purchases").select("*").order("purchased_at", { ascending: false }).limit(100), db.from("stock_mutations").select("*").order("created_at", { ascending: false }).limit(100)]);
+      return json({ suppliers: sR.data || [], purchases: pR.data || [], mutations: mR.data || [] });
+    }
+    if (path === "/api/suppliers" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("suppliers").insert({ nama: String(b.nama || "").trim(), kontak: b.kontak ? String(b.kontak) : null }).select().single();
+      return error ? err(400, "supplier_error", error.message) : json({ supplier: data }, 201);
+    }
+    if (path === "/api/purchases" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const qty = parsePosInt(b.qty, 1, 10000); if (qty === null) return err(422, "invalid_qty", "Qty minimal 1.");
+      const hrg = Math.max(0, Math.floor(Number(b.harga_satuan) || 0));
+      const { data: prod } = await db.from("products").select("*").eq("id", Number(b.product_id)).maybeSingle();
+      if (!prod) return err(404, "not_found", "Produk tidak ditemukan.");
+      const oldStok = prod.stok || 0, newStok = oldStok + qty;
+      const newHpp = newStok > 0 ? Math.round(((oldStok * (prod.hpp || 0)) + (qty * hrg)) / newStok) : hrg;
+      await db.from("products").update({ stok: newStok, hpp: newHpp }).eq("id", prod.id);
+      const { data: pur } = await db.from("purchases").insert({ supplier_nama: String(b.supplier_nama || "Umum"), product_id: prod.id, product_nama: prod.nama, qty, harga_satuan: hrg, total: qty * hrg, created_by: u.username }).select().single();
+      await db.from("stock_mutations").insert({ product_id: prod.id, jenis: "masuk", qty_delta: qty, stok_akhir: newStok, keterangan: `Stok masuk dari ${b.supplier_nama || "Umum"}`, created_by: u.username });
+      return json({ purchase: pur, new_stok: newStok, new_hpp: newHpp }, 201);
+    }
+    if (path === "/api/assets" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ assets: (await db.from("assets").select("*").order("id", { ascending: false })).data || [] }); }
+    if (path === "/api/assets" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("assets").insert({ nama: String(b.nama || "").trim(), nilai_beli: Math.max(0, Math.floor(Number(b.nilai_beli) || 0)) }).select().single();
+      return error ? err(400, "asset_error", error.message) : json({ asset: data }, 201);
+    }
+    if (path === "/api/ads" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ ads: (await db.from("tv_ad_slides").select("*").order("sort_order").order("id")).data || [] }); }
+    if (path === "/api/ads" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("tv_ad_slides").insert({ title: String(b.title || "").trim(), image_url: String(b.image_url || "").trim() }).select().single();
+      return error ? err(400, "ad_error", error.message) : json({ ad: data }, 201);
+    }
+    const adDelM = path.match(/^\/api\/ads\/(\d+)$/);
+    if (adDelM && method === "DELETE") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; await db.from("tv_ad_slides").delete().eq("id", Number(adDelM[1])); return new Response(null, { status: 204, headers: CORS }); }
+    if (path === "/api/vouchers" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("vouchers").insert({ kode: String(b.kode || "").trim().toUpperCase(), nama: String(b.nama || "").trim(), jenis: String(b.jenis || "persen"), nilai: Math.max(1, Math.floor(Number(b.nilai) || 10)) }).select().single();
+      return error ? err(400, "voucher_error", error.message) : json({ voucher: data }, 201);
+    }
+    const vcDelM = path.match(/^\/api\/vouchers\/(\d+)$/);
+    if (vcDelM && method === "DELETE") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; await db.from("vouchers").delete().eq("id", Number(vcDelM[1])); return new Response(null, { status: 204, headers: CORS }); }
+    if (path === "/api/queue" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("lounge_queues").insert({ customer_name: String(b.customer_name || "").trim(), device_type: String(b.device_type || "ps") }).select().single();
+      return error ? err(400, "queue_error", error.message) : json({ item: data }, 201);
+    }
+    const qDoneM = path.match(/^\/api\/queue\/(\d+)\/done$/);
+    if (qDoneM && method === "POST") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ item: (await db.from("lounge_queues").update({ status: "masuk" }).eq("id", Number(qDoneM[1])).select().single()).data }); }
+    if (path === "/api/tournaments" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const slug = `${String(b.nama || "turnamen").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 28)}-${randHex(2)}`;
+      const { data, error } = await db.from("tournaments").insert({ slug, nama: String(b.nama || "").trim(), game: String(b.game || "").trim(), hadiah: b.hadiah ? String(b.hadiah) : null, status: "pendaftaran" }).select().single();
+      return error ? err(400, "tournament_error", error.message) : json({ tournament: data }, 201);
+    }
+    const txVoidM = path.match(/^\/api\/transactions\/(\d+)\/void$/);
+    if (txVoidM && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const reason = String(b.reason || "Dibatalkan owner").trim();
+      const { data: tx } = await db.from("transactions").update({ is_void: true, void_reason: reason }).eq("id", Number(txVoidM[1])).select().single();
+      if (!tx) return err(404, "not_found", "Transaksi tidak ditemukan.");
+      await recordAudit(String(u.username), "tx_void", `TX #${tx.id} (${tx.pc_name})`, `Rp${Number(tx.amount_paid || 0).toLocaleString("id-ID")} - ${reason}`, 15);
+      return json({ transaction: tx });
+    }
+    if (path === "/api/backup/gdrive" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      return json({ connected: false, keep_count: 4, cloud_mode: true });
+    }
+
+    // QRIS Notification Webhook (Android Owner App v1.5)
+    if (path === "/api/public/qris-webhook" && method === "POST") {
+      const savedSec = String((await getSet("qris_webhook_secret", "")) || "").trim();
+      const gotSec = (req.headers.get("x-webhook-secret") || "").trim();
+      if (!savedSec || !gotSec || !tsEq(savedSec, gotSec)) return err(401, "invalid_secret", "Webhook secret tidak valid.");
+      const b = await rBody(req), rawText = `${String(b.title || "")} ${String(b.text || "")}`.trim();
+      const amount = parseRupiah(rawText), autoOn = Boolean(await getSet("qris_auto_verify_enabled", false));
+      if (!amount) return json({ matched: false, reason: "no_amount_detected" });
+      const { data: ord } = await db.from("self_orders").select("*").eq("status", "pending").eq("pay_method", "qris_unik").eq("total_amount", amount).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (!ord) return json({ matched: false, amount, reason: "no_matching_order" });
+      await db.from("self_orders").update({ notif_raw: rawText.slice(0, 250) }).eq("id", ord.id);
+      if (!autoOn) {
+        await db.from("notifications").insert({ category: "qris", severity: "info", title: `Notif QRIS Cocok (${ord.order_code})`, body: `Rp${amount.toLocaleString("id-ID")} masuk. Mode manual aktif, silakan ACC.`, link_tab: "ops" });
+        return json({ matched: true, auto_approved: false, order_code: ord.order_code, amount });
+      }
+      if (ord.order_type === "fnb") {
+        const items = ord.items_json ? JSON.parse(ord.items_json) : [];
+        const { data: sale } = await db.from("pos_sales").insert({ pay_method: "qris", seat: ord.pc_name, note: ord.order_code, total: ord.base_amount, cashier: "qris-auto", receipt_token: randHex(12) }).select().single();
+        if (sale && items.length) {
+          await db.from("pos_sale_items").insert(items.map((i: Record<string, unknown>) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
+          for (const it of items) {
+            const { data: pr } = await db.from("products").select("stok").eq("id", Number(it.product_id)).maybeSingle();
+            if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - Number(it.qty)) }).eq("id", Number(it.product_id));
+          }
+        }
+      } else if (ord.pc_id) {
+        const { data: pc } = await db.from("pcs").select("*").eq("id", ord.pc_id).maybeSingle();
+        if (pc) {
+          const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, bm = pc.status === "in_use" && ce > Date.now() ? ce : Date.now();
+          await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && ce > Date.now() ? pc.session_started_at : nowIso(), session_expires_at: new Date(bm + ord.minutes * 60_000).toISOString(), session_cashier: "qris-auto", session_minutes: (pc.session_minutes || 0) + ord.minutes }).eq("id", pc.id);
+          await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: ord.minutes, amount_paid: ord.base_amount, pay_method: "qris", cashier: "qris-auto", note: ord.order_code, member_id: ord.member_id, receipt_token: randHex(12) });
+        }
+      }
+      await db.from("self_orders").update({ status: "approved", approved_by: `qris_auto:${String(b.package_name || "app")}`, resolved_at: nowIso() }).eq("id", ord.id);
+      return json({ matched: true, auto_approved: true, order_code: ord.order_code, amount });
+    }
+
+    return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di ops-api.`);
+  } catch (e) { console.error("ops-api error:", e); return err(500, "internal_error", String(e)); }
+});

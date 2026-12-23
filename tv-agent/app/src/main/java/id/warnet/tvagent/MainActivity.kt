@@ -20,6 +20,9 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val prefs by lazy { getSharedPreferences("warnet_tv", Context.MODE_PRIVATE) }
 
+    private val defaultDash = "https://premiumgaming.vercel.app"
+    private val defaultApi = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/portal-api"
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,22 +41,35 @@ class MainActivity : Activity() {
         }
 
         val url = prefs.getString("server_url", "") ?: ""
-        if (url.isEmpty()) askServerUrl() else webView.loadUrl("${url.trimEnd('/')}/tv")
+        if (url.isEmpty()) {
+            prefs.edit().putString("server_url", defaultDash).putString("api_base", defaultApi).apply()
+            webView.loadUrl("$defaultDash/tv")
+        } else {
+            if ((prefs.getString("api_base", "") ?: "").isEmpty()) {
+                val inferred = if (url.contains("vercel.app")) defaultApi else url
+                prefs.edit().putString("api_base", inferred).apply()
+            }
+            webView.loadUrl("${url.trimEnd('/')}/tv")
+        }
     }
 
     private fun askServerUrl() {
-        val input = EditText(this).apply { hint = "http://192.168.1.10:8000" }
+        val input = EditText(this).apply {
+            hint = defaultDash
+            setText(defaultDash)
+        }
         AlertDialog.Builder(this)
-            .setTitle("Alamat Server Warnet")
+            .setTitle("Alamat Server ArenaOS / TV")
             .setView(input)
             .setCancelable(false)
             .setPositiveButton("Simpan") { _, _ ->
                 val url = input.text.toString().trim().trimEnd('/')
                 if (url.startsWith("http")) {
-                    prefs.edit().putString("server_url", url).apply()
+                    val api = if (url.contains("vercel.app")) defaultApi else url
+                    prefs.edit().putString("server_url", url).putString("api_base", api).apply()
                     webView.loadUrl("$url/tv")
                 } else {
-                    Toast.makeText(this, "Harus diawali http://", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Harus diawali http:// atau https://", Toast.LENGTH_SHORT).show()
                     askServerUrl()
                 }
             }

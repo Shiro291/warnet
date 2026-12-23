@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Premium Gaming — PS Rental</title>
+<title>Premium Gaming - PS Rental</title>
 <link rel="icon" type="image/png" href="/static/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -215,7 +215,7 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}
 .logo-prev{width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--line-strong);background:#000}
 .mb-cart-bar{position:sticky;bottom:10px;background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius);padding:14px;margin-top:14px}
 
-/* Landing page — calm, functional, zero visual noise */
+/* Landing page - calm, functional, zero visual noise */
 .lp-wrap{max-width:1100px;margin:0 auto;padding:8px 0 48px}
 .lp-nav{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;margin-bottom:44px;border-bottom:1px solid var(--line)}
 .lp-nav-links{display:flex;gap:18px;flex-wrap:wrap;align-items:center;font-size:13.5px}
@@ -297,7 +297,33 @@ function apiBase() {
   const saved = localStorage.getItem("warnet_server");
   return String(saved != null ? saved : BUILD_API_BASE).replace(/\/+$/, "");
 }
-function apiUrl(path) { return apiBase() + path; }
+function apiUrl(path, method) {
+  const base = apiBase();
+  const m = String(method || "GET").toUpperCase();
+  const p = String(path || "").split("?")[0];
+  if (base.includes("/functions/v1/portal-api")) {
+    const isOps =
+      p.startsWith("/api/unit-logs") ||
+      p.startsWith("/api/audit") ||
+      p.startsWith("/api/analytics/") ||
+      p.startsWith("/api/tax/") ||
+      p.startsWith("/api/finance/") ||
+      p.startsWith("/api/employees") ||
+      p.startsWith("/api/playbox") ||
+      p.startsWith("/api/suppliers") ||
+      p.startsWith("/api/purchases") ||
+      p.startsWith("/api/assets") ||
+      p.startsWith("/api/ads") ||
+      p.startsWith("/api/backup/gdrive") ||
+      p.startsWith("/api/public/qris-webhook") ||
+      /^\/api\/transactions\/\d+\/void$/.test(p) ||
+      (p.startsWith("/api/vouchers") && m !== "GET") ||
+      (p.startsWith("/api/queue") && m !== "GET") ||
+      (p.startsWith("/api/tournaments") && m !== "GET");
+    if (isOps) return base.replace("/functions/v1/portal-api", "/functions/v1/ops-api") + path;
+  }
+  return base + path;
+}
 function wsUrl(path) {
   const u = new URL(apiUrl(path), location.href);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
@@ -327,7 +353,7 @@ function applyBrand(b) {
   const r = document.documentElement.style;
   if (b.primary_color && /^#[0-9a-fA-F]{6}$/.test(b.primary_color)) r.setProperty("--neon-blue", b.primary_color);
   if (b.accent_color && /^#[0-9a-fA-F]{6}$/.test(b.accent_color)) r.setProperty("--neon-pink", b.accent_color);
-  document.title = `${b.cafe_name || "Premium Gaming"} — ${b.tagline || "PS Rental"}`;
+  document.title = `${b.cafe_name || "Premium Gaming"} - ${b.tagline || "PS Rental"}`;
 }
 async function loadPublicBranding() {
   try {
@@ -377,8 +403,8 @@ async function api(path, opts) {
   const headers = {};
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (S.token) headers["Authorization"] = "Bearer " + S.token;
-  const res = await fetch(apiUrl(path), Object.assign({}, opts, { headers: headers }));
-  if (res.status === 401) { doLogout("Session expired — please sign in again."); throw new Error("unauthorized"); }
+  const res = await fetch(apiUrl(path, opts.method), Object.assign({}, opts, { headers: headers }));
+  if (res.status === 401) { doLogout("Session expired - please sign in again."); throw new Error("unauthorized"); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const err = new Error(data.detail || ("HTTP " + res.status)); err.code = data.code; throw err; }
   return data;
@@ -392,7 +418,7 @@ function fmtMoney(n) {
   return sym + String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, "\u0001").replace(/\u0001/g, sep);
 }
 function fmtClock(s) { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ":" : "") + String(m).padStart(2, "0") + ":" + String(x).padStart(2, "0"); }
-function localStamp(iso) { return iso ? new Date(iso).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"; }
+function localStamp(iso) { return iso ? new Date(iso).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "-"; }
 
 function toast(text, kind, ms) {
   const el = document.createElement("div");
@@ -478,7 +504,7 @@ async function renderLanding() {
       <div class="lp-status-card" id="lp-units">
         <div class="lp-status-head">
           <span>Status Unit Saat Ini</span>
-          <span class="badge available" id="lp-unit-count">—</span>
+          <span class="badge available" id="lp-unit-count">-</span>
         </div>
         <div id="lp-units-list"><div class="muted small" style="padding:16px 0">Memuat daftar unit…</div></div>
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
@@ -843,7 +869,7 @@ function connectWS() {
     }
     else if (m.type === "tv_call" && m.pc) {
       m.pc.receivedAt = Date.now(); S.pcs.set(m.pc.id, m.pc); updateGrid(); refreshDialog(m.pc);
-      addAlarm(m.pc.name + " — KASIR DIPANGGIL", "call-" + m.pc.id);
+      addAlarm(m.pc.name + " - KASIR DIPANGGIL", "call-" + m.pc.id);
       beep([[520, 0.2], [780, 0.2], [520, 0.2], [780, 0.2]]);
       toast(m.pc.name + ": pelanggan memanggil kasir", "err", 8000);
     }
@@ -880,7 +906,7 @@ function updateGrid() {
   const grid = $("#grid"); if (!grid) return;
   const pcs = Array.from(S.pcs.values()).sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); });
   if (!pcs.length) {
-    grid.innerHTML = `<div class="empty">No PCs yet.<br>Open the <b>Setup</b> tab and download the ready-made agent setup —<br>extract it on a gaming PC and double-click <b>SETUP-AGENT.bat</b>;<br>the PC appears here automatically.</div>`;
+    grid.innerHTML = `<div class="empty">No PCs yet.<br>Open the <b>Setup</b> tab and download the ready-made agent setup :<br>extract it on a gaming PC and double-click <b>SETUP-AGENT.bat</b>;<br>the PC appears here automatically.</div>`;
     return;
   }
   grid.innerHTML = pcs.map(function (p) {
@@ -891,8 +917,8 @@ function updateGrid() {
     const typeTag = isConsole ? `<span class="typetag ${kind}">${esc((p.console_model || kind).toUpperCase())}</span>` : "";
     return `<div class="card ${st} ${kind}" data-pc="${p.id}">
       <h3>${esc(p.name)} ${typeTag}<span class="badge ${st}">${st === "in_use" ? "in use" : esc(st)}</span></h3>
-      <div class="sub">${isConsole ? (st === "in_use" ? "waktu berjalan — kasir waktunya alarm" : "siap — tanpa agent") : (p.active_window ? esc(p.active_window) : (st === "offline" ? "agent offline" : "locked — no session"))}</div>
-      <div class="timer ${p.session ? (rem <= 60 ? "low" : rem <= 300 ? "warn" : "") : ""}" ${p.session ? `data-rem data-pc="${p.id}"` : ""}>${p.session ? fmtClock(rem) : "—"}</div>
+      <div class="sub">${isConsole ? (st === "in_use" ? "waktu berjalan - kasir waktunya alarm" : "siap - tanpa agent") : (p.active_window ? esc(p.active_window) : (st === "offline" ? "agent offline" : "locked - no session"))}</div>
+      <div class="timer ${p.session ? (rem <= 60 ? "low" : rem <= 300 ? "warn" : "") : ""}" ${p.session ? `data-rem data-pc="${p.id}"` : ""}>${p.session ? fmtClock(rem) : "-"}</div>
       <div class="sub">${p.session ? esc(p.session.tier) + " · " + p.session.total_minutes + " min · " + fmtMoney(p.session.total_paid) : "&nbsp;"}</div>
       <div class="meta"><span>${esc(p.session ? (p.session.cashier || "") : (isConsole ? "" : (p.agent_version || "")))}</span>${p.desynced && !isConsole ? '<span style="color:var(--amber)">state mismatch</span>' : ""}<span>${esc(p.ip_address || "")}</span></div>
     </div>`;
@@ -913,12 +939,12 @@ function openPc(id) {
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>${esc(p.name)} ${isConsole ? `<span class="typetag ${kind}">${esc((p.console_model || kind).toUpperCase())}</span>` : ""} <span class="badge ${st}">${st === "in_use" ? "in use" : esc(st)}</span><button class="close" id="dclose">✕</button></h2>
     ${p.desynced && !isConsole ? `<div class="warnbox">The agent's lock state disagrees with the server (a command may still be pending). It resolves on the next heartbeat.</div>` : ""}
-    ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()} tanpa agent: waktu dihitung server, alarm bunyi saat habis${p.plug_url ? " — colokan pintar otomatis memutus daya saat habis" : " — colokan pintar (opsional, di bawah) bisa memutus daya otomatis"}. Timer di TV: buka <b>/tv</b> di browser TV, lalu pasangkan kodenya di bawah.</div>` : ""}
+    ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()} tanpa agent: waktu dihitung server, alarm bunyi saat habis${p.plug_url ? " - colokan pintar otomatis memutus daya saat habis" : " - colokan pintar (opsional, di bawah) bisa memutus daya otomatis"}. Timer di TV: buka <b>/tv</b> di browser TV, lalu pasangkan kodenya di bawah.</div>` : ""}
     <dl class="kv">
       <dt>Identity</dt><dd>${esc(p.identity)}</dd>
-      ${isConsole ? "" : `<dt>Address</dt><dd>${esc(p.ip_address || "—")}${p.hostname ? " · " + esc(p.hostname) : ""}</dd>
-      <dt>Agent</dt><dd>${esc(p.agent_version || "—")} · last seen ${localStamp(p.last_seen_at)}</dd>
-      <dt>Active window</dt><dd>${p.active_window ? esc(p.active_window) : "—"}${p.active_app ? " (" + esc(p.active_app) + ")" : ""}</dd>`}
+      ${isConsole ? "" : `<dt>Address</dt><dd>${esc(p.ip_address || "-")}${p.hostname ? " · " + esc(p.hostname) : ""}</dd>
+      <dt>Agent</dt><dd>${esc(p.agent_version || "-")} · last seen ${localStamp(p.last_seen_at)}</dd>
+      <dt>Active window</dt><dd>${p.active_window ? esc(p.active_window) : "-"}${p.active_app ? " (" + esc(p.active_app) + ")" : ""}</dd>`}
     </dl>
     <div id="dsession">${sessionBlock(p, tiers)}</div>
     ${isConsole ? consoleBlock(p) : ""}
@@ -1010,7 +1036,7 @@ function consoleBlock(p) {
     <button id="plugon">Nyalakan</button>
     <button id="plugoff" class="danger">Matikan</button>
   </div>
-  <p class="small muted" style="margin:4px 0">Relai plug otomatis <b>ON saat sesi mulai</b> dan <b>OFF saat waktu habis/diakhiri</b> — PS benar-benar mati, tidak boros listrik. Firmware Tasmota (endpoint <code>/cm?cmnd=Power On|Off</code>).</p>`;
+  <p class="small muted" style="margin:4px 0">Relai plug otomatis <b>ON saat sesi mulai</b> dan <b>OFF saat waktu habis/diakhiri</b> - PS benar-benar mati, tidak boros listrik. Firmware Tasmota (endpoint <code>/cm?cmnd=Power On|Off</code>).</p>`;
 }
 function wireConsoleBlock(p) {
   const tvopen = $("#tvopen"), tvcopy = $("#tvcopy"), tvnew = $("#tvnew"), pairshow = $("#pairshow");
@@ -1032,7 +1058,7 @@ function wireConsoleBlock(p) {
     if (!/^\d{6}$/.test(kode)) return toast("Kode = 6 angka dari layar TV", "err");
     try {
       await api("/api/tv/pairing/approve", { method: "POST", body: JSON.stringify({ kode: kode, pc_id: p.id }) });
-      toast("TV dipasangkan — TV akan pindah ke layar timer otomatis", "ok", 6000);
+      toast("TV dipasangkan - TV akan pindah ke layar timer otomatis", "ok", 6000);
       openPc(p.id);
     } catch (e) { toast(e.message, "err"); }
   };
@@ -1064,7 +1090,7 @@ function sessionBlock(p, tiers) {
     const s = p.session;
     return `<div class="kv">
       <dt>Tier</dt><dd>${esc(s.tier)} · ${fmtMoney(s.total_paid)} paid</dd>
-      <dt>Started</dt><dd>${localStamp(s.started_at)} by ${esc(s.cashier || "—")}</dd>
+      <dt>Started</dt><dd>${localStamp(s.started_at)} by ${esc(s.cashier || "-")}</dd>
       <dt>Expires</dt><dd>${localStamp(s.expires_at)} · ${s.minutes_purchased + s.minutes_added} min total</dd>
     </div>
     <div class="filters">
@@ -1073,10 +1099,10 @@ function sessionBlock(p, tiers) {
       <button id="dadd" class="primary">Add time</button>
     </div>`;
   }
-  const opts = tiers.map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("");
+  const opts = tiers.map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} - ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("");
   const parental = p.device_type === "ps" ? `
   <div id="pclist">
-    <label style="font-weight:600;display:block;margin-top:10px">Parental control PS — cek sebelum mulai:</label>
+    <label style="font-weight:600;display:block;margin-top:10px">Parental control PS - cek sebelum mulai:</label>
     <div class="small" style="display:grid;gap:5px;margin-top:6px">
       ${["Batas waktu main hari ini diatur di konsol (Play Time Settings)",
          "Komunikasi & konten buatan user dibatasi",
@@ -1148,7 +1174,7 @@ async function addTime(p) {
   if (minutes < 1) return toast("Enter the number of minutes", "err");
   try {
     const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", body: JSON.stringify({ minutes: minutes, pay_method: ($("#addpay") || {}).value || "tunai" }) });
-    toast("Added " + minutes + " min on " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (r.delivered === false ? " — the agent is offline; it will sync on reconnect" : ""), "ok");
+    toast("Added " + minutes + " min on " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (r.delivered === false ? " - the agent is offline; it will sync on reconnect" : ""), "ok");
     refreshToday(); loadShift();
     closeDialog();
   } catch (e) { toast(e.message, "err"); }
@@ -1269,7 +1295,7 @@ async function loadLedgerRows() {
       <tbody>${rows.map(function (t) {
         return `<tr>
         <td>${localStamp(t.sold_at)}</td><td>${esc(t.pc_name)}</td><td>${t.kind === "add_time" ? "add time" : esc(t.kind)}</td><td>${esc(t.tier)}</td>
-        <td class="num">${t.duration_minutes}</td><td class="num">${fmtMoney(t.amount_paid)}</td><td>${esc(t.cashier || "—")}</td>
+        <td class="num">${t.duration_minutes}</td><td class="num">${fmtMoney(t.amount_paid)}</td><td>${esc(t.cashier || "-")}</td>
         <td><a href="${esc(apiUrl("/api/transactions/" + t.id + "/receipt?token=" + encodeURIComponent(S.token) + "&auto=1"))}" target="_blank">receipt</a></td></tr>`;
       }).join("")}
       </tbody></table>
@@ -1325,13 +1351,13 @@ async function loadReportBody() {
     ${shifts.length ? `<table><thead><tr><th>Shift</th><th>Buka → tutup</th><th>Kasir</th><th class="num">Sewa</th><th class="num">F&B</th><th class="num">Pengeluaran</th><th class="num">Selisih</th><th></th></tr></thead>
     <tbody>${shifts.map(function (s) {
       return `<tr><td><b>#${s.id}</b>${s.status === "buka" ? ' <span class="badge available">buka</span>' : ""}</td>
-        <td>${localStamp(s.opened_at)} → ${s.closed_at ? localStamp(s.closed_at) : "—"}</td>
-        <td>${esc(s.closed_by || s.opened_by || "—")}</td>
+        <td>${localStamp(s.opened_at)} → ${s.closed_at ? localStamp(s.closed_at) : "-"}</td>
+        <td>${esc(s.closed_by || s.opened_by || "-")}</td>
         <td class="num">${fmtMoney(s.sewa)}</td><td class="num">${fmtMoney(s.fnb)}</td>
         <td class="num">${fmtMoney(s.pengeluaran)}</td>
-        <td class="num ${s.selisih === null || s.selisih === undefined ? "" : s.selisih === 0 ? "selisih-pos" : "selisih-neg"}">${s.selisih === null || s.selisih === undefined ? "—" : fmtMoney(s.selisih)}</td>
+        <td class="num ${s.selisih === null || s.selisih === undefined ? "" : s.selisih === 0 ? "selisih-pos" : "selisih-neg"}">${s.selisih === null || s.selisih === undefined ? "-" : fmtMoney(s.selisih)}</td>
         <td><a href="${esc(apiUrl("/api/shifts/" + s.id + "/struk?token=" + encodeURIComponent(S.token)))}" target="_blank">struk</a></td></tr>`;
-    }).join("")}</tbody></table>` : `<p class="muted small">Belum ada shift — buka shift dari header dashboard.</p>`}`;
+    }).join("")}</tbody></table>` : `<p class="muted small">Belum ada shift - buka shift dari header dashboard.</p>`}`;
   } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
@@ -1342,10 +1368,10 @@ async function loadSetup() {
   <div class="filters" style="align-items:flex-end">
     <div><label>Unit name</label><input id="nu-name" placeholder="e.g. PS 01" style="width:160px"></div>
     <div><label>Type</label><select id="nu-type" style="width:110px"><option value="ps">PlayStation</option><option value="tv">TV / Smart TV</option></select></div>
-    <div><label>Default tier</label><select id="nu-tier" style="width:210px"><option value="">(same as always)</option>${S.tiers.filter(function (t) { return t.is_active; }).map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("")}</select></div>
+    <div><label>Default tier</label><select id="nu-tier" style="width:210px"><option value="">(same as always)</option>${S.tiers.filter(function (t) { return t.is_active; }).map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} - ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("")}</select></div>
     <button class="primary" id="nu-go">Add unit</button>
   </div>
-  <p class="small muted" style="margin:6px 0 16px">Unit PS/TV tanpa agent: kasir jual waktu di kartu unit; alarm + banner merah saat waktu habis. Pasang colokan pintar (Sonoff/Tasmota) di unit untuk PS benar-benar mati otomatis — atur di dialog unit. Untuk timer di TV: buka <b>/tv</b> di browser TV lalu pasangkan kodenya di dialog unit.</p>
+  <p class="small muted" style="margin:6px 0 16px">Unit PS/TV tanpa agent: kasir jual waktu di kartu unit; alarm + banner merah saat waktu habis. Pasang colokan pintar (Sonoff/Tasmota) di unit untuk PS benar-benar mati otomatis - atur di dialog unit. Untuk timer di TV: buka <b>/tv</b> di browser TV lalu pasangkan kodenya di dialog unit.</p>
   <hr><h2 style="margin-top:0">Add a gaming PC</h2><div class="empty">Loading…</div>`;
   const addBtn = $("#nu-go");
   if (addBtn) addBtn.onclick = async function () {
@@ -1387,10 +1413,10 @@ async function loadSetupAgent() {
       <select id="agent-url">${urls.map(function (u) { return `<option value="${esc(u)}">${esc(u)}</option>`; }).join("")}</select></div>
     <div><button class="primary" id="agent-dl">Download ready-made agent setup</button></div>
   </div>
-  <p class="small muted" style="margin-top:10px">The zip already contains that address, the enrollment secret and SETUP-AGENT.bat — nothing to type on the gaming PC:</p>
+  <p class="small muted" style="margin-top:10px">The zip already contains that address, the enrollment secret and SETUP-AGENT.bat - nothing to type on the gaming PC:</p>
   <ol class="small" style="line-height:1.9;margin:6px 0 0">
     <li>Copy <b>warnet-agent-setup.zip</b> to the gaming PC (a USB stick is fine) and extract it.</li>
-    <li>Double-click <b>SETUP-AGENT.bat</b> — the agent installs, starts and enrols by itself.</li>
+    <li>Double-click <b>SETUP-AGENT.bat</b> - the agent installs, starts and enrols by itself.</li>
     <li>The PC appears in the PC grid. Repeat for every gaming PC.</li>
   </ol>
   <details class="small" style="margin-top:14px">
@@ -1411,7 +1437,7 @@ async function downloadAgentSetup(base) {
     a.href = URL.createObjectURL(blob); a.download = "warnet-agent-setup.zip";
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
-    toast("warnet-agent-setup.zip downloaded — extract it on a gaming PC and double-click SETUP-AGENT.bat", "ok", 9000);
+    toast("warnet-agent-setup.zip downloaded - extract it on a gaming PC and double-click SETUP-AGENT.bat", "ok", 9000);
   } catch (e) { toast("Download failed: " + e.message, "err", 9000); }
 }
 
@@ -1421,10 +1447,10 @@ async function loadShift() {
   try {
     const r = await api("/api/shifts/active");
     S.shift = r.shift;
-    if (!r.shift) pill.innerHTML = '<span class="dot warn"></span>Kas: tutup — klik untuk <b>buka shift</b>';
+    if (!r.shift) pill.innerHTML = '<span class="dot warn"></span>Kas: tutup - klik untuk <b>buka shift</b>';
     else {
       const b = r.shift;
-      pill.innerHTML = '<span class="dot ok"></span>Shift #' + b.id + ' · seharusnya <b>' + fmtMoney(b.kas_seharusnya) + "</b> — klik untuk <b>tutup kas</b>";
+      pill.innerHTML = '<span class="dot ok"></span>Shift #' + b.id + ' · seharusnya <b>' + fmtMoney(b.kas_seharusnya) + "</b> - klik untuk <b>tutup kas</b>";
     }
     pill.onclick = function () { S.shift ? tutupKasModal() : bukaShiftModal(); };
     if (S.tab === "kasir") renderKasirShift();
@@ -1471,12 +1497,12 @@ function tutupKasModal() {
   const r = S.shift;
   const d = document.createElement("div"); d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
-    <h2>Tutup kas — Shift #${r.id}<button class="close" id="tclose">✕</button></h2>
+    <h2>Tutup kas - Shift #${r.id}<button class="close" id="tclose">✕</button></h2>
     ${shiftRows(r)}
     <label>Uang fisik dihitung di laci</label>
     <input id="tfisik" type="number" min="0" value="${r.kas_seharusnya}" style="font-size:18px">
     <label>Selisih</label>
-    <div class="big" id="tselisih" style="font-size:20px;font-weight:700">—</div>
+    <div class="big" id="tselisih" style="font-size:20px;font-weight:700">-</div>
     <label>Ditinggal di laci untuk shift berikutnya (opsional)</label>
     <input id="tdit" type="number" min="0" value="0">
     <label>Keterangan (wajib kalau ada selisih)</label>
@@ -1490,7 +1516,7 @@ function tutupKasModal() {
   const upd = function () {
     const fisik = +$("#tfisik").value || 0, sel = fisik - r.kas_seharusnya;
     const el = $("#tselisih");
-    el.textContent = sel === 0 ? "PAS — tidak ada selisih" : (sel > 0 ? "Lebih " : "Kurang ") + fmtMoney(Math.abs(sel));
+    el.textContent = sel === 0 ? "PAS - tidak ada selisih" : (sel > 0 ? "Lebih " : "Kurang ") + fmtMoney(Math.abs(sel));
     el.className = "big " + (sel < 0 ? "selisih-neg" : sel > 0 ? "selisih-pos" : "");
   };
   $("#tfisik").oninput = upd; upd();
@@ -1507,11 +1533,11 @@ function tutupKasModal() {
 function laporanModal(r) {
   const d = document.createElement("div"); d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
-    <h2>Laporan tutup kas — Shift #${r.id}<button class="close" id="lclose">✕</button></h2>
+    <h2>Laporan tutup kas - Shift #${r.id}<button class="close" id="lclose">✕</button></h2>
     ${shiftRows(r)}
     <dl class="kv">
       <dt>Fisik dihitung</dt><dd>${fmtMoney(r.kas_fisik)}</dd>
-      <dt>Selisih</dt><dd class="${r.selisih < 0 ? "selisih-neg" : r.selisih > 0 ? "selisih-pos" : ""}">${fmtMoney(r.selisih)}${r.selisih !== 0 ? " — " + esc(r.catatan || "") : ""}</dd>
+      <dt>Selisih</dt><dd class="${r.selisih < 0 ? "selisih-neg" : r.selisih > 0 ? "selisih-pos" : ""}">${fmtMoney(r.selisih)}${r.selisih !== 0 ? " - " + esc(r.catatan || "") : ""}</dd>
       <dt>Ditinggal / Setoran</dt><dd>${fmtMoney(r.kas_ditinggal || 0)} / <b>${fmtMoney(r.setoran || 0)}</b></dd>
     </dl>
     <div class="actions">
@@ -1523,7 +1549,7 @@ function laporanModal(r) {
   document.body.appendChild(d);
   $("#lclose").onclick = function () { d.remove(); };
   $("#lwa").onclick = function () {
-    if (navigator.clipboard) navigator.clipboard.writeText(r.wa_text).then(function () { toast("Teks laporan tersalin — tinggal tempel di WhatsApp", "ok", 6000); });
+    if (navigator.clipboard) navigator.clipboard.writeText(r.wa_text).then(function () { toast("Teks laporan tersalin - tinggal tempel di WhatsApp", "ok", 6000); });
   };
   $("#lprint").onclick = function () {
     window.open(apiUrl("/api/shifts/" + r.id + "/struk?token=" + encodeURIComponent(S.token)), "_blank");
@@ -1652,7 +1678,7 @@ function renderCart() {
     <div><label>Bayar</label><select id="cpay" style="width:110px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
     <div style="flex:1;min-width:150px"><label>Untuk unit (opsional)</label><input id="cseat" placeholder="mis. PS 03"></div>
     <button class="qris-btn" type="button" id="cqris">QRIS</button>
-    <button class="primary" id="cgo" style="font-size:15px">Jual — ${fmtMoney(total)}</button>
+    <button class="primary" id="cgo" style="font-size:15px">Jual - ${fmtMoney(total)}</button>
   </div>`;
   const cq = $("#cqris"); if (cq) cq.onclick = function () { if (window.openQrisModal) window.openQrisModal(total, "Bayar F&B POS"); };
   box.querySelectorAll("[data-inc]").forEach(function (b) { b.onclick = function () { CART[+b.dataset.inc].qty += 1; renderCart(); }; });
@@ -1699,7 +1725,7 @@ function renderPoslist(sales) {
     return `<tr><td>${localStamp(s.sold_at)}${s.seat ? `<div class="muted small">${esc(s.seat)}</div>` : ""}</td>
       <td>${s.items.map(function (i) { return esc(i.nama) + " ×" + i.qty; }).join(", ")}</td>
       <td class="num">${fmtMoney(s.total)}</td><td>${s.pay_method === "qris" ? "QRIS" : "Tunai"}</td>
-      <td>${s.invoice_url ? `<a href="${esc(s.invoice_url)}" target="_blank" rel="noopener">Struk</a> · <a href="${esc(waLink)}" target="_blank" rel="noopener">WA</a>` : "—"}</td></tr>`;
+      <td>${s.invoice_url ? `<a href="${esc(s.invoice_url)}" target="_blank" rel="noopener">Struk</a> · <a href="${esc(waLink)}" target="_blank" rel="noopener">WA</a>` : "-"}</td></tr>`;
   }).join("")}</tbody></table>` : `<p class="muted small">Belum ada penjualan F&B.</p>`;
 }
 

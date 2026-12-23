@@ -365,7 +365,7 @@ async function getCurrentUser(req: Request): Promise<Record<string, unknown> | n
 
 async function requireRole(req: Request, allowed: "any" | "member" | "staff" | "owner" | "developer"): Promise<Record<string, unknown> | Response> {
   const u = await getCurrentUser(req);
-  if (!u) return err(401, "unauthorized", "Sesi berakhir — silakan masuk kembali.");
+  if (!u) return err(401, "unauthorized", "Sesi berakhir - silakan masuk kembali.");
   const r = String(u.role);
   if (allowed === "member" && r !== "member") return err(403, "forbidden", "Khusus akun member.");
   if (allowed === "staff" && !STAFF_ROLES.has(r)) return err(403, "forbidden", "Akses ditolak untuk akun member.");
@@ -831,7 +831,7 @@ Deno.serve(async (req: Request) => {
       const nowMs = Date.now();
       const d = pcToDict(pc);
 
-      // Already logged in on this TV by this exact member — idempotent return!
+      // Already logged in on this TV by this exact member - idempotent return!
       if (d.status === "in_use" && pc.session_member_id === m.id) {
         return json({
           status: "already_active",
@@ -861,7 +861,7 @@ Deno.serve(async (req: Request) => {
         const newSaldo = m.saldo - cost;
         const expIso = new Date(nowMs + reqMins * 60_000).toISOString();
         await db.from("members").update({ saldo: newSaldo }).eq("id", m.id);
-        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -cost, saldo_akhir: newSaldo, keterangan: `Scan TV ${pc.name} — ${reqMins}m`, created_by: m.kode });
+        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -cost, saldo_akhir: newSaldo, keterangan: `Scan TV ${pc.name} - ${reqMins}m`, created_by: m.kode });
         const { data: sess } = await db.from("sessions").insert({
           pc_id: pc.id, tier_id: tier.id, tier_name: tier.tier_name, status: "active",
           started_at: nowIso(), expires_at: expIso, minutes_purchased: reqMins, total_paid: cost,
@@ -948,7 +948,7 @@ Deno.serve(async (req: Request) => {
         await db.from("members").update({ saved_minutes: newSaved }).eq("id", m.id);
         await db.from("member_mutasi").insert({
           member_id: m.id, jenis: "simpan_waktu", jumlah: saveMin, saldo_akhir: m.saldo,
-          keterangan: `Keluar TV ${pc.name} — sisa ${saveMin}m disimpan kembali`, created_by: m.kode,
+          keterangan: `Keluar TV ${pc.name} - sisa ${saveMin}m disimpan kembali`, created_by: m.kode,
         });
       }
       await db.from("pcs").update({

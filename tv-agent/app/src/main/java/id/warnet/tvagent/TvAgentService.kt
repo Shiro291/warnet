@@ -80,7 +80,7 @@ class TvAgentService : Service() {
 
     private fun pollServer() {
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-        val base = (prefs.getString("server_url", "") ?: "").trimEnd('/')
+        val base = (prefs.getString("api_base", "") ?: prefs.getString("server_url", "") ?: "").trimEnd('/')
         val token = prefs.getString("tv_token", "") ?: ""
         if (base.isEmpty() || token.isEmpty()) return
 

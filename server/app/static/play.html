@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Premium Gaming — Login TV</title>
+<title>Premium Gaming - Login TV</title>
 <link rel="icon" type="image/png" href="/static/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -206,12 +206,12 @@ function renderActive(res) {
   const u = res.unit || tvInfo;
   const msg = res.status === "started"
     ? (res.pay_method === "saldo"
-        ? `TV menyala — ${res.minutes_used} mnt dibayar dari saldo (${rp(res.amount_paid)}).`
-        : `Otomatis login — memakai ${res.minutes_used} mnt dari sisa waktu member.`)
+        ? `TV menyala - ${res.minutes_used} mnt dibayar dari saldo (${rp(res.amount_paid)}).`
+        : `Otomatis login - memakai ${res.minutes_used} mnt dari sisa waktu member.`)
     : `Anda sedang login di ${u.name}.`;
   $("#root").innerHTML = `<div class="card">
     <div class="eyebrow">${res.status === "started" ? "TV berhasil dinyalakan" : "Sedang bermain"}</div>
-    <h1>${esc(u.name)} — ${esc(m.nama || "Member")}</h1>
+    <h1>${esc(u.name)} - ${esc(m.nama || "Member")}</h1>
     <p class="sub">${esc(msg)}</p>
     <div class="timer-big" id="live-tm">${fmtClock(res.remaining_seconds)}</div>
     <div class="stat-row">
@@ -272,7 +272,7 @@ function renderNeedsTime(res) {
       <span>Kode: <b style="color:var(--text);font-family:var(--font-mono)">${esc(m.kode || "-")}</b></span>
       <span>Estimasi: <b style="color:var(--text)" id="est-cost">${rp(calc())}</b></span>
     </div>
-    ${tiers.length > 1 ? `<label for="tier-sel">Paket Tarif</label><select id="tier-sel">${tiers.map(t => `<option value="${t.id}" ${selTier && selTier.id === t.id ? "selected" : ""}>${esc(t.tier_name)} — ${rp(t.price_per_hour)}/jam</option>`).join("")}</select>` : ""}
+    ${tiers.length > 1 ? `<label for="tier-sel">Paket Tarif</label><select id="tier-sel">${tiers.map(t => `<option value="${t.id}" ${selTier && selTier.id === t.id ? "selected" : ""}>${esc(t.tier_name)} - ${rp(t.price_per_hour)}/jam</option>`).join("")}</select>` : ""}
     <div class="quick-grid">
       <button type="button" data-m="30">30 mnt</button>
       <button type="button" data-m="60" class="sel">1 jam</button>
@@ -316,7 +316,7 @@ function renderNeedsTime(res) {
       const o = r.order;
       $("#qris-slot").innerHTML = `<div class="qris-box">
         <b>PREMIUM GAMING - GAME</b><br>
-        <small>Scan QRIS (${o.order_code}) — Total <b>${rp(o.total_amount)}</b></small>
+        <small>Scan QRIS (${o.order_code}) - Total <b>${rp(o.total_amount)}</b></small>
         <img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis">
         <small>Setelah pembayaran terkonfirmasi kasir/otomatis, TV akan langsung menyala.</small>
       </div>`;

@@ -93,7 +93,7 @@ function openQuickWizard() {
   d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>Setup Cepat Rental (1 Klik)<button class="close" id="wz-close">✕</button></h2>
-    <p class="small muted">Isi nama rental dan jumlah unit PS/TV Anda — semua kartu unit langsung dibuat otomatis.</p>
+    <p class="small muted">Isi nama rental dan jumlah unit PS/TV Anda - semua kartu unit langsung dibuat otomatis.</p>
     <label>Nama Rental / Warnet</label><input id="wz-cafe" value="${esc((S.meta && S.meta.cafe_name) || "Premium Gaming")}">
     <div class="filters">
       <div><label>Awalan Nama</label><input id="wz-prefix" value="PS"></div>
@@ -212,7 +212,7 @@ window.openPc = async function (id) {
       const m = +($("#addmin") && $("#addmin").value) || 30;
       let amt = 0;
       try { const q = new URLSearchParams({ minutes: m }); if (s.tier_id) q.set("tier_id", s.tier_id); amt = (await api("/api/pricing/quote?" + q)).amount || 0; } catch (e) {}
-      openQrisModal(amt, `Tambah ${m} mnt — ${p.name}`);
+      openQrisModal(amt, `Tambah ${m} mnt - ${p.name}`);
     };
     $("#x-pause").onclick = async () => {
       try { await api(`/api/sessions/${s.id}/${s.is_paused ? "resume" : "pause"}`, { method: "POST" }); toast(s.is_paused ? "Sesi dilanjutkan" : "Sesi dijeda", "ok"); closeDialog(); }
@@ -257,7 +257,7 @@ window.openPc = async function (id) {
       const disc = +($("#newdisc") || {}).value || 0;
       let amt = 0;
       try { const q = new URLSearchParams({ minutes }); if (tierId) q.set("tier_id", tierId); amt = Math.max(0, ((await api("/api/pricing/quote?" + q)).amount || 0) - disc); } catch (e) {}
-      openQrisModal(amt, `Sewa ${minutes} mnt — ${p.name}`);
+      openQrisModal(amt, `Sewa ${minutes} mnt - ${p.name}`);
     };
     const dstart = $("#dstart");
     if (dstart) {
@@ -322,7 +322,7 @@ async function loadMembersTab() {
           <button class="primary" id="vc-add">Buat Voucher</button>
         </div>
         <table><tbody>${vRes.vouchers.map(v => `<tr>
-          <td><b>${esc(v.kode)}</b> — ${esc(v.nama)}<div class="small muted">${esc(v.jenis)}: ${v.nilai} · Terpakai ${v.terpakai}${v.kuota ? "/"+v.kuota : ""}</div></td>
+          <td><b>${esc(v.kode)}</b> - ${esc(v.nama)}<div class="small muted">${esc(v.jenis)}: ${v.nilai} · Terpakai ${v.terpakai}${v.kuota ? "/"+v.kuota : ""}</div></td>
           <td><button class="danger small" data-vdel="${v.id}">Hapus</button></td>
         </tr>`).join("")}</tbody></table>
         <hr><h3>Aksesori Sesi (Stik / Headset)</h3>
@@ -374,14 +374,19 @@ async function loadOpsTab() {
   </div><div id="ops-body">Memuat...</div>`;
   el.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => { OPS_SUB = b.dataset.sub; loadOpsTab(); });
   const body = $("#ops-body");
-
+  const curSub = OPS_SUB;
+  try {
   if (OPS_SUB === "orders") {
     const [oRes, stRes] = await Promise.all([api("/api/self-orders"), api("/api/settings")]);
+    if (OPS_SUB !== curSub || !body.isConnected) return;
     const st = stRes.settings;
     body.innerHTML = `<h3>Order Mandiri Pelanggan & Verifikasi Notif QRIS</h3>
-      <div class="filters" style="background:var(--panel2);padding:12px;border-radius:10px;border:1px solid var(--line)">
-        <label style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" id="or-auto" style="width:auto" ${st.qris_auto_verify_enabled ? "checked" : ""}> <b>Mode Otomatis Baca Notif QRIS</b> (jika mati: wajib klik ACC / Tolak manual)</label>
-        <div style="flex:1;min-width:200px"><label>Webhook Secret (untuk App Android)</label><input id="or-sec" value="${esc(st.qris_webhook_secret || "")}"></div>
+      <div class="warnbox" style="margin:0 0 12px;border-color:rgba(14,165,233,.35);background:rgba(14,165,233,.08);color:#bae6fd">
+        <b>Alur Kasir:</b> Order masuk (muncul badge pending) &rarr; Kasir cek uang masuk / mutasi QRIS / tunai &rarr; Klik <b>ACC</b> (waktu PS langsung jalan / stok F&amp;B terpotong &amp; struk WA siap dikirim) atau <b>Tolak</b>. Jika Mode Otomatis aktif + App Owner v1.5 menyala, pembayaran QRIS kode unik akan di-ACC otomatis.
+      </div>
+      <div class="filters" style="background:var(--panel2);padding:12px;border-radius:10px;border:1px solid var(--line);align-items:center">
+        <label style="display:flex;gap:8px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-auto" style="width:18px;height:18px;min-height:18px;flex-shrink:0;accent-color:var(--neon-blue)" ${st.qris_auto_verify_enabled ? "checked" : ""}> <span><b>Mode Otomatis Baca Notif QRIS</b> (jika mati: wajib klik ACC / Tolak manual)</span></label>
+        <div style="flex:1;min-width:200px"><label style="margin-top:0">Webhook Secret (untuk App Android)</label><input id="or-sec" value="${esc(st.qris_webhook_secret || "")}"></div>
         <button class="primary" id="or-save">Simpan Mode</button>
       </div>
       <table><thead><tr><th>Kode / Unit</th><th>Detail</th><th class="num">Total (Kode Unik)</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
@@ -390,7 +395,7 @@ async function loadOpsTab() {
           <td>${esc(o.order_type)} ${o.minutes ? o.minutes+"m" : ""} (${esc(o.pay_method)})${o.notif_raw ? `<div class="small muted">Notif: ${esc(o.notif_raw)}</div>` : ""}</td>
           <td class="num"><b>${fmtMoney(o.total_amount)}</b>${o.unique_code ? `<div class="small muted">unik +${o.unique_code}</div>` : ""}</td>
           <td><span class="badge">${esc(o.status)}</span>${o.approved_by ? `<div class="small muted">${esc(o.approved_by)}</div>` : ""}</td>
-          <td>${o.status === "pending" ? `<button class="qris-btn small" data-oqris="${o.total_amount}" data-ocode="${esc(o.order_code)}">QRIS</button> <button class="primary small" data-oacc="${o.id}">ACC</button> <button class="danger small" data-orej="${o.id}">Tolak</button>` : "—"}</td>
+          <td>${o.status === "pending" ? `<button class="qris-btn small" data-oqris="${o.total_amount}" data-ocode="${esc(o.order_code)}">QRIS</button> <button class="primary small" data-oacc="${o.id}">ACC</button> <button class="danger small" data-orej="${o.id}">Tolak</button>` : "-"}</td>
         </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada order mandiri.</td></tr>'}
       </tbody></table>`;
     body.querySelectorAll("[data-oqris]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.oqris, `Order ${b.dataset.ocode}`));
@@ -399,8 +404,12 @@ async function loadOpsTab() {
       toast("Mode verifikasi disimpan", "ok");
     };
     body.querySelectorAll("[data-oacc]").forEach(b => b.onclick = async () => {
-      try { await api(`/api/self-orders/${b.dataset.oacc}/approve`, { method: "POST" }); toast("Order di-ACC!", "ok"); refreshToday(); loadOpsTab(); }
-      catch (e) { toast(e.message, "err"); }
+      try {
+        const res = await api(`/api/self-orders/${b.dataset.oacc}/approve`, { method: "POST" });
+        if (res && res.invoice_url && typeof showInvoiceToast === "function") showInvoiceToast("Order di-ACC!", res.invoice_url);
+        else toast("Order di-ACC!", "ok");
+        refreshToday(); loadOpsTab();
+      } catch (e) { toast(e.message, "err"); }
     });
     body.querySelectorAll("[data-orej]").forEach(b => b.onclick = async () => {
       await api(`/api/self-orders/${b.dataset.orej}/reject`, { method: "POST" }); toast("Order ditolak", "ok"); loadOpsTab();
@@ -423,8 +432,8 @@ async function loadOpsTab() {
         <button class="primary" id="pb-rent">Buat Sewa</button>
       </div>
       <table><thead><tr><th>Penyewa</th><th>Jatuh Tempo</th><th class="num">Biaya</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
-        ${r.rentals.map(x => `<tr><td><b>${esc(x.penyewa_nama)}</b> (${esc(x.penyewa_hp)})</td><td>${localStamp(x.due_at)}</td><td class="num">${fmtMoney(x.total_biaya)}</td><td>${esc(x.status)}</td>
-          <td>${x.status==="berjalan" ? `<button class="primary small" data-pbret="${x.id}">Kembalikan</button>` : "—"}</td></tr>`).join("")}
+        ${r.rentals.length ? r.rentals.map(x => `<tr><td><b>${esc(x.penyewa_nama)}</b> (${esc(x.penyewa_hp)})</td><td>${localStamp(x.due_at)}</td><td class="num">${fmtMoney(x.total_biaya)}</td><td>${esc(x.status)}</td>
+          <td>${x.status==="berjalan" ? `<button class="primary small" data-pbret="${x.id}">Kembalikan</button>` : "-"}</td></tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada sewa playbox.</td></tr>'}
       </tbody></table>`;
     $("#pb-uadd").onclick = async () => { await api("/api/playbox/units", { method: "POST", body: JSON.stringify({ kode: $("#pb-kode").value, nama: $("#pb-nama").value, tarif_hari: +$("#pb-hari").value || 120000 }) }); loadOpsTab(); };
     $("#pb-rent").onclick = async () => { await api("/api/playbox/rentals", { method: "POST", body: JSON.stringify({ playbox_id: +$("#pb-uid").value, penyewa_nama: $("#pb-p").value, penyewa_hp: $("#pb-hp").value, durasi_jam: +$("#pb-jam").value || 24, total_biaya: +$("#pb-biaya").value || 0 }) }); loadOpsTab(); };
@@ -480,8 +489,8 @@ async function loadOpsTab() {
         <button class="primary" id="em-add">Tambah Karyawan</button>
       </div>
       <table><thead><tr><th>Nama / Jabatan</th><th class="num">Gaji Pokok</th><th>Aksi</th></tr></thead><tbody>
-        ${r.employees.map(e => `<tr><td><b>${esc(e.nama)}</b> (${esc(e.jabatan)})</td><td class="num">${fmtMoney(e.gaji_pokok)}</td>
-          <td><button class="small" data-absen="${e.id}">Absen PIN</button> <button class="small" data-kasbon="${e.id}">+ Kasbon</button> <button class="primary small" data-gaji="${e.id}">Proses Gaji</button></td></tr>`).join("")}
+        ${r.employees.length ? r.employees.map(e => `<tr><td><b>${esc(e.nama)}</b> (${esc(e.jabatan)})</td><td class="num">${fmtMoney(e.gaji_pokok)}</td>
+          <td><button class="small" data-absen="${e.id}">Absen PIN</button> <button class="small" data-kasbon="${e.id}">+ Kasbon</button> <button class="primary small" data-gaji="${e.id}">Proses Gaji</button></td></tr>`).join("") : '<tr><td colspan="3" class="muted">Belum ada data karyawan.</td></tr>'}
       </tbody></table>`;
     $("#em-add").onclick = async () => { await api("/api/employees", { method: "POST", body: JSON.stringify({ nama: $("#em-nm").value, pin_code: $("#em-pin").value, gaji_pokok: +$("#em-gj").value || 0 }) }); loadOpsTab(); };
     body.querySelectorAll("[data-absen]").forEach(b => b.onclick = async () => {
@@ -535,23 +544,33 @@ async function loadOpsTab() {
     $("#ad-add").onclick = async () => { await api("/api/ads", { method: "POST", body: JSON.stringify({ title: $("#ad-ti").value, image_url: $("#ad-im").value }) }); toast("Iklan TV ditambahkan", "ok"); loadOpsTab(); };
     body.querySelectorAll("[data-addel]").forEach(b => b.onclick = async () => { await api(`/api/ads/${b.dataset.addel}`, { method: "DELETE" }); loadOpsTab(); });
   }
+  } catch (e) {
+    if (body && body.isConnected) {
+      body.innerHTML = `<div class="err" style="padding:14px;border:1px solid rgba(239,68,68,.4);border-radius:10px;background:rgba(239,68,68,.08)">Gagal memuat data: ${esc(e.message || e)} <button class="small" style="margin-left:8px" id="ops-retry">Coba Lagi</button></div>`;
+      const rb = $("#ops-retry"); if (rb) rb.onclick = () => loadOpsTab();
+    }
+  }
 }
 
-/* ---------- Analisa, Pajak & Tes Stik Tab ---------- */
+/* ---------- Analisa, Pajak, Log Unit & Tes Stik Tab ---------- */
 let AN_SUB = "smart";
 async function loadAnalyticsTab() {
   const el = $("#tab-analytics");
   el.innerHTML = `<div class="subtabs">
     <button class="${AN_SUB==='smart'?'active':''}" data-sub="smart">Analisa Pintar & Audit</button>
+    <button class="${AN_SUB==='logs'?'active':''}" data-sub="logs">Log Unit (Nyala / Mati)</button>
     <button class="${AN_SUB==='tax'?'active':''}" data-sub="tax">Pajak (PBJT & PPh UMKM)</button>
     <button class="${AN_SUB==='finance'?'active':''}" data-sub="finance">Neraca & Laba F&B</button>
     <button class="${AN_SUB==='stik'?'active':''}" data-sub="stik">Tes Stik / Gamepad</button>
   </div><div id="an-body">Memuat...</div>`;
   el.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => { AN_SUB = b.dataset.sub; loadAnalyticsTab(); });
   const body = $("#an-body");
+  const curSub = AN_SUB;
 
+  try {
   if (AN_SUB === "smart") {
     const [sm, au] = await Promise.all([api("/api/analytics/smart"), api("/api/audit?limit=40")]);
+    if (AN_SUB !== curSub || !body.isConnected) return;
     body.innerHTML = `
       <div class="stats">
         <div class="stat"><div class="k">Omzet Bulan Ini</div><div class="v">${fmtMoney(sm.financial.omzet_bulan_ini)}</div></div>
@@ -559,14 +578,50 @@ async function loadAnalyticsTab() {
         <div class="stat"><div class="k">Titik Impas Harian</div><div class="v">${fmtMoney(sm.financial.titik_impas_harian)}</div></div>
         <div class="stat"><div class="k">Stok Menipis (≤5)</div><div class="v">${sm.operational.stok_menipis.length}</div></div>
       </div>
-      <h3>Audit Kecurangan Kasir (Skor Risiko 0–100, Offline Rule Engine)</h3>
+      <h3>Audit Kecurangan Kasir (Skor Risiko 0-100, Offline Rule Engine)</h3>
       <table><thead><tr><th>Kasir / Akun</th><th class="num">Skor Risiko</th><th>Catatan</th></tr></thead><tbody>
         ${sm.fraud_audit.length ? sm.fraud_audit.map(f => `<tr><td><b>${esc(f.actor)}</b></td><td class="num ${f.score>=50?'risk-high':f.score>=20?'risk-med':'risk-low'}">${f.score}/100</td><td class="small muted">${esc(f.notes.join(" · "))}</td></tr>`).join("") : '<tr><td colspan="3" class="muted">Belum ada anomali tercatat.</td></tr>'}
       </tbody></table>
       <hr><h3>Log Audit Terbaru</h3>
-      <table><tbody>${au.logs.map(l => `<tr><td class="small muted">${localStamp(l.created_at)}</td><td><b>${esc(l.actor||"system")}</b></td><td>${esc(l.action)}</td><td class="small">${esc(l.target||"")} ${esc(l.detail||"")}</td></tr>`).join("")}</tbody></table>`;
+      <table><tbody>${au.logs.length ? au.logs.map(l => `<tr><td class="small muted">${localStamp(l.created_at)}</td><td><b>${esc(l.actor||"system")}</b></td><td>${esc(l.action)}</td><td class="small">${esc(l.target||"")} ${esc(l.detail||"")}</td></tr>`).join("") : '<tr><td colspan="4" class="muted">Belum ada aktivitas audit.</td></tr>'}</tbody></table>`;
+  } else if (AN_SUB === "logs") {
+    const r = await api("/api/unit-logs?limit=150");
+    if (AN_SUB !== curSub || !body.isConnected) return;
+    const evLabel = {
+      started: ["Dinyalakan", "available"],
+      ended: ["Dimatikan", "offline"],
+      extended: ["Tambah Waktu", "in_use"],
+      paused: ["Dijeda", ""],
+      resumed: ["Dilanjutkan", "available"],
+      moved: ["Pindah Unit", ""],
+      order_approved: ["Order ACC", "available"],
+      order_rejected: ["Order Tolak", "offline"],
+      member_checkin: ["Member Login", "available"],
+      member_checkout: ["Member Keluar", "offline"],
+    };
+    const logs = r.logs || [];
+    body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <h3 style="margin:0">Log Aktivitas Unit (${logs.length})</h3>
+        <button class="small" id="ul-ref">Muat Ulang</button>
+      </div>
+      <p class="small muted" style="margin-top:0">Mencatat otomatis setiap waktu PS/TV dinyalakan, dimatikan, dijeda, ditambah waktu, atau order di-ACC/ditolak.</p>
+      <table><thead><tr><th>Waktu</th><th>Unit</th><th>Kejadian</th><th>Oleh</th><th>Durasi / Rp</th><th>Detail</th></tr></thead><tbody>
+        ${logs.length ? logs.map(l => {
+          const info = evLabel[l.event] || [l.event, ""];
+          return `<tr>
+            <td class="small muted">${localStamp(l.created_at)}</td>
+            <td><b>${esc(l.pc_name)}</b></td>
+            <td><span class="badge ${info[1]}">${esc(info[0])}</span></td>
+            <td>${esc(l.actor || "system")} <span class="small muted">(${esc(l.source || "-")})</span></td>
+            <td class="num small">${l.duration_minutes ? l.duration_minutes + " mnt" : "-"}${l.amount_rp ? " · " + fmtMoney(l.amount_rp) : ""}</td>
+            <td class="small muted">${esc(l.detail || "-")}</td>
+          </tr>`;
+        }).join("") : '<tr><td colspan="6" class="muted">Belum ada log aktivitas unit. Mulai atau matikan sesi untuk melihat catatan otomatis di sini.</td></tr>'}
+      </tbody></table>`;
+    const rf = $("#ul-ref"); if (rf) rf.onclick = () => loadAnalyticsTab();
   } else if (AN_SUB === "tax") {
     const t = await api("/api/tax/summary");
+    if (AN_SUB !== curSub || !body.isConnected) return;
     body.innerHTML = `<h3>Laporan Pajak Bulanan (${esc(t.periode)})</h3>
       <div class="stats">
         <div class="stat"><div class="k">Omzet Total Bulan Ini</div><div class="v">${fmtMoney(t.omzet_total)}</div></div>
@@ -575,9 +630,19 @@ async function loadAnalyticsTab() {
         <div class="stat"><div class="k">PPh Final UMKM 0,5% (${esc(t.kode_billing_pph)})</div><div class="v">${fmtMoney(t.pph_final_umkm)}</div></div>
       </div>
       <p class="small muted">Omzet kumulatif tahun berjalan: <b>${fmtMoney(t.ytd_omzet)}</b> (Orang pribadi bebas PPh UMKM s.d. Rp 500.000.000/tahun).</p>
-      <a href="${apiBase()}/api/tax/sptpd.csv" target="_blank"><button class="primary">Unduh CSV Rekap SPTPD</button></a>`;
+      <button class="primary" id="tax-csv">Unduh CSV Rekap SPTPD</button>`;
+    const cb = $("#tax-csv");
+    if (cb) cb.onclick = async () => {
+      try {
+        const res = await fetch(apiUrl("/api/tax/sptpd.csv", "GET"), { headers: S.token ? { Authorization: "Bearer " + S.token } : {} });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const blob = await res.blob(), a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = `sptpd-${t.periode}.csv`; a.click();
+      } catch (e) { toast("Gagal unduh CSV: " + e.message, "err"); }
+    };
   } else if (AN_SUB === "finance") {
     const f = await api("/api/finance/summary");
+    if (AN_SUB !== curSub || !body.isConnected) return;
     body.innerHTML = `<h3>Neraca & Laba Rugi (${esc(f.periode)})</h3>
       <div class="stats">
         <div class="stat"><div class="k">Omzet Rental</div><div class="v">${fmtMoney(f.omzet_rental)}</div></div>
@@ -587,7 +652,7 @@ async function loadAnalyticsTab() {
       </div>
       <h3>Laba Penjualan F&B per Produk</h3>
       <table><thead><tr><th>Produk</th><th class="num">Qty</th><th class="num">Omzet</th><th class="num">HPP</th><th class="num">Laba</th></tr></thead><tbody>
-        ${f.fnb_profit.map(p => `<tr><td>${esc(p.nama)}</td><td class="num">${p.qty}</td><td class="num">${fmtMoney(p.omzet)}</td><td class="num">${fmtMoney(p.hpp)}</td><td class="num">${fmtMoney(p.laba)}</td></tr>`).join("")}
+        ${f.fnb_profit.length ? f.fnb_profit.map(p => `<tr><td>${esc(p.nama)}</td><td class="num">${p.qty}</td><td class="num">${fmtMoney(p.omzet)}</td><td class="num">${fmtMoney(p.hpp)}</td><td class="num">${fmtMoney(p.laba)}</td></tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada penjualan F&B bulan ini.</td></tr>'}
       </tbody></table>`;
   } else {
     body.innerHTML = `<h3>Tes Stik / Gamepad (PS4 / PS5 DualSense / Xbox)</h3>
@@ -610,6 +675,12 @@ async function loadAnalyticsTab() {
       gpLoop = requestAnimationFrame(pollGp);
     };
     gpLoop = requestAnimationFrame(pollGp);
+  }
+  } catch (e) {
+    if (body && body.isConnected) {
+      body.innerHTML = `<div class="err" style="padding:14px;border:1px solid rgba(239,68,68,.4);border-radius:10px;background:rgba(239,68,68,.08)">Gagal memuat data: ${esc(e.message || e)} <button class="small" style="margin-left:8px" id="an-retry">Coba Lagi</button></div>`;
+      const rb = $("#an-retry"); if (rb) rb.onclick = () => loadAnalyticsTab();
+    }
   }
 }
 
@@ -659,7 +730,7 @@ window.loadSetup = async function () {
       </div>
       <p class="small muted">Akses dari HP (satu Wi-Fi): <b>${esc(netRes.dashboard_url)}</b> · Billboard: <b>${esc(netRes.billboard_url)}</b></p>
       <hr><h3>Backup Otomatis ke Google Drive Pemilik (OAuth Device Code)</h3>
-      <p class="small muted">Setiap rental menghubungkan akun Google miliknya sendiri lewat <code>google.com/device</code> (scope <code>drive.file</code> — aplikasi hanya bisa melihat folder backup buatannya sendiri).</p>
+      <p class="small muted">Setiap rental menghubungkan akun Google miliknya sendiri lewat <code>google.com/device</code> (scope <code>drive.file</code> - aplikasi hanya bisa melihat folder backup buatannya sendiri).</p>
       <div class="filters">
         <div style="flex:1;min-width:180px"><label>Google OAuth Client ID</label><input id="gd-cid" placeholder="xxx.apps.googleusercontent.com"></div>
         <div style="flex:1;min-width:180px"><label>Google OAuth Client Secret</label><input id="gd-sec" type="password" placeholder="GOCSPX-..."></div>
@@ -729,7 +800,7 @@ window.loadSetup = async function () {
 };
 
 /* =====================================================================
-   MEMBER PORTAL (Vercel / Remote — No Wi-Fi, No Staff Endpoints)
+   MEMBER PORTAL (Vercel / Remote - No Wi-Fi, No Staff Endpoints)
    ===================================================================== */
 let MBR_TAB = "home";
 let MBR_DATA = { me: null, live: null, liveReceivedAt: 0 };
@@ -953,7 +1024,7 @@ function renderMemberBody() {
       <h3 style="margin-top:0">Pesan Waktu Main atau Makanan & Minuman</h3>
       <div class="filters">
         <div style="flex:1;min-width:220px"><label>Pilih Unit / TV</label>
-          <select id="mo-pc">${allUnits.map(u => `<option value="${u.id}" ${selPc && selPc.id === u.id ? "selected" : ""}>${esc(u.name)} — ${u.status === "available" ? "KOSONG" : u.status === "in_use" ? "MAIN (sisa " + fmtClock(u.remaining_seconds || 0) + ")" : u.status}</option>`).join("")}</select>
+          <select id="mo-pc">${allUnits.map(u => `<option value="${u.id}" ${selPc && selPc.id === u.id ? "selected" : ""}>${esc(u.name)} - ${u.status === "available" ? "KOSONG" : u.status === "in_use" ? "MAIN (sisa " + fmtClock(u.remaining_seconds || 0) + ")" : u.status}</option>`).join("")}</select>
         </div>
         <div class="subtabs" style="margin:0;border:none;padding:0;align-self:flex-end">
           <button type="button" id="mo-mode-time" class="${MBR_ORDER_MODE === "time" ? "active" : ""}">Waktu Main</button>
@@ -962,7 +1033,7 @@ function renderMemberBody() {
       </div>
       ${MBR_ORDER_MODE === "time" ? `
         <div class="filters">
-          <div><label>Paket Tarif</label><select id="mo-tier">${tiers.map(t => `<option value="${t.id}" ${selPc && selPc.default_tier_id === t.id ? "selected" : ""}>${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/jam${t.normal_price_per_hour && t.normal_price_per_hour > t.price_per_hour ? ` (normal ${fmtMoney(t.normal_price_per_hour)})` : ""}</option>`).join("")}</select></div>
+          <div><label>Paket Tarif</label><select id="mo-tier">${tiers.map(t => `<option value="${t.id}" ${selPc && selPc.default_tier_id === t.id ? "selected" : ""}>${esc(t.tier_name)} - ${fmtMoney(t.price_per_hour)}/jam${t.normal_price_per_hour && t.normal_price_per_hour > t.price_per_hour ? ` (normal ${fmtMoney(t.normal_price_per_hour)})` : ""}</option>`).join("")}</select></div>
           <div><label>Durasi (menit)</label><input id="mo-min" type="number" min="15" max="1440" value="60" style="width:110px"></div>
           <div><label>Bayar Dengan</label><select id="mo-pay">
             <option value="qris_unik">QRIS (Kode Unik Otomatis)</option>
@@ -996,7 +1067,7 @@ function renderMemberBody() {
                 <option value="saldo">Saldo Member (${fmtMoney(m.saldo)})</option>
                 <option value="tunai">Bayar di Kasir (Tunai)</option>
               </select></div>
-              <button type="button" class="primary" id="mo-submit-fnb">Pesan F&B — ${fmtMoney(cartTotal)}</button>
+              <button type="button" class="primary" id="mo-submit-fnb">Pesan F&B - ${fmtMoney(cartTotal)}</button>
             </div>
           ` : '<div class="small muted">Ketuk menu makanan/minuman di atas untuk menambahkan ke keranjang.</div>'}
         </div>
@@ -1036,7 +1107,7 @@ function renderMemberBody() {
           } else if (r.order.pay_method === "qris_unik") {
             openQrisModal(r.order.total_amount, `Order ${r.order.order_code} (incl. kode unik +${r.order.unique_code})`);
           } else {
-            toast(`Order ${r.order.order_code} dibuat — bayar di kasir.`, "ok", 6000);
+            toast(`Order ${r.order.order_code} dibuat - bayar di kasir.`, "ok", 6000);
           }
           MBR_TAB = "history";
           await loadMemberData(false);
@@ -1082,7 +1153,7 @@ function renderMemberBody() {
           <td>${esc(o.order_type.toUpperCase())} ${o.minutes ? o.minutes + "m" : ""} (${esc(o.pay_method)})</td>
           <td class="num">${fmtMoney(o.total_amount)}${o.unique_code ? `<div class="small muted">unik +${o.unique_code}</div>` : ""}</td>
           <td><span class="badge">${esc(o.status)}</span></td>
-          <td>${o.status === "pending" ? `${o.pay_method === "qris_unik" ? `<button class="qris-btn small" data-mqpay="${o.total_amount}" data-mqc="${esc(o.order_code)}">QRIS</button> ` : ""}<button class="danger small" data-mcan="${o.id}">Batal</button>` : "—"}</td>
+          <td>${o.status === "pending" ? `${o.pay_method === "qris_unik" ? `<button class="qris-btn small" data-mqpay="${o.total_amount}" data-mqc="${esc(o.order_code)}">QRIS</button> ` : ""}<button class="danger small" data-mcan="${o.id}">Batal</button>` : "-"}</td>
         </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada pesanan.</td></tr>'}
       </tbody></table>
       <hr><h3>Mutasi Waktu & Saldo</h3>
@@ -1234,7 +1305,7 @@ window.openMoveUnitModal = async function (fromPc) {
   const d = document.createElement("div");
   d.className = "back";
   d.innerHTML = `<div class="modal" style="max-width:460px" onclick="event.stopPropagation()">
-    <h2>Pindah Unit — ${esc(fromPc.name)}<button class="close" id="mv-c">×</button></h2>
+    <h2>Pindah Unit - ${esc(fromPc.name)}<button class="close" id="mv-c">×</button></h2>
     <label for="mv-to">Pindah ke Unit Kosong</label>
     <select id="mv-to">${avail.map(u => `<option value="${u.id}">${esc(u.name)} (${esc((u.console_model || u.device_type || "ps").toUpperCase())})</option>`).join("")}</select>
     <label style="display:flex;gap:8px;align-items:center;margin:14px 0 6px;color:var(--text);cursor:pointer">
@@ -1378,7 +1449,7 @@ window.loadOwnerTab = async function () {
           <td><span class="role-tag">${esc(u.role)}</span></td>
           <td>${esc(u.branch_id ? (brMap[u.branch_id] || "#" + u.branch_id) : "Pusat")}</td>
           <td><span class="toggle-pill ${u.is_active ? "on" : "off"}">${u.is_active ? "Aktif" : "Nonaktif"}</span></td>
-          <td>${u.id !== S.user.id && !["owner", "admin"].includes(u.role) ? `<button class="small" data-stog="${u.id}" data-sact="${u.is_active ? 0 : 1}">${u.is_active ? "Nonaktifkan" : "Aktifkan"}</button> <button class="small" data-spw="${u.id}">Reset PW</button>` : "—"}</td>
+          <td>${u.id !== S.user.id && !["owner", "admin"].includes(u.role) ? `<button class="small" data-stog="${u.id}" data-sact="${u.is_active ? 0 : 1}">${u.is_active ? "Nonaktifkan" : "Aktifkan"}</button> <button class="small" data-spw="${u.id}">Reset PW</button>` : "-"}</td>
         </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada akun kasir / staf. Isi form di atas lalu klik Buat Akun.</td></tr>'}
       </tbody></table>`;
     $("#sf-add").onclick = async () => {
@@ -1412,7 +1483,7 @@ window.loadOwnerTab = async function () {
       </div>
       <table><thead><tr><th>Kode / Nama</th><th>Alamat & WA</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
         ${r.branches.map(br => `<tr>
-          <td><b>${esc(br.kode)}</b> — ${esc(br.nama)}</td>
+          <td><b>${esc(br.kode)}</b> - ${esc(br.nama)}</td>
           <td class="small muted">${esc(br.alamat || "-")} · ${esc(br.whatsapp || "-")}</td>
           <td><span class="toggle-pill ${br.is_active ? "on" : "off"}">${br.is_active ? "Aktif" : "Tutup"}</span></td>
           <td><button class="small" data-btog="${br.id}" data-bact="${br.is_active ? 0 : 1}">${br.is_active ? "Tutup" : "Buka"}</button> <button class="danger small" data-bdel="${br.id}">Hapus</button></td>
