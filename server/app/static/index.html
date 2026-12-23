@@ -171,7 +171,11 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}
 .tier-row .tag{font-size:11px;color:var(--muted)}
 .muted{color:var(--muted)}.small{font-size:12px}
 .prodgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:10px}
-.prod{background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:12px;cursor:pointer;text-align:left;display:block;width:100%}
+.prod{background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:10px;cursor:pointer;text-align:left;display:flex;flex-direction:column;width:100%;overflow:hidden;min-width:0}
+.prod-thumb{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block;margin-bottom:8px;background:var(--bg);border:1px solid var(--line)}
+.np-thumb{width:40px;height:40px;object-fit:cover;border-radius:7px;border:1px solid var(--line);flex-shrink:0;background:var(--bg);display:block}
+.old-price{color:var(--subtle);text-decoration:line-through;text-decoration-color:rgba(239,68,68,.85);text-decoration-thickness:1.5px;font:500 12.5px var(--font-mono);margin-right:6px}
+.promo-chip{font-size:10px;font-weight:700;letter-spacing:.3px;padding:2px 6px;border-radius:4px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.35);color:#fca5a5}
 .prod:hover{border-color:var(--neon-blue);background:var(--surface3)}
 .prod b{display:block;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .prod .p-meta{color:var(--muted);font-size:12px;font-family:var(--font-mono);display:flex;justify-content:space-between;margin-top:6px}
@@ -235,8 +239,10 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}
 .lp-feat h4{margin:0 0 6px;font-size:14.5px;font-weight:600;color:var(--text)}
 .lp-feat p{margin:0;color:var(--muted);font-size:13px;line-height:1.58}
 .lp-prices{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
-.lp-price-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 22px;display:flex;justify-content:space-between;align-items:baseline;gap:16px}
+.lp-price-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 22px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.lp-price-card .name-wrap{display:flex;flex-direction:column;gap:4px}
 .lp-price-card .name{font-size:15px;font-weight:600;white-space:nowrap}
+.lp-price-card .val-wrap{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .lp-price-card .val{font:700 20px var(--font-mono);color:var(--text);white-space:nowrap}
 .lp-price-card .unit{font-size:12px;color:var(--muted);font-family:var(--font-sans)}
 .lp-cta-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -551,10 +557,20 @@ async function renderLanding() {
           <span class="tm ${!isUse && !isCln ? "ok" : ""}">${esc(label)}</span>
         </div>`;
       }).join("") : '<div class="muted small" style="padding:12px 0">Belum ada unit terdaftar.</div>';
-      if (tGrid) tGrid.innerHTML = (d.tiers || []).length ? d.tiers.map(t => `<div class="lp-price-card">
-        <span class="name">${esc(t.tier_name)}</span>
-        <span class="val">${fmtMoney(t.price_per_hour)} <span class="unit">/ jam</span></span>
-      </div>`).join("") : '<div class="muted small">Tarif belum diatur.</div>';
+      if (tGrid) tGrid.innerHTML = (d.tiers || []).length ? d.tiers.map(t => {
+        const hasPromo = t.normal_price_per_hour && t.normal_price_per_hour > t.price_per_hour;
+        const pct = hasPromo ? Math.round(((t.normal_price_per_hour - t.price_per_hour) / t.normal_price_per_hour) * 100) : 0;
+        return `<div class="lp-price-card">
+          <div class="name-wrap">
+            <span class="name">${esc(t.tier_name)} ${hasPromo ? `<span class="promo-chip">-${pct}%</span>` : ""}</span>
+            ${hasPromo ? `<span class="old-price">${fmtMoney(t.normal_price_per_hour)}</span>` : ""}
+          </div>
+          <div class="val-wrap">
+            <span class="val">${fmtMoney(t.price_per_hour)} <span class="unit">/ jam</span></span>
+            ${hasPromo ? `<span class="small muted">Promo</span>` : ""}
+          </div>
+        </div>`;
+      }).join("") : '<div class="muted small">Tarif belum diatur.</div>';
     } catch (e) {}
   };
   loadLive();
@@ -1537,7 +1553,8 @@ async function loadKasir() {
       <div class="prodgrid" id="prodgrid">${products.length ? products.map(function (p) {
         const habis = p.stok !== null && p.stok <= 0;
         return `<button class="prod ${habis ? "habis" : ""}" data-id="${p.id}" ${habis ? "disabled" : ""}>
-          <b>${esc(p.nama)}</b>
+          ${p.image_url ? `<img class="prod-thumb" src="${esc(p.image_url)}" alt="${esc(p.nama)}" loading="lazy">` : ""}
+          <b title="${esc(p.nama)}">${esc(p.nama)}</b>
           <span class="p-meta"><span>${fmtMoney(p.harga)}</span><span>${p.stok === null ? "" : "stok " + p.stok}</span></span>
         </button>`;
       }).join("") : `<div class="empty" style="grid-column:1/-1;padding:24px 10px">Belum ada produk. ${admin ? "Tambahkan di bawah (Kelola produk)." : "Minta admin menambahkan produk."}</div>`}</div>
@@ -1556,11 +1573,12 @@ async function loadKasir() {
       <label>Keterangan</label><input id="xket" placeholder="mis. belanja galon 2">
       <div class="actions"><button class="primary" id="xgo">Catat pengeluaran</button></div>
       <div id="xlist"></div>
-      ${admin ? `<hr><details><summary class="muted" style="cursor:pointer">Kelola produk (admin)</summary>
+      ${admin ? `<hr><details><summary class="muted" style="cursor:pointer">Kelola produk &amp; foto menu (owner)</summary>
         <div class="filters" style="align-items:flex-end;margin-top:10px">
           <div><label>Nama</label><input id="np-nama" style="width:150px"></div>
           <div><label>Harga</label><input id="np-harga" type="number" min="0" value="5000" style="width:100px"></div>
           <div><label>Stok (kosong = tak dilacak)</label><input id="np-stok" type="number" min="0" placeholder="∞" style="width:110px"></div>
+          <div><label>Foto Menu (auto-compress &lt;1MB)</label><input id="np-img" type="file" accept="image/*" style="width:190px;padding:6px"></div>
           <button class="primary" id="np-go">Tambah produk</button>
         </div>
         <div id="np-list" style="margin-top:10px"></div>
@@ -1595,9 +1613,12 @@ async function loadKasir() {
       const nama = $("#np-nama").value.trim();
       if (!nama) return toast("Isi nama produk", "err");
       const stokRaw = $("#np-stok").value;
+      const imgFile = $("#np-img") && $("#np-img").files && $("#np-img").files[0];
       try {
+        let image_url = null;
+        if (imgFile) image_url = await compressMenuImage(imgFile);
         await api("/api/products", { method: "POST", body: JSON.stringify({
-          nama: nama, harga: +$("#np-harga").value || 0, stok: stokRaw === "" ? null : +stokRaw }) });
+          nama: nama, harga: +$("#np-harga").value || 0, stok: stokRaw === "" ? null : +stokRaw, image_url: image_url }) });
         toast("Produk ditambahkan", "ok"); loadKasir();
       } catch (e) { toast(e.message, "err"); }
     };
@@ -1682,17 +1703,75 @@ function renderPoslist(sales) {
   }).join("")}</tbody></table>` : `<p class="muted small">Belum ada penjualan F&B.</p>`;
 }
 
+async function compressMenuImage(file) {
+  const MAX_DIM = 640;
+  const MAX_BYTES = 900 * 1024;
+  const img = await new Promise(function (resolve, reject) {
+    const u = URL.createObjectURL(file);
+    const el = new Image();
+    el.onload = function () { URL.revokeObjectURL(u); resolve(el); };
+    el.onerror = function () { URL.revokeObjectURL(u); reject(new Error("File bukan gambar yang valid.")); };
+    el.src = u;
+  });
+  let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  if (w > MAX_DIM || h > MAX_DIM) {
+    const scale = Math.min(MAX_DIM / w, MAX_DIM / h);
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+  }
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(img, 0, 0, w, h);
+  let out = c.toDataURL("image/webp", 0.82);
+  if (!out.startsWith("data:image/webp")) out = c.toDataURL("image/jpeg", 0.82);
+  let q = 0.72;
+  while (out.length > MAX_BYTES && q >= 0.32) {
+    out = c.toDataURL("image/jpeg", q);
+    q -= 0.12;
+  }
+  if (out.length > MAX_BYTES) throw new Error("Foto terlalu besar setelah dikompresi (maks 1 MB).");
+  return out;
+}
+
 function renderNpList(products) {
   const box = $("#np-list"); if (!box) return;
   box.innerHTML = products.length ? `<table><tbody>${products.map(function (p) {
-    return `<tr><td><b>${esc(p.nama)}</b>${p.is_active ? "" : ' <span class="badge offline">off</span>'}<div class="muted small">${esc(p.kategori || "")}</div></td>
+    return `<tr><td><div style="display:flex;align-items:center;gap:10px">
+        ${p.image_url ? `<img class="np-thumb" src="${esc(p.image_url)}" alt="">` : `<div class="np-thumb" style="display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--subtle)">no img</div>`}
+        <div><b>${esc(p.nama)}</b>${p.is_active ? "" : ' <span class="badge offline">off</span>'}<div class="muted small">${esc(p.kategori || "")}</div></div>
+      </div></td>
       <td class="num">${fmtMoney(p.harga)}</td>
       <td style="text-align:right;white-space:nowrap">
-        <input class="np-stok" data-id="${p.id}" type="number" min="0" value="${p.stok === null ? "" : p.stok}" placeholder="∞" style="width:70px;display:inline-block">
+        <button type="button" class="small" data-img-up="${p.id}">Foto</button>
+        ${p.image_url ? `<button type="button" class="ghost small" data-img-del="${p.id}">Hapus Foto</button>` : ""}
+        <input class="np-stok" data-id="${p.id}" type="number" min="0" value="${p.stok === null ? "" : p.stok}" placeholder="∞" style="width:66px;display:inline-block">
         <button class="ghost small" data-stok="${p.id}">stok</button>
         ${p.is_active ? `<button class="danger small" data-off="${p.id}">hapus</button>` : `<button class="ghost small" data-on="${p.id}">aktifkan</button>`}
       </td></tr>`;
   }).join("")}</tbody></table>` : "";
+  box.querySelectorAll("[data-img-up]").forEach(function (b) {
+    b.onclick = function () {
+      const inp = document.createElement("input");
+      inp.type = "file"; inp.accept = "image/*";
+      inp.onchange = async function () {
+        const f = inp.files && inp.files[0]; if (!f) return;
+        try {
+          const dataUrl = await compressMenuImage(f);
+          await api("/api/products/" + b.dataset.imgUp + "/image", { method: "POST", body: JSON.stringify({ data_url: dataUrl }) });
+          toast("Foto menu disimpan (" + Math.round(dataUrl.length * 0.75 / 1024) + " KB)", "ok");
+          loadKasir();
+        } catch (e) { toast(e.message, "err"); }
+      };
+      inp.click();
+    };
+  });
+  box.querySelectorAll("[data-img-del]").forEach(function (b) {
+    b.onclick = async function () {
+      try { await api("/api/products/" + b.dataset.imgDel + "/image", { method: "POST", body: JSON.stringify({ data_url: "" }) }); toast("Foto menu dihapus", "ok"); loadKasir(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
   box.querySelectorAll("[data-stok]").forEach(function (b) {
     b.onclick = async function () {
       const input = box.querySelector('.np-stok[data-id="' + b.dataset.stok + '"]');

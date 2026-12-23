@@ -962,7 +962,7 @@ function renderMemberBody() {
       </div>
       ${MBR_ORDER_MODE === "time" ? `
         <div class="filters">
-          <div><label>Paket Tarif</label><select id="mo-tier">${tiers.map(t => `<option value="${t.id}" ${selPc && selPc.default_tier_id === t.id ? "selected" : ""}>${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/jam</option>`).join("")}</select></div>
+          <div><label>Paket Tarif</label><select id="mo-tier">${tiers.map(t => `<option value="${t.id}" ${selPc && selPc.default_tier_id === t.id ? "selected" : ""}>${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/jam${t.normal_price_per_hour && t.normal_price_per_hour > t.price_per_hour ? ` (normal ${fmtMoney(t.normal_price_per_hour)})` : ""}</option>`).join("")}</select></div>
           <div><label>Durasi (menit)</label><input id="mo-min" type="number" min="15" max="1440" value="60" style="width:110px"></div>
           <div><label>Bayar Dengan</label><select id="mo-pay">
             <option value="qris_unik">QRIS (Kode Unik Otomatis)</option>
@@ -982,7 +982,8 @@ function renderMemberBody() {
       ` : `
         <div class="prodgrid">${products.length ? products.map(pr => `
           <button type="button" class="prod ${!pr.available ? "habis" : ""}" data-mprod="${pr.id}" ${!pr.available ? "disabled" : ""}>
-            <b>${esc(pr.nama)}</b>
+            ${pr.image_url ? `<img class="prod-thumb" src="${esc(pr.image_url)}" alt="${esc(pr.nama)}" loading="lazy">` : ""}
+            <b title="${esc(pr.nama)}">${esc(pr.nama)}</b>
             <span class="p-meta"><span>${fmtMoney(pr.harga)}</span><span>${pr.stok === null ? "" : "stok " + pr.stok}</span></span>
           </button>`).join("") : '<div class="empty">Menu F&B belum tersedia.</div>'}
         </div>
