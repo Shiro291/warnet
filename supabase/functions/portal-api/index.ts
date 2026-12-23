@@ -1,1669 +1,984 @@
-// Supabase Edge Function: portal-api
-// Full cloud backend for Premium Gaming (Member Portal, Unified RBAC Auth,
-// Cashier QR Lookup, POS, Shifts, Owner Studio, Per-Cashier Report, Branches,
-// Branding/QRIS EMVCo, Fonnte WhatsApp, and Master Developer Panel).
+// Supabase Edge Function: portal-api (v5 - promo strikethrough prices + compressed F&B photo upload)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const CORS_HEADERS: Record<string, string> = {
+const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
 };
-
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
-const SENSITIVE_SETTING_KEYS = new Set(["fonnte_token", "telegram_bot_token", "qris_webhook_secret"]);
+const SENSITIVE_KEYS = new Set(["fonnte_token", "telegram_bot_token", "qris_webhook_secret"]);
 const PBKDF2_ITERS = 120_000;
-const DEFAULT_QRIS_STATIC =
-  "00020101021126610016ID.CO.SHOPEE.WWW01189360091800245327800208245327800303UMI51440014ID.CO.QRIS.WWW0215ID10266707592280303UMI5204581653033605802ID5914Premium Gaming6013JAKARTA PUSAT61051061062070703A01630446A4";
-
-// ---------- helpers ----------
+const MAX_IMAGE_LEN = 1_048_576; // strictly <= 1 MB base64 data URL
+const DEFAULT_QRIS = "00020101021126610016ID.CO.SHOPEE.WWW01189360091800245327800208245327800303UMI51440014ID.CO.QRIS.WWW0215ID10266707592280303UMI5204581653033605802ID5914Premium Gaming6013JAKARTA PUSAT61051061062070703A01630446A4";
+const PUB_DEFAULT = "https://premiumgaming.vercel.app";
 const enc = new TextEncoder();
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
-  });
-}
-
-function err(status: number, code: string, detail: string): Response {
-  return json({ code, detail }, status);
-}
-
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function fromHex(hex: string): Uint8Array {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
-function b64urlEncode(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function b64urlDecode(s: string): Uint8Array {
-  const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
-  const raw = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out;
-}
-
-function timingSafeEq(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-function randHex(byteLen: number): string {
-  const b = new Uint8Array(byteLen);
-  crypto.getRandomValues(b);
-  return toHex(b);
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
-function computePrice(pricePerHour: number, minutes: number): number {
-  if (minutes <= 0 || pricePerHour <= 0) return 0;
-  return Math.round(((pricePerHour * minutes) / 60) / 100) * 100;
-}
-
-function normalizeWhatsapp(raw?: string | null): string | null {
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
+const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
+const toHex = (b: Uint8Array) => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
+const fromHex = (h: string) => Uint8Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.slice(i * 2, i * 2 + 2), 16));
+const b64uEnc = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
+const tsEq = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return toHex(b); };
+const nowIso = () => new Date().toISOString();
+const computePrice = (pph: number, m: number) => (m <= 0 || pph <= 0 ? 0 : Math.round(((pph * m) / 60) / 100) * 100);
+const parsePosInt = (v: unknown, min: number, max: number): number | null => {
+  const n = Number(v); return Number.isFinite(n) && Number.isInteger(n) && n >= min && n <= max ? n : null;
+};
+const isValidImageUrl = (v: string): boolean => {
+  if (!v) return true;
+  if (v.length > MAX_IMAGE_LEN) return false;
+  return /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/.test(v) || /^https?:\/\//i.test(v);
+};
+const detectConsole = (name: string, deviceType = "ps"): string => {
+  const s = `${name}`.toLowerCase();
+  if (s.includes("ps5") || s.includes("ps 5") || s.includes("playstation 5")) return "ps5";
+  if (s.includes("ps4") || s.includes("ps 4") || s.includes("playstation 4")) return "ps4";
+  if (s.includes("ps3") || s.includes("ps 3") || s.includes("playstation 3")) return "ps3";
+  if (deviceType === "pc") return "pc";
+  return s.includes("vip") ? "ps5" : "ps4";
+};
+const normWa = (raw?: string | null) => {
   if (!raw) return null;
-  let digits = raw.replace(/\D+/g, "");
-  if (digits.startsWith("00")) digits = digits.slice(2);
-  if (digits.startsWith("08")) digits = "62" + digits.slice(1);
-  else if (digits.startsWith("8") && digits.length >= 9) digits = "62" + digits;
-  if (!digits.startsWith("628") || digits.length < 10 || digits.length > 15) return null;
-  return digits;
-}
+  let d = raw.replace(/\D+/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.startsWith("08")) d = "62" + d.slice(1);
+  else if (d.startsWith("8") && d.length >= 9) d = "62" + d;
+  return d.startsWith("628") && d.length >= 10 && d.length <= 15 ? d : null;
+};
 
-// ---------- EMVCo QRIS dynamic converter ----------
-function crc16Ccitt(payload: string): string {
-  let crc = 0xffff;
+function crc16(payload: string): string {
+  let c = 0xffff;
   for (let i = 0; i < payload.length; i++) {
-    crc ^= payload.charCodeAt(i) << 8;
-    for (let j = 0; j < 8; j++) {
-      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-    }
+    c ^= payload.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff;
   }
-  return crc.toString(16).toUpperCase().padStart(4, "0");
+  return c.toString(16).toUpperCase().padStart(4, "0");
 }
-
-function buildDynamicQris(staticPayload: string, amount?: number): string {
-  const clean = (staticPayload || DEFAULT_QRIS_STATIC).trim();
+function dynamicQris(staticPayload: string, amount?: number): string {
+  const clean = (staticPayload || DEFAULT_QRIS).trim();
   if (!amount || amount <= 0) return clean;
-  const idx = clean.indexOf("6304");
-  const body = idx >= 0 ? clean.slice(0, idx) : clean;
+  const idx = clean.indexOf("6304"), body = idx >= 0 ? clean.slice(0, idx) : clean;
   const tags: Array<[string, string]> = [];
-  let i = 0;
-  while (i + 4 <= body.length) {
-    const id = body.slice(i, i + 2);
-    const len = parseInt(body.slice(i + 2, i + 4), 10);
+  for (let i = 0; i + 4 <= body.length;) {
+    const id = body.slice(i, i + 2), len = parseInt(body.slice(i + 2, i + 4), 10);
     if (isNaN(len) || i + 4 + len > body.length) break;
-    const val = body.slice(i + 4, i + 4 + len);
-    i += 4 + len;
+    const val = body.slice(i + 4, i + 4 + len); i += 4 + len;
     if (id === "01") tags.push([id, "12"]);
-    else if (id === "54" || id === "63") continue;
-    else tags.push([id, val]);
+    else if (id !== "54" && id !== "63") tags.push([id, val]);
   }
-  const amtStr = String(Math.round(amount));
-  const out: string[] = [];
-  let inserted = false;
+  const amt = String(Math.round(amount)), out: string[] = [];
+  let ins = false;
   for (const [k, v] of tags) {
-    if (!inserted && parseInt(k, 10) > 54) {
-      out.push(`54${String(amtStr.length).padStart(2, "0")}${amtStr}`);
-      inserted = true;
-    }
+    if (!ins && parseInt(k, 10) > 54) { out.push(`54${String(amt.length).padStart(2, "0")}${amt}`); ins = true; }
     out.push(`${k}${String(v.length).padStart(2, "0")}${v}`);
   }
-  if (!inserted) out.push(`54${String(amtStr.length).padStart(2, "0")}${amtStr}`);
-  const withoutCrc = out.join("") + "6304";
-  return withoutCrc + crc16Ccitt(withoutCrc);
+  if (!ins) out.push(`54${String(amt.length).padStart(2, "0")}${amt}`);
+  const raw = out.join("") + "6304";
+  return raw + crc16(raw);
 }
 
-// ---------- Password hashing (compatible with Python FastAPI pbkdf2_sha256) ----------
-async function hashPassword(password: string): Promise<string> {
-  const salt = new Uint8Array(16);
-  crypto.getRandomValues(salt);
-  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: PBKDF2_ITERS, hash: "SHA-256" },
-    key,
-    256,
-  );
+async function hashPw(pw: string): Promise<string> {
+  const salt = new Uint8Array(16); crypto.getRandomValues(salt);
+  const k = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: PBKDF2_ITERS, hash: "SHA-256" }, k, 256);
   return `pbkdf2_sha256$${PBKDF2_ITERS}$${toHex(salt)}$${toHex(new Uint8Array(bits))}`;
 }
-
-async function verifyPassword(password: string, stored?: string | null): Promise<boolean> {
+async function verifyPw(pw: string, stored?: string | null): Promise<boolean> {
   if (!stored) return false;
-  const parts = stored.split("$");
-  if (parts.length !== 4 || parts[0] !== "pbkdf2_sha256") return false;
-  const iters = parseInt(parts[1], 10);
-  if (!iters || iters < 1000) return false;
-  const salt = fromHex(parts[2]);
-  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: iters, hash: "SHA-256" },
-    key,
-    256,
-  );
-  return timingSafeEq(toHex(new Uint8Array(bits)), parts[3]);
+  const p = stored.split("$"); if (p.length !== 4 || p[0] !== "pbkdf2_sha256") return false;
+  const it = parseInt(p[1], 10); if (!it || it < 1000) return false;
+  const k = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: fromHex(p[2]), iterations: it, hash: "SHA-256" }, k, 256);
+  return tsEq(toHex(new Uint8Array(bits)), p[3]);
 }
 
-// ---------- JWT secret stored privately in app_settings (RLS locked) ----------
-let cachedJwtSecret: string | null = null;
-async function getJwtSecret(): Promise<string> {
-  const envSec = Deno.env.get("PORTAL_JWT_SECRET");
-  if (envSec) return envSec;
-  if (cachedJwtSecret) return cachedJwtSecret;
+let cachedSec: string | null = null;
+async function jwtSecret(): Promise<string> {
+  const e = Deno.env.get("PORTAL_JWT_SECRET"); if (e) return e;
+  if (cachedSec) return cachedSec;
   const { data } = await db.from("app_settings").select("value_json").eq("key", "portal_jwt_secret").maybeSingle();
-  if (data?.value_json) {
-    try {
-      cachedJwtSecret = JSON.parse(data.value_json);
-      if (cachedJwtSecret) return cachedJwtSecret;
-    } catch { /* regenerate */ }
-  }
-  const gen = randHex(32);
-  await db.from("app_settings").upsert({ key: "portal_jwt_secret", value_json: JSON.stringify(gen), updated_at: nowIso() });
-  cachedJwtSecret = gen;
-  return gen;
+  if (data?.value_json) { try { cachedSec = JSON.parse(data.value_json); if (cachedSec) return cachedSec; } catch { /* noop */ } }
+  const g = randHex(32);
+  await db.from("app_settings").upsert({ key: "portal_jwt_secret", value_json: JSON.stringify(g), updated_at: nowIso() });
+  return (cachedSec = g);
 }
-
-async function signJwt(user: Record<string, unknown>): Promise<string> {
-  const secret = await getJwtSecret();
-  const now = Math.floor(Date.now() / 1000);
-  const header = b64urlEncode(enc.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
-  const payload = b64urlEncode(enc.encode(JSON.stringify({
-    sub: String(user.id),
-    username: user.username,
-    role: user.role,
-    iat: now,
-    exp: now + 60 * 60 * 12,
-    iss: "premium-gaming-supabase",
-  })));
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${header}.${payload}`)));
-  return `${header}.${payload}.${b64urlEncode(sig)}`;
+async function signJwt(u: Record<string, unknown>) {
+  const sec = await jwtSecret(), now = Math.floor(Date.now() / 1000);
+  const h = b64uEnc(enc.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const p = b64uEnc(enc.encode(JSON.stringify({ sub: String(u.id), username: u.username, role: u.role, iat: now, exp: now + 43200, iss: "premium-gaming-supabase" })));
+  const k = await crypto.subtle.importKey("raw", enc.encode(sec), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(`${h}.${p}`)));
+  return `${h}.${p}.${b64uEnc(sig)}`;
 }
-
-async function verifyJwt(token: string): Promise<Record<string, unknown> | null> {
+async function verifyJwt(tok: string): Promise<Record<string, unknown> | null> {
   try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const secret = await getJwtSecret();
-    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-    const ok = await crypto.subtle.verify("HMAC", key, b64urlDecode(parts[2]), enc.encode(`${parts[0]}.${parts[1]}`));
-    if (!ok) return null;
-    const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1])));
-    if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
-    return payload;
-  } catch {
-    return null;
-  }
+    const p = tok.split("."); if (p.length !== 3) return null;
+    const k = await crypto.subtle.importKey("raw", enc.encode(await jwtSecret()), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("HMAC", k, b64uDec(p[2]), enc.encode(`${p[0]}.${p[1]}`)))) return null;
+    const pl = JSON.parse(new TextDecoder().decode(b64uDec(p[1])));
+    return pl.exp && pl.exp >= Math.floor(Date.now() / 1000) ? pl : null;
+  } catch { return null; }
 }
 
-// ---------- settings & Fonnte WA ----------
-async function getSetting(key: string, fallback: unknown = null): Promise<unknown> {
-  const { data } = await db.from("app_settings").select("value_json").eq("key", key).maybeSingle();
-  if (!data?.value_json) return fallback;
-  try { return JSON.parse(data.value_json); } catch { return fallback; }
-}
+const getSet = async (k: string, fb: unknown = null) => {
+  const { data } = await db.from("app_settings").select("value_json").eq("key", k).maybeSingle();
+  if (!data?.value_json) return fb;
+  try { return JSON.parse(data.value_json); } catch { return fb; }
+};
+const setSet = (k: string, v: unknown) => db.from("app_settings").upsert({ key: k, value_json: JSON.stringify(v), updated_at: nowIso() });
 
-async function setSetting(key: string, value: unknown): Promise<void> {
-  await db.from("app_settings").upsert({ key, value_json: JSON.stringify(value), updated_at: nowIso() });
-}
-
-async function sendFonnte(target: string, message: string, force = false): Promise<Record<string, unknown>> {
-  const wa = normalizeWhatsapp(target);
-  if (!wa) return { ok: false, skipped: true, reason: "invalid_whatsapp" };
-  const enabled = Boolean(await getSetting("fonnte_enabled", false));
-  const token = String((await getSetting("fonnte_token", "")) || "").trim();
-  if (!token) return { ok: false, skipped: true, reason: "fonnte_token_empty" };
-  if (!enabled && !force) return { ok: false, skipped: true, reason: "fonnte_disabled" };
+async function sendFonnte(target: string, message: string, force = false) {
+  const wa = normWa(target); if (!wa) return { ok: false, skipped: true, reason: "invalid_whatsapp" };
+  const en = Boolean(await getSet("fonnte_enabled", false)), tok = String((await getSet("fonnte_token", "")) || "").trim();
+  if (!tok) return { ok: false, skipped: true, reason: "fonnte_token_empty" };
+  if (!en && !force) return { ok: false, skipped: true, reason: "fonnte_disabled" };
   try {
-    const res = await fetch("https://api.fonnte.com/send", {
-      method: "POST",
-      headers: { Authorization: token, "Content-Type": "application/json" },
-      body: JSON.stringify({ target: wa, message, countryCode: "62" }),
-    });
-    const body = await res.json().catch(() => ({}));
-    return { ok: res.ok && body.status !== false, status: res.status, response: body };
-  } catch (e) {
-    return { ok: false, reason: String(e) };
-  }
+    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message, countryCode: "62" }) });
+    const b = await r.json().catch(() => ({}));
+    return { ok: r.ok && b.status !== false, status: r.status, response: b };
+  } catch (e) { return { ok: false, reason: String(e) }; }
 }
 
-// ---------- auth & serializers ----------
-function userDict(u: Record<string, unknown>) {
+const uDict = (u: Record<string, unknown>) => ({
+  id: u.id, username: u.username, full_name: u.full_name, role: u.role, whatsapp: u.whatsapp,
+  owner_id: u.owner_id, branch_id: u.branch_id, member_id: u.member_id, brand_name: u.brand_name,
+  brand_logo_url: u.brand_logo_url, is_active: u.is_active, last_login_at: u.last_login_at,
+});
+const mDict = (m: Record<string, unknown>) => ({
+  id: m.id, kode: m.kode, nama: m.nama, hp: m.hp, email: m.email, saldo: m.saldo, poin: m.poin,
+  stamp: m.stamp, tier: m.tier, discount_pct: m.discount_pct, saved_minutes: m.saved_minutes,
+  saved_minutes_expires_at: m.saved_minutes_expires_at, is_active: m.is_active,
+  qr_svg_url: `/api/public/qr?text=${encodeURIComponent(String(m.kode))}`,
+});
+const pcDict = (p: Record<string, unknown>) => {
+  const now = Date.now(), exp = p.session_expires_at ? new Date(String(p.session_expires_at)).getTime() : 0;
+  const active = p.status === "in_use" && (Boolean(p.is_open_billing) || exp > now);
+  const rem = active && !p.is_open_billing ? Math.max(0, Math.floor((exp - now) / 1000)) : 0;
+  const cln = p.cleaning_until ? new Date(String(p.cleaning_until)).getTime() : 0;
+  const cModel = String(p.console_model || detectConsole(String(p.name || ""), String(p.device_type || "ps")));
   return {
-    id: u.id,
-    username: u.username,
-    full_name: u.full_name,
-    role: u.role,
-    whatsapp: u.whatsapp,
-    owner_id: u.owner_id,
-    branch_id: u.branch_id,
-    member_id: u.member_id,
-    brand_name: u.brand_name,
-    brand_logo_url: u.brand_logo_url,
-    is_active: u.is_active,
-    last_login_at: u.last_login_at,
-  };
-}
-
-function memberDict(m: Record<string, unknown>) {
-  return {
-    id: m.id,
-    kode: m.kode,
-    nama: m.nama,
-    hp: m.hp,
-    email: m.email,
-    saldo: m.saldo,
-    poin: m.poin,
-    stamp: m.stamp,
-    tier: m.tier,
-    discount_pct: m.discount_pct,
-    saved_minutes: m.saved_minutes,
-    saved_minutes_expires_at: m.saved_minutes_expires_at,
-    is_active: m.is_active,
-    qr_svg_url: `/api/public/qr?text=${encodeURIComponent(String(m.kode))}`,
-  };
-}
-
-function pcToDict(p: Record<string, unknown>) {
-  const nowMs = Date.now();
-  const expMs = p.session_expires_at ? new Date(String(p.session_expires_at)).getTime() : 0;
-  const active = p.status === "in_use" && (p.is_open_billing || expMs > nowMs);
-  const remSec = active && !p.is_open_billing ? Math.max(0, Math.floor((expMs - nowMs) / 1000)) : 0;
-  const cleanMs = p.cleaning_until ? new Date(String(p.cleaning_until)).getTime() : 0;
-  return {
-    id: p.id,
-    identity: p.identity,
-    name: p.name,
-    device_type: p.device_type,
-    branch_id: p.branch_id,
-    kategori: p.kategori,
-    default_tier_id: p.default_tier_id,
-    status: active ? "in_use" : "available",
-    online: true,
-    is_cleaning: cleanMs > nowMs,
-    remaining_seconds: remSec,
-    is_hidden: p.is_hidden,
-    tv_token: p.tv_token,
-    plug_url: p.plug_url,
+    id: p.id, identity: p.identity, name: p.name, device_type: p.device_type,
+    console_model: cModel, console_detect_mode: String(p.console_detect_mode || "auto"),
+    branch_id: p.branch_id, kategori: p.kategori, default_tier_id: p.default_tier_id,
+    status: active ? "in_use" : "available", online: true, is_cleaning: cln > now,
+    remaining_seconds: rem, is_hidden: p.is_hidden, tv_token: p.tv_token, plug_url: p.plug_url,
     session: active ? {
-      id: p.id,
-      pc_id: p.id,
-      tier: p.active_tier || "Standard",
-      tier_id: p.default_tier_id,
-      started_at: p.session_started_at,
-      expires_at: p.session_expires_at,
-      remaining_seconds: remSec,
-      total_minutes: p.session_minutes || 0,
-      minutes_purchased: p.session_minutes || 0,
-      minutes_added: 0,
-      total_paid: p.session_total_paid || 0,
-      cashier: p.session_cashier,
-      member_id: p.session_member_id || null,
-      member_name: p.session_member_name || null,
-      is_open_billing: Boolean(p.is_open_billing),
-      is_paused: Boolean(p.is_paused),
+      id: p.id, pc_id: p.id, tier: p.active_tier || cModel.toUpperCase(), tier_id: p.default_tier_id,
+      started_at: p.session_started_at, expires_at: p.session_expires_at, remaining_seconds: rem,
+      total_minutes: p.session_minutes || 0, minutes_purchased: p.session_minutes || 0, minutes_added: 0,
+      total_paid: p.session_total_paid || 0, cashier: p.session_cashier,
+      member_id: p.session_member_id || null, member_name: p.session_member_name || null,
+      is_open_billing: Boolean(p.is_open_billing), is_paused: Boolean(p.is_paused),
     } : null,
   };
+};
+async function findTierForConsole(model: string) {
+  const { data } = await db.from("pricing").select("*").ilike("tier_name", model.toUpperCase()).eq("is_active", true).maybeSingle();
+  return data || null;
 }
-
-async function getBranding(): Promise<Record<string, unknown>> {
-  const { data: b } = await db.from("app_branding").select("*").eq("id", 1).maybeSingle();
-  const { data: branches } = await db.from("branches").select("*").eq("is_active", true).order("id");
+async function getBrand() {
+  const [{ data: b }, { data: branches }] = await Promise.all([
+    db.from("app_branding").select("*").eq("id", 1).maybeSingle(),
+    db.from("branches").select("*").eq("is_active", true).order("id"),
+  ]);
   return {
-    cafe_name: b?.cafe_name || "Premium Gaming",
-    tagline: b?.tagline || "PS Rental",
-    cafe_address: b?.cafe_address || "",
-    cafe_phone: b?.cafe_phone || "",
-    logo_url: b?.logo_url || "/static/logo.png",
-    primary_color: b?.primary_color || "#00d4ff",
-    accent_color: b?.accent_color || "#ff1fb3",
-    qris_merchant_name: b?.qris_merchant_name || "PREMIUM GAMING - GAME",
-    qris_nmid: b?.qris_nmid || "ID1026670759228",
-    qris_static_payload: b?.qris_static_payload || DEFAULT_QRIS_STATIC,
-    running_text: b?.running_text || "",
-    public_url: b?.public_url || "https://premiumgaming.vercel.app",
-    branches: branches || [],
+    cafe_name: b?.cafe_name || "Premium Gaming", tagline: b?.tagline || "PS Rental",
+    cafe_address: b?.cafe_address || "", cafe_phone: b?.cafe_phone || "",
+    logo_url: b?.logo_url || "/static/logo.png", primary_color: b?.primary_color || "#0ea5e9",
+    accent_color: b?.accent_color || "#ec4899", qris_merchant_name: b?.qris_merchant_name || "PREMIUM GAMING - GAME",
+    qris_nmid: b?.qris_nmid || "ID1026670759228", qris_static_payload: b?.qris_static_payload || DEFAULT_QRIS,
+    running_text: b?.running_text || "", public_url: b?.public_url || PUB_DEFAULT, branches: branches || [],
   };
 }
-
-async function getCurrentUser(req: Request): Promise<Record<string, unknown> | null> {
-  const auth = req.headers.get("authorization") || "";
-  if (!auth.toLowerCase().startsWith("bearer ")) return null;
-  const payload = await verifyJwt(auth.slice(7).trim());
-  if (!payload?.sub) return null;
-  const { data: user } = await db.from("users").select("*").eq("id", Number(payload.sub)).maybeSingle();
-  if (!user || !user.is_active) return null;
-  if (user.owner_id) {
-    const { data: owner } = await db.from("users").select("is_active").eq("id", user.owner_id).maybeSingle();
-    if (owner && !owner.is_active) return null;
+const invoiceUrl = (pubUrl: string, tok: string) => `${pubUrl.replace(/\/+$/, "")}/invoice/${tok}`;
+async function curUser(req: Request) {
+  const a = req.headers.get("authorization") || "";
+  if (!a.toLowerCase().startsWith("bearer ")) return null;
+  const pl = await verifyJwt(a.slice(7).trim()); if (!pl?.sub) return null;
+  const { data: u } = await db.from("users").select("*").eq("id", Number(pl.sub)).maybeSingle();
+  if (!u || !u.is_active) return null;
+  if (u.owner_id) {
+    const { data: o } = await db.from("users").select("is_active").eq("id", u.owner_id).maybeSingle();
+    if (o && !o.is_active) return null;
   }
-  return user;
-}
-
-async function requireRole(req: Request, allowed: "any" | "member" | "staff" | "owner" | "developer"): Promise<Record<string, unknown> | Response> {
-  const u = await getCurrentUser(req);
-  if (!u) return err(401, "unauthorized", "Sesi berakhir - silakan masuk kembali.");
-  const r = String(u.role);
-  if (allowed === "member" && r !== "member") return err(403, "forbidden", "Khusus akun member.");
-  if (allowed === "staff" && !STAFF_ROLES.has(r)) return err(403, "forbidden", "Akses ditolak untuk akun member.");
-  if (allowed === "owner" && !OWNER_ROLES.has(r)) return err(403, "forbidden", "Khusus pemilik (owner) / admin.");
-  if (allowed === "developer" && r !== "developer") return err(403, "forbidden", "Khusus akun master developer.");
   return u;
 }
-
-async function readBody(req: Request): Promise<Record<string, unknown>> {
-  try { return await req.json(); } catch { return {}; }
+async function reqRole(req: Request, role: "any" | "member" | "staff" | "owner" | "developer") {
+  const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir - silakan masuk kembali.");
+  const r = String(u.role);
+  if (role === "member" && r !== "member") return err(403, "forbidden", "Khusus akun member.");
+  if (role === "staff" && !STAFF_ROLES.has(r)) return err(403, "forbidden", "Akses ditolak untuk akun member.");
+  if (role === "owner" && !OWNER_ROLES.has(r)) return err(403, "forbidden", "Khusus pemilik (owner) / admin.");
+  if (role === "developer" && r !== "developer") return err(403, "forbidden", "Khusus akun master developer.");
+  return u;
 }
-
-function getPath(url: URL): string {
-  // Normalize /functions/v1/portal-api/api/... -> /api/...
-  let p = url.pathname;
+const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
+const getPath = (u: URL) => {
+  let p = u.pathname;
   const idx = p.indexOf("/api/");
-  if (idx >= 0) p = p.slice(idx);
-  else if (p.endsWith("/api")) p = "/api";
-  else {
-    const stripped = p.replace(/^\/functions\/v1\/portal-api/, "").replace(/^\/portal-api/, "");
-    p = stripped || "/";
-  }
+  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/portal-api/, "").replace(/^\/portal-api/, "") || "/";
   return p.length > 1 ? p.replace(/\/+$/, "") : p;
+};
+async function todaySum() {
+  const s = new Date(); s.setUTCHours(0, 0, 0, 0);
+  const [{ data: txs }, { data: sales }] = await Promise.all([
+    db.from("transactions").select("amount_paid,duration_minutes,is_void").gte("sold_at", s.toISOString()),
+    db.from("pos_sales").select("total").gte("sold_at", s.toISOString()),
+  ]);
+  const v = (txs || []).filter((t) => !t.is_void);
+  const sewa = v.reduce((a, t) => a + (t.amount_paid || 0), 0);
+  const fnb = (sales || []).reduce((a, x) => a + (x.total || 0), 0);
+  return { total_amount: sewa + fnb, transaction_count: v.length + (sales || []).length, session_count: v.length, minutes_sold: v.reduce((a, t) => a + (t.duration_minutes || 0), 0), fnb_amount: fnb, fnb_count: (sales || []).length };
 }
 
-async function getTodaySummary() {
-  const start = new Date();
-  start.setUTCHours(0, 0, 0, 0);
-  const { data: txs } = await db.from("transactions").select("amount_paid,duration_minutes,is_void").gte("sold_at", start.toISOString());
-  const { data: sales } = await db.from("pos_sales").select("total").gte("sold_at", start.toISOString());
-  const validTxs = (txs || []).filter((t) => !t.is_void);
-  const sewaTotal = validTxs.reduce((a, t) => a + (t.amount_paid || 0), 0);
-  const fnbTotal = (sales || []).reduce((a, s) => a + (s.total || 0), 0);
-  return {
-    total_amount: sewaTotal + fnbTotal,
-    transaction_count: validTxs.length + (sales || []).length,
-    session_count: validTxs.length,
-    minutes_sold: validTxs.reduce((a, t) => a + (t.duration_minutes || 0), 0),
-    fnb_amount: fnbTotal,
-    fnb_count: (sales || []).length,
-  };
-}
-
-// ---------- main handler ----------
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
-  const url = new URL(req.url);
-  const path = getPath(url);
-  const method = req.method;
-
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    // Health
     if (path === "/api/health" && method === "GET") {
       const { count } = await db.from("pcs").select("*", { count: "exact", head: true });
-      return json({ status: "ok", backend: "supabase", version: "cloud-1.0", server_time: nowIso(), pcs_total: count || 0 });
+      return json({ status: "ok", backend: "supabase", version: "cloud-1.5-qris-nonce-fnb", server_time: nowIso(), pcs_total: count || 0 });
     }
-
-    // Public branding
     if (path === "/api/platform/branding" && method === "GET") {
-      const b = await getBranding();
-      const { qris_static_payload: _omit, ...pub } = b;
+      const { qris_static_payload: _, ...pub } = await getBrand();
       return json(pub);
     }
 
-    // Public QR SVG & Dynamic EMVCo QRIS
-    if (path === "/api/public/qr" && method === "GET") {
-      const text = (url.searchParams.get("text") || "").slice(0, 512);
-      if (!text) return err(422, "empty_text", "Missing text parameter");
-      const svg = await QRCode.toString(text, { type: "svg", margin: 2, width: 256 });
-      return new Response(svg, { headers: { ...CORS_HEADERS, "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } });
-    }
-    if (path === "/api/public/qris-payload" && method === "GET") {
-      const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0)));
-      const b = await getBranding();
-      const payload = buildDynamicQris(String(b.qris_static_payload || DEFAULT_QRIS_STATIC), amt > 0 ? amt : undefined);
-      return json({ merchant_name: b.qris_merchant_name, nmid: b.qris_nmid, amount: amt, is_dynamic: amt > 0, payload });
-    }
-    if (path === "/api/public/qris-svg" && method === "GET") {
-      const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0)));
-      const b = await getBranding();
-      const payload = buildDynamicQris(String(b.qris_static_payload || DEFAULT_QRIS_STATIC), amt > 0 ? amt : undefined);
-      const svg = await QRCode.toString(payload, { type: "svg", margin: 2, width: 320 });
-      return new Response(svg, { headers: { ...CORS_HEADERS, "Content-Type": "image/svg+xml", "Cache-Control": "no-store" } });
+    const invM = path.match(/^\/api\/public\/invoice\/([a-fA-F0-9]{12,64})$/);
+    if (invM && method === "GET") {
+      const tok = invM[1], b = await getBrand();
+      const { data: tx } = await db.from("transactions").select("*").eq("receipt_token", tok).maybeSingle();
+      if (tx) {
+        return json({
+          type: "session", invoice_no: `PG-S${String(tx.id).padStart(5, "0")}`,
+          kind_label: tx.kind === "saved_minutes" ? "Pakai Sisa Waktu" : tx.kind === "add_time" ? "Tambah Waktu" : "Sewa Unit",
+          cafe_name: b.cafe_name, tagline: b.tagline, cafe_address: b.cafe_address, cafe_phone: b.cafe_phone,
+          logo_url: b.logo_url, qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid,
+          unit_name: tx.pc_name, pay_method: tx.pay_method, cashier: tx.cashier,
+          sold_at: tx.sold_at, is_void: Boolean(tx.is_void), discount_amount: tx.discount_amount || 0,
+          total: tx.amount_paid || 0, note: tx.note || null,
+          items: [{ nama: `${tx.pc_name} (${tx.tier || "PS"})`, detail: `${tx.duration_minutes || 0} menit${tx.price_per_hour ? ` · Rp${Number(tx.price_per_hour).toLocaleString("id-ID")}/jam` : ""}`, qty: `${tx.duration_minutes || 0}m`, subtotal: tx.amount_paid || 0 }],
+        });
+      }
+      const { data: sale } = await db.from("pos_sales").select("*, pos_sale_items(*)").eq("receipt_token", tok).maybeSingle();
+      if (sale) {
+        return json({
+          type: "fnb", invoice_no: `PG-F${String(sale.id).padStart(5, "0")}`, kind_label: "Makanan & Minuman",
+          cafe_name: b.cafe_name, tagline: b.tagline, cafe_address: b.cafe_address, cafe_phone: b.cafe_phone,
+          logo_url: b.logo_url, qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid,
+          unit_name: sale.seat || "Kasir", pay_method: sale.pay_method, cashier: sale.cashier,
+          sold_at: sale.sold_at, is_void: false, discount_amount: 0,
+          total: sale.total || 0, note: sale.note || null,
+          items: (sale.pos_sale_items || []).map((i: Record<string, unknown>) => ({ nama: i.nama, detail: `@ Rp${Number(i.harga || 0).toLocaleString("id-ID")}`, qty: i.qty, subtotal: i.subtotal })),
+        });
+      }
+      return err(404, "invoice_not_found", "Struk tidak ditemukan atau link salah.");
     }
 
-    // Public billboard
+    if (path === "/api/public/qr" && method === "GET") {
+      const text = (url.searchParams.get("text") || "").slice(0, 512);
+      if (!text) return err(422, "empty_text", "Missing text");
+      const svg = await QRCode.toString(text, { type: "svg", margin: 2, width: 256 });
+      return new Response(svg, { headers: { ...CORS, "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } });
+    }
+    if (path === "/api/public/qris-payload" && method === "GET") {
+      const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0))), b = await getBrand();
+      return json({ merchant_name: b.qris_merchant_name, nmid: b.qris_nmid, amount: amt, is_dynamic: amt > 0, payload: dynamicQris(String(b.qris_static_payload), amt > 0 ? amt : undefined) });
+    }
+    if (path === "/api/public/qris-svg" && method === "GET") {
+      const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0))), b = await getBrand();
+      const svg = await QRCode.toString(dynamicQris(String(b.qris_static_payload), amt > 0 ? amt : undefined), { type: "svg", margin: 2, width: 320 });
+      return new Response(svg, { headers: { ...CORS, "Content-Type": "image/svg+xml", "Cache-Control": "no-store" } });
+    }
     if (path === "/api/public/billboard" && method === "GET") {
-      const [b, pcsRes, tiersRes, qRes, tRes] = await Promise.all([
-        getBranding(),
-        db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
+      const [b, pcsR, tiersR, qR, tR] = await Promise.all([
+        getBrand(), db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
         db.from("pricing").select("*").eq("is_active", true).order("sort_order"),
         db.from("lounge_queues").select("id").in("status", ["antre", "ditahan"]),
         db.from("tournaments").select("slug,nama,game,status,hadiah").in("status", ["pendaftaran", "berjalan"]),
       ]);
       return json({
-        cafe_name: b.cafe_name,
-        running_text: b.running_text,
-        logo_url: b.logo_url,
-        qris_merchant_name: b.qris_merchant_name,
-        qris_nmid: b.qris_nmid,
-        pcs: (pcsRes.data || []).map((p) => {
-          const d = pcToDict(p);
-          return { id: d.id, name: d.name, device_type: d.device_type, status: d.status, kategori: d.kategori, is_cleaning: d.is_cleaning, remaining_seconds: d.remaining_seconds };
-        }),
-        tiers: tiersRes.data || [],
-        slides: [],
-        tournaments: tRes.data || [],
-        queue_count: (qRes.data || []).length,
-        server_time: nowIso(),
+        cafe_name: b.cafe_name, running_text: b.running_text, logo_url: b.logo_url,
+        qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid,
+        pcs: (pcsR.data || []).map((p) => { const d = pcDict(p); return { id: d.id, name: d.name, device_type: d.device_type, console_model: d.console_model, status: d.status, kategori: d.kategori, is_cleaning: d.is_cleaning, remaining_seconds: d.remaining_seconds }; }),
+        tiers: tiersR.data || [], slides: [], tournaments: tR.data || [], queue_count: (qR.data || []).length, server_time: nowIso(),
       });
     }
-
     if (path === "/api/public/booking" && method === "POST") {
-      const body = await readBody(req);
-      const kode = `BK-${randHex(3).toUpperCase()}`;
-      const { data, error } = await db.from("bookings").insert({
-        kode,
-        customer_name: String(body.customer_name || "").trim(),
-        customer_hp: String(body.customer_hp || "").trim(),
-        device_type: String(body.device_type || "ps"),
-        duration_minutes: Math.max(30, Math.min(480, Number(body.duration_minutes) || 60)),
-        note: body.note ? String(body.note) : null,
-      }).select().single();
+      const body = await rBody(req), kode = `BK-${randHex(3).toUpperCase()}`;
+      const dur = parsePosInt(body.duration_minutes ?? 60, 30, 480); if (dur === null) return err(422, "invalid_duration", "Durasi booking 30–480 menit.");
+      const { data, error } = await db.from("bookings").insert({ kode, customer_name: String(body.customer_name || "").trim(), customer_hp: String(body.customer_hp || "").trim(), device_type: String(body.device_type || "ps"), duration_minutes: dur, note: body.note ? String(body.note) : null }).select().single();
       if (error) return err(400, "booking_error", error.message);
       await db.from("notifications").insert({ category: "booking", severity: "info", title: `Booking Baru (${kode})`, body: `${data.customer_name} (${data.device_type})`, link_tab: "ops" });
       return json({ kode: data.kode, status: data.status, start_at: data.start_at }, 201);
     }
-
     if (path === "/api/public/queue" && method === "POST") {
-      const body = await readBody(req);
-      const { data, error } = await db.from("lounge_queues").insert({
-        customer_name: String(body.customer_name || "").trim(),
-        customer_hp: body.customer_hp ? String(body.customer_hp) : null,
-        device_type: String(body.device_type || "ps"),
-      }).select().single();
+      const body = await rBody(req);
+      const { data, error } = await db.from("lounge_queues").insert({ customer_name: String(body.customer_name || "").trim(), customer_hp: body.customer_hp ? String(body.customer_hp) : null, device_type: String(body.device_type || "ps") }).select().single();
       if (error) return err(400, "queue_error", error.message);
       return json({ queue: data }, 201);
     }
 
-    // ---------- Auth ----------
+    // Auth
     if (path === "/api/auth/login" && method === "POST") {
-      const body = await readBody(req);
-      const ident = String(body.username || "").trim();
-      const pw = String(body.password || "");
+      const body = await rBody(req), ident = String(body.username || "").trim(), pw = String(body.password || "");
       if (!ident || !pw) return err(401, "invalid_credentials", "Masukkan username/WA dan password.");
-      const wa = normalizeWhatsapp(ident);
-      let user: Record<string, unknown> | null = null;
-      const { data: byUser } = await db.from("users").select("*").ilike("username", ident).maybeSingle();
-      user = byUser;
-      if (!user && wa) {
-        const { data: byWa } = await db.from("users").select("*").eq("whatsapp", wa).maybeSingle();
-        user = byWa;
-      }
+      const wa = normWa(ident);
+      let user = (await db.from("users").select("*").ilike("username", ident).maybeSingle()).data;
+      if (!user && wa) user = (await db.from("users").select("*").eq("whatsapp", wa).maybeSingle()).data;
       if (!user && ident.toUpperCase().startsWith("MBR-")) {
-        const { data: mbr } = await db.from("members").select("id").ilike("kode", ident).maybeSingle();
-        if (mbr) {
-          const { data: byMbr } = await db.from("users").select("*").eq("member_id", mbr.id).maybeSingle();
-          user = byMbr;
-        }
+        const mbr = (await db.from("members").select("id").ilike("kode", ident).maybeSingle()).data;
+        if (mbr) user = (await db.from("users").select("*").eq("member_id", mbr.id).maybeSingle()).data;
       }
-      if (!user || !user.is_active || !(await verifyPassword(pw, String(user.password_hash)))) {
-        return err(401, "wrong_credentials", "Username / WhatsApp atau password salah.");
-      }
+      if (!user || !user.is_active || !(await verifyPw(pw, String(user.password_hash)))) return err(401, "wrong_credentials", "Username / WhatsApp atau password salah.");
       if (user.owner_id) {
-        const { data: owner } = await db.from("users").select("is_active").eq("id", user.owner_id).maybeSingle();
-        if (owner && !owner.is_active) return err(403, "owner_locked", "Akses pemilik rental ini sedang ditutup oleh developer.");
+        const ow = (await db.from("users").select("is_active").eq("id", user.owner_id).maybeSingle()).data;
+        if (ow && !ow.is_active) return err(403, "owner_locked", "Akses pemilik rental ini sedang ditutup oleh developer.");
       }
       await db.from("users").update({ last_login_at: nowIso() }).eq("id", user.id);
-      return json({ access_token: await signJwt(user), token_type: "bearer", user: userDict(user) });
+      return json({ access_token: await signJwt(user), token_type: "bearer", user: uDict(user) });
     }
-
     if (path === "/api/auth/register-member" && method === "POST") {
-      const body = await readBody(req);
-      const nama = String(body.nama || "").trim();
-      const pw = String(body.password || "");
-      const wa = normalizeWhatsapp(String(body.whatsapp || ""));
+      const body = await rBody(req), nama = String(body.nama || "").trim(), pw = String(body.password || ""), wa = normWa(String(body.whatsapp || ""));
       if (nama.length < 2) return err(422, "invalid_name", "Nama minimal 2 karakter.");
       if (!wa) return err(422, "invalid_whatsapp", "Masukkan nomor WhatsApp yang valid (contoh: 081234567890).");
       if (pw.length < 6) return err(422, "weak_password", "Password minimal 6 karakter.");
-      const { data: dup } = await db.from("users").select("id").or(`username.eq.${wa},whatsapp.eq.${wa}`).maybeSingle();
-      if (dup) return err(409, "whatsapp_taken", "Nomor WhatsApp ini sudah terdaftar. Silakan masuk.");
-
+      if ((await db.from("users").select("id").or(`username.eq.${wa},whatsapp.eq.${wa}`).maybeSingle()).data) return err(409, "whatsapp_taken", "Nomor WhatsApp ini sudah terdaftar. Silakan masuk.");
       const kode = `MBR-${randHex(3).toUpperCase()}`;
-      const { data: mbr, error: mErr } = await db.from("members").insert({
-        kode, nama, hp: wa, email: body.email ? String(body.email) : null, tier: "Reguler", discount_pct: 0, saldo: 0, saved_minutes: 0,
-      }).select().single();
-      if (mErr) return err(400, "member_create_failed", mErr.message);
-
-      const { data: u, error: uErr } = await db.from("users").insert({
-        username: wa, full_name: nama, whatsapp: wa, role: "member",
-        branch_id: body.branch_id ? Number(body.branch_id) : null,
-        member_id: mbr.id, password_hash: await hashPassword(pw), is_active: true,
-      }).select().single();
-      if (uErr) return err(400, "user_create_failed", uErr.message);
-
-      await db.from("member_mutasi").insert({ member_id: mbr.id, jenis: "daftar", jumlah: 0, saldo_akhir: 0, keterangan: "Pendaftaran member gratis via web", created_by: wa });
+      const { data: mbr, error: mE } = await db.from("members").insert({ kode, nama, hp: wa, email: body.email ? String(body.email) : null, tier: "Reguler", discount_pct: 0, saldo: 0, saved_minutes: 0 }).select().single();
+      if (mE) return err(400, "member_create_failed", mE.message);
+      const { data: u, error: uE } = await db.from("users").insert({ username: wa, full_name: nama, whatsapp: wa, role: "member", branch_id: body.branch_id ? Number(body.branch_id) : null, member_id: mbr.id, password_hash: await hashPw(pw), is_active: true }).select().single();
+      if (uE) return err(400, "user_create_failed", uE.message);
+      await db.from("member_mutasi").insert({ member_id: mbr.id, jenis: "daftar", jumlah: 0, saldo_akhir: 0, keterangan: "Pendaftaran member gratis via web (saldo & waktu awal 0)", created_by: wa });
       await db.from("notifications").insert({ category: "member", severity: "info", title: `Member Baru: ${nama}`, body: `Kode ${kode} · WA ${wa}`, link_tab: "members" });
-
-      const b = await getBranding();
-      const waRes = await sendFonnte(wa, `Halo ${nama}! Selamat datang di ${b.cafe_name}.\nKode Member: *${kode}*\nLogin pakai nomor WA: ${wa}\nTunjukkan QR Member di kasir untuk pakai sisa waktu / saldo Anda.`);
-      return json({ access_token: await signJwt(u), token_type: "bearer", user: userDict(u), member: memberDict(mbr), whatsapp_notification: waRes }, 201);
+      const b = await getBrand();
+      const waRes = await sendFonnte(wa, `Halo ${nama}! Selamat datang di ${b.cafe_name}.\nKode Member: *${kode}*\nLogin pakai nomor WA: ${wa}\nSilakan isi waktu / saldo member di kasir, lalu scan QR di layar TV untuk langsung main.`);
+      return json({ access_token: await signJwt(u), token_type: "bearer", user: uDict(u), member: mDict(mbr), whatsapp_notification: waRes }, 201);
     }
-
     if (path === "/api/meta" && method === "GET") {
-      const u = await requireRole(req, "any");
-      if (u instanceof Response) return u;
-      const b = await getBranding();
-      return json({
-        cafe_name: b.cafe_name, tagline: b.tagline, logo_url: b.logo_url,
-        currency_symbol: "Rp", currency_thousands_sep: ".", pricing_round_to: 100, timezone: "Asia/Jakarta",
-        user: userDict(u), server_time: nowIso(),
-      });
+      const u = await reqRole(req, "any"); if (u instanceof Response) return u;
+      const b = await getBrand();
+      return json({ cafe_name: b.cafe_name, tagline: b.tagline, logo_url: b.logo_url, currency_symbol: "Rp", currency_thousands_sep: ".", pricing_round_to: 100, timezone: "Asia/Jakarta", user: uDict(u), server_time: nowIso() });
     }
-
     if (path === "/api/auth/change-password" && method === "POST") {
-      const u = await requireRole(req, "any");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      if (!(await verifyPassword(String(body.current_password || ""), String(u.password_hash)))) {
-        return err(400, "wrong_password", "Password lama tidak sesuai.");
-      }
-      await db.from("users").update({ password_hash: await hashPassword(String(body.new_password || "")) }).eq("id", u.id);
+      const u = await reqRole(req, "any"); if (u instanceof Response) return u;
+      const body = await rBody(req);
+      if (!(await verifyPw(String(body.current_password || ""), String(u.password_hash)))) return err(400, "wrong_password", "Password lama tidak sesuai.");
+      if (String(body.new_password || "").length < 6) return err(422, "weak_password", "Password baru minimal 6 karakter.");
+      await db.from("users").update({ password_hash: await hashPw(String(body.new_password || "")) }).eq("id", u.id);
       return json({ status: "ok" });
     }
 
-    // ---------- Member Portal ----------
+    // TV Kiosk & Atomic Phone-Scan-TV Auto-Login (with rotating QR nonce!)
+    const rotateTvNonce = async (pcId: number) => {
+      const nonce = randHex(6);
+      const expIso = new Date(Date.now() + 5 * 60_000).toISOString();
+      await db.from("pcs").update({ tv_qr_nonce: nonce, tv_qr_expires_at: expIso }).eq("id", pcId);
+      return { nonce, expIso };
+    };
+    const tvStM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/status$/);
+    if (tvStM && method === "GET") {
+      const token = tvStM[1];
+      const { data: pc } = await db.from("pcs").select("*").eq("tv_token", token).maybeSingle();
+      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "QR / Token TV tidak ditemukan.");
+      const b = await getBrand(), d = pcDict(pc), now = Date.now();
+      let nonce = String(pc.tv_qr_nonce || "");
+      let qrExpIso = pc.tv_qr_expires_at ? String(pc.tv_qr_expires_at) : "";
+      if (!nonce || !qrExpIso || new Date(qrExpIso).getTime() <= now) {
+        const rot = await rotateTvNonce(Number(pc.id));
+        nonce = rot.nonce; qrExpIso = rot.expIso;
+      }
+      const exp = pc.session_expires_at ? new Date(String(pc.session_expires_at)).getTime() : 0;
+      const ended = pc.status !== "in_use" && exp > 0 && exp <= now && now - exp < 1800_000;
+      const layar = d.is_cleaning ? "dibersihkan" : d.status === "in_use" ? "berjalan" : ended ? "habis" : "siaga";
+      const playUrl = `${String(b.public_url || PUB_DEFAULT).replace(/\/+$/, "")}/play/${encodeURIComponent(token)}?n=${encodeURIComponent(nonce)}`;
+      return json({
+        unit: d.name, pc_id: d.id, device_type: d.device_type, console_model: d.console_model, tv_token: token, cafe_name: b.cafe_name,
+        logo_url: b.logo_url, running_text: b.running_text || "", layar, sisa_detik: d.remaining_seconds,
+        elapsed_seconds: d.session?.started_at ? Math.max(0, Math.floor((now - new Date(String(d.session.started_at)).getTime()) / 1000)) : 0,
+        is_paused: Boolean(d.session?.is_paused), is_open_billing: Boolean(d.session?.is_open_billing),
+        member_id: pc.session_member_id || null, member_name: pc.session_member_name || null,
+        sesi: d.session ? { tier: d.session.tier, member_name: pc.session_member_name || null } : null,
+        pengaturan: { ambang_menit: 5 }, play_url: playUrl, qr_nonce: nonce, qr_expires_at: qrExpIso,
+        qr_svg_url: `/api/public/qr?text=${encodeURIComponent(playUrl)}`,
+        qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid, slides: [], server_time: nowIso(),
+      });
+    }
+    const tvCallM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/panggil$/);
+    if (tvCallM && method === "POST") {
+      const { data: pc } = await db.from("pcs").select("id,name,is_hidden").eq("tv_token", tvCallM[1]).maybeSingle();
+      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "TV tidak ditemukan.");
+      await db.from("notifications").insert({ category: "tv", severity: "warn", title: `Panggilan dari ${pc.name}`, body: "Pelanggan menekan tombol Panggil Kasir di layar TV.", link_tab: "grid" });
+      return json({ status: "ok" });
+    }
+    const tvInM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/checkin$/);
+    if (tvInM && method === "POST") {
+      const u = await reqRole(req, "member"); if (u instanceof Response) return u;
+      const token = tvInM[1], body = await rBody(req), reqPay = String(body.pay_method || "auto");
+      const { data: tiers } = await db.from("pricing").select("*").eq("is_active", true).order("sort_order");
+      const { data: mBase } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
+      if (!mBase || !mBase.is_active) return err(404, "member_not_found", "Profil member tidak ditemukan.");
+      const { data: pcCur } = await db.from("pcs").select("id,status,session_member_id,tv_qr_nonce,tv_qr_expires_at").eq("tv_token", token).maybeSingle();
+      if (!pcCur) return err(404, "tv_unknown", "Unit TV tidak ditemukan.");
+      const alreadyOwn = pcCur.status === "in_use" && pcCur.session_member_id === u.member_id;
+      if (!alreadyOwn && pcCur.tv_qr_nonce) {
+        const reqNonce = String(body.nonce || "").trim();
+        const expMs = pcCur.tv_qr_expires_at ? new Date(String(pcCur.tv_qr_expires_at)).getTime() : 0;
+        if (!reqNonce || !tsEq(reqNonce, String(pcCur.tv_qr_nonce)) || (expMs > 0 && expMs < Date.now())) {
+          return err(409, "qr_expired", "QR di layar TV sudah berganti atau kadaluarsa. Scan ulang QR terbaru di TV.");
+        }
+      }
+      if (reqPay === "saldo") {
+        const mins = parsePosInt(body.minutes, 60, 1440);
+        if (mins === null) return err(422, "invalid_minutes", "Durasi minimal 1 jam (60 sampai 1440 menit).");
+        const tid = body.tier_id ? parsePosInt(body.tier_id, 1, 999999) : null;
+        const { data: res, error: rpcErr } = await db.rpc("tv_checkin_saldo_atomic", { p_tv_token: token, p_user_id: Number(u.id), p_member_id: Number(u.member_id), p_minutes: mins, p_tier_id: tid });
+        if (rpcErr) return err(500, "rpc_error", rpcErr.message);
+        if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkin_failed"), String(res?.detail || "Gagal memulai sesi."));
+        if (res.result === "started") await rotateTvNonce(Number(pcCur.id));
+        return json({ status: res.result, pay_method: "saldo", minutes_used: res.minutes_used || 0, amount_paid: res.amount_paid || 0, remaining_seconds: res.remaining_seconds || 0, expires_at: res.expires_at, unit: { id: res.pc_id, name: res.pc_name, device_type: res.device_type, tv_token: token }, member: mDict({ ...mBase, saved_minutes: res.saved_minutes, saldo: res.saldo, poin: res.poin }), tiers: tiers || [] }, res.result === "started" ? 201 : 200);
+      }
+      if (body.minutes !== undefined && body.minutes !== null && body.minutes !== "") {
+        if (parsePosInt(body.minutes, 1, 1440) === null) return err(422, "invalid_minutes", "Durasi harus bilangan bulat positif (1-1440 menit).");
+      }
+      const { data: res, error: rpcErr } = await db.rpc("tv_checkin_saved_atomic", { p_tv_token: token, p_user_id: Number(u.id), p_member_id: Number(u.member_id), p_req_minutes: body.minutes ? Number(body.minutes) : 0 });
+      if (rpcErr) return err(500, "rpc_error", rpcErr.message);
+      if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkin_failed"), String(res?.detail || "Gagal login TV."));
+      if (res.result === "started") await rotateTvNonce(Number(pcCur.id));
+      return json({ status: res.result, pay_method: res.pay_method || "saved_minutes", minutes_used: res.minutes_used || 0, amount_paid: 0, remaining_seconds: res.remaining_seconds || 0, expires_at: res.expires_at || null, unit: { id: res.pc_id, name: res.pc_name, device_type: res.device_type, tv_token: token, default_tier_id: res.default_tier_id || null }, member: mDict({ ...mBase, saved_minutes: res.saved_minutes, saldo: res.saldo, poin: res.poin }), tiers: tiers || [] }, res.result === "started" ? 201 : 200);
+    }
+    const tvOutM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/checkout$/);
+    if (tvOutM && method === "POST") {
+      const u = await reqRole(req, "member"); if (u instanceof Response) return u;
+      const { data: mBase } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
+      const { data: res, error: rpcErr } = await db.rpc("tv_checkout_atomic", { p_tv_token: tvOutM[1], p_member_id: Number(u.member_id) });
+      if (rpcErr) return err(500, "rpc_error", rpcErr.message);
+      if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkout_failed"), String(res?.detail || "Gagal mengakhiri sesi."));
+      if (res.pc_id) await rotateTvNonce(Number(res.pc_id));
+      return json({ status: "checked_out", saved_back_minutes: res.saved_back_minutes || 0, member: mBase ? mDict({ ...mBase, saved_minutes: res.saved_minutes, saldo: res.saldo, poin: res.poin }) : null });
+    }
+
+    // Member Portal
     if (path === "/api/member/me" && method === "GET") {
-      const u = await requireRole(req, "member");
-      if (u instanceof Response) return u;
+      const u = await reqRole(req, "member"); if (u instanceof Response) return u;
       const { data: m } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
       if (!m || !m.is_active) return err(404, "member_not_found", "Profil member tidak ditemukan.");
       const [mut, ord] = await Promise.all([
         db.from("member_mutasi").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(40),
         db.from("self_orders").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(30),
       ]);
-      return json({
-        member: memberDict(m),
-        mutasi: mut.data || [],
-        orders: (ord.data || []).map((o) => ({ ...o, items: o.items_json ? JSON.parse(o.items_json) : [] })),
-      });
+      return json({ member: mDict(m), mutasi: mut.data || [], orders: (ord.data || []).map((o) => ({ ...o, items: o.items_json ? JSON.parse(o.items_json) : [] })) });
     }
-
     if (path === "/api/member/live" && method === "GET") {
-      const u = await requireRole(req, "member");
-      if (u instanceof Response) return u;
-      const [b, pcsRes, tiersRes, prodRes] = await Promise.all([
-        getBranding(),
-        db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
+      const u = await reqRole(req, "member"); if (u instanceof Response) return u;
+      const [b, pcsR, tiersR, prodR, uniqOn, autoOn] = await Promise.all([
+        getBrand(), db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
         db.from("pricing").select("*").eq("is_active", true).order("sort_order"),
-        db.from("products").select("id,nama,kategori,harga,stok,sort_order").eq("is_active", true).order("sort_order").order("nama"),
+        db.from("products").select("id,nama,kategori,deskripsi,harga,stok,sort_order,image_url").eq("is_active", true).order("sort_order").order("nama"),
+        getSet("qris_unique_code_enabled", false),
+        getSet("qris_auto_verify_enabled", false),
       ]);
       return json({
-        cafe_name: b.cafe_name, running_text: b.running_text,
-        qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid,
-        branches: b.branches,
-        units: (pcsRes.data || []).map((p) => {
-          const d = pcToDict(p);
-          return {
-            id: d.id, name: d.name, device_type: d.device_type, kategori: d.kategori, branch_id: d.branch_id,
-            status: d.status, is_cleaning: d.is_cleaning, remaining_seconds: d.remaining_seconds,
-            is_open_billing: Boolean(d.session?.is_open_billing), is_paused: Boolean(d.session?.is_paused),
-            tier: d.session?.tier || null, default_tier_id: d.default_tier_id,
-          };
-        }),
-        tiers: tiersRes.data || [],
-        products: (prodRes.data || []).map((pr) => ({ ...pr, available: pr.stok === null || pr.stok > 0 })),
-        server_time: nowIso(),
+        cafe_name: b.cafe_name, running_text: b.running_text, qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid, branches: b.branches,
+        qris_unique_code_enabled: Boolean(uniqOn), qris_auto_verify_enabled: Boolean(autoOn),
+        units: (pcsR.data || []).map((p) => { const d = pcDict(p); return { id: d.id, name: d.name, device_type: d.device_type, console_model: d.console_model, kategori: d.kategori, branch_id: d.branch_id, status: d.status, is_cleaning: d.is_cleaning, remaining_seconds: d.remaining_seconds, is_open_billing: Boolean(d.session?.is_open_billing), is_paused: Boolean(d.session?.is_paused), tier: d.session?.tier || null, default_tier_id: d.default_tier_id }; }),
+        tiers: tiersR.data || [], products: (prodR.data || []).map((pr) => ({ ...pr, available: pr.stok === null || pr.stok > 0 })), server_time: nowIso(),
       });
     }
-
     if (path === "/api/member/order" && method === "POST") {
-      const u = await requireRole(req, "member");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
+      const u = await reqRole(req, "member"); if (u instanceof Response) return u;
+      const body = await rBody(req);
       const { data: m } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
       if (!m || !m.is_active) return err(404, "member_not_found", "Member tidak ditemukan.");
       const { data: pc } = await db.from("pcs").select("*").eq("id", Number(body.pc_id)).maybeSingle();
       if (!pc || pc.is_hidden) return err(404, "pc_hidden", "Unit tidak tersedia.");
-
-      const orderType = String(body.order_type || "session");
-      const payMethod = String(body.pay_method || "qris_unik");
-      const mins = Math.max(0, Math.min(1440, Number(body.minutes) || 0));
-      let tierId = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
-      let baseAmount = 0;
-      const itemsSnap: Array<Record<string, unknown>> = [];
-
-      if (orderType === "session" || orderType === "extend") {
-        if (mins < 1) return err(422, "invalid_minutes", "Durasi minimal 1 menit.");
-        if (payMethod === "saved_minutes") {
-          if (m.saved_minutes < mins) return err(409, "saved_minutes_insufficient", `Sisa waktu tersimpan Anda hanya ${m.saved_minutes} menit.`);
-          baseAmount = 0;
-        } else {
-          const { data: tier } = await db.from("pricing").select("*").eq("id", tierId).maybeSingle();
-          if (!tier) return err(422, "tier_required", "Pilih paket tarif terlebih dahulu.");
-          let raw = computePrice(tier.price_per_hour, mins);
-          if (m.discount_pct > 0) raw = Math.max(0, raw - Math.round((raw * m.discount_pct) / 100));
-          baseAmount = raw;
+      const oType = String(body.order_type || "session"), pay = String(body.pay_method || "qris_unik");
+      if (!["qris_unik", "saldo", "saved_minutes", "tunai"].includes(pay)) return err(422, "invalid_method", "Metode bayar tidak valid.");
+      const tid = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
+      let mins = 0, base = 0; const itemsSnap: Array<Record<string, unknown>> = [];
+      if (oType === "session" || oType === "extend") {
+        const pm = parsePosInt(body.minutes, 60, 1440); if (pm === null) return err(422, "invalid_minutes", "Durasi minimal 1 jam (60-1440 menit).");
+        mins = pm;
+        if (pay === "saved_minutes") { if (m.saved_minutes < mins) return err(409, "saved_minutes_insufficient", `Sisa waktu tersimpan Anda hanya ${m.saved_minutes} menit.`); }
+        else {
+          const { data: t } = await db.from("pricing").select("*").eq("id", tid).maybeSingle(); if (!t) return err(422, "tier_required", "Pilih paket tarif terlebih dahulu.");
+          base = computePrice(t.price_per_hour, mins); if (m.discount_pct > 0) base = Math.max(0, base - Math.round((base * m.discount_pct) / 100));
         }
-      } else {
-        if (payMethod === "saved_minutes") return err(422, "invalid_method", "Sisa waktu tidak bisa dipakai untuk F&B.");
-        const items = Array.isArray(body.items) ? body.items : [];
-        if (!items.length) return err(422, "empty_items", "Pilih minimal 1 menu F&B.");
+      } else if (oType === "fnb") {
+        if (pay === "saved_minutes") return err(422, "invalid_method", "Sisa waktu tidak bisa dipakai untuk F&B.");
+        const items = Array.isArray(body.items) ? body.items : []; if (!items.length) return err(422, "empty_items", "Pilih minimal 1 menu F&B.");
         for (const it of items) {
+          const qty = parsePosInt(it?.qty, 1, 100); if (qty === null) return err(422, "invalid_qty", "Jumlah item F&B harus positif (1-100).");
           const { data: pr } = await db.from("products").select("*").eq("id", Number(it.product_id)).maybeSingle();
-          const qty = Math.max(1, Number(it.qty) || 1);
           if (!pr || !pr.is_active) return err(404, "product_not_found", "Produk tidak ditemukan.");
           if (pr.stok !== null && pr.stok < qty) return err(409, "stock_insufficient", `Stok ${pr.nama} tidak cukup.`);
-          const sub = pr.harga * qty;
-          baseAmount += sub;
-          itemsSnap.push({ product_id: pr.id, nama: pr.nama, qty, harga: pr.harga, subtotal: sub });
+          const itemNote = String(it?.note || "").trim().slice(0, 160);
+          base += pr.harga * qty;
+          itemsSnap.push({ product_id: pr.id, nama: pr.nama, qty, harga: pr.harga, subtotal: pr.harga * qty, ...(itemNote ? { note: itemNote } : {}) });
         }
-      }
-
-      if (payMethod === "saldo" && m.saldo < baseAmount) {
-        return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
-      }
-
-      let uniqueCode = 0;
-      let totalAmount = baseAmount;
-      if (payMethod === "qris_unik" && baseAmount > 0) {
-        uniqueCode = 100 + Math.floor(Math.random() * 899);
-        totalAmount = baseAmount + uniqueCode;
-      }
-
-      const orderCode = `ORD-${randHex(3).toUpperCase()}`;
-      const { data: order, error: oErr } = await db.from("self_orders").insert({
-        order_code: orderCode, pc_id: pc.id, pc_name: pc.name, order_type: orderType,
-        tier_id: tierId || null, minutes: orderType === "fnb" ? 0 : mins,
-        items_json: itemsSnap.length ? JSON.stringify(itemsSnap) : null,
-        base_amount: baseAmount, unique_code: uniqueCode, total_amount: totalAmount,
-        pay_method: payMethod, member_id: m.id, status: "pending",
-        expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
-      }).select().single();
-      if (oErr) return err(400, "order_failed", oErr.message);
-
-      if (payMethod === "saldo" || payMethod === "saved_minutes") {
-        let updatedMember = m;
-        if (orderType === "fnb") {
-          await db.from("members").update({ saldo: m.saldo - baseAmount }).eq("id", m.id);
-          await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -baseAmount, saldo_akhir: m.saldo - baseAmount, keterangan: `Pesan F&B ${orderCode} (${pc.name})`, created_by: m.kode });
-          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${orderCode}`, total: baseAmount, cashier: "member-portal" }).select().single();
-          if (sale) {
-            await db.from("pos_sale_items").insert(itemsSnap.map((i) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
-          }
-          for (const it of itemsSnap) {
-            const { data: pr } = await db.from("products").select("stok").eq("id", Number(it.product_id)).maybeSingle();
-            if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - Number(it.qty)) }).eq("id", Number(it.product_id));
-          }
-          updatedMember = { ...m, saldo: m.saldo - baseAmount };
+      } else return err(422, "invalid_order_type", "Jenis pesanan tidak valid.");
+      if (pay === "saldo" && m.saldo < base) return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
+      const useUnique = Boolean(await getSet("qris_unique_code_enabled", false));
+      const uniq = pay === "qris_unik" && base > 0 && useUnique ? 100 + Math.floor(Math.random() * 899) : 0;
+      const total = base + uniq, code = `ORD-${randHex(3).toUpperCase()}`, b = await getBrand();
+      const { data: ord, error: oE } = await db.from("self_orders").insert({ order_code: code, pc_id: pc.id, pc_name: pc.name, order_type: oType, tier_id: tid || null, minutes: oType === "fnb" ? 0 : mins, items_json: itemsSnap.length ? JSON.stringify(itemsSnap) : null, base_amount: base, unique_code: uniq, total_amount: total, pay_method: pay, member_id: m.id, status: "pending", expires_at: new Date(Date.now() + 900_000).toISOString() }).select().single();
+      if (oE) return err(400, "order_failed", oE.message);
+      if (pay === "saldo" || pay === "saved_minutes") {
+        let um = m; const rTok = randHex(12), invUrl = invoiceUrl(String(b.public_url), rTok);
+        if (oType === "fnb") {
+          const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
+          if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
+          await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Pesan F&B ${code} (${pc.name})`, created_by: m.kode });
+          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${code}`, total: base, cashier: "member-portal", receipt_token: rTok }).select().single();
+          if (sale) await db.from("pos_sale_items").insert(itemsSnap.map((i) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
+          for (const it of itemsSnap) { const { data: pr } = await db.from("products").select("stok").eq("id", Number(it.product_id)).maybeSingle(); if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - Number(it.qty)) }).eq("id", Number(it.product_id)); }
+          um = dM;
         } else {
-          if (payMethod === "saved_minutes") {
-            await db.from("members").update({ saved_minutes: m.saved_minutes - mins }).eq("id", m.id);
-            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -mins, saldo_akhir: m.saldo, keterangan: `Pakai ${mins}m di ${pc.name} (${orderCode})`, created_by: m.kode });
-            updatedMember = { ...m, saved_minutes: m.saved_minutes - mins };
+          if (pay === "saved_minutes") {
+            const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - mins }).eq("id", m.id).gte("saved_minutes", mins).select().maybeSingle();
+            if (!dM) return err(409, "saved_minutes_insufficient", "Sisa waktu tidak mencukupi.");
+            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -mins, saldo_akhir: dM.saldo, keterangan: `Pakai ${mins}m di ${pc.name} (${code})`, created_by: m.kode });
+            um = dM;
           } else {
-            await db.from("members").update({ saldo: m.saldo - baseAmount }).eq("id", m.id);
-            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -baseAmount, saldo_akhir: m.saldo - baseAmount, keterangan: `Bayar ${mins}m di ${pc.name} (${orderCode})`, created_by: m.kode });
-            updatedMember = { ...m, saldo: m.saldo - baseAmount };
+            const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
+            if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
+            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Bayar ${mins}m di ${pc.name} (${code})`, created_by: m.kode });
+            um = dM;
           }
-          const nowMs = Date.now();
-          const curExpMs = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0;
-          const baseStartMs = pc.status === "in_use" && curExpMs > nowMs ? curExpMs : nowMs;
-          const newExp = new Date(baseStartMs + mins * 60_000).toISOString();
-          await db.from("pcs").update({
-            status: "in_use",
-            session_started_at: pc.status === "in_use" && curExpMs > nowMs ? pc.session_started_at : nowIso(),
-            session_expires_at: newExp,
-            session_minutes: (pc.status === "in_use" && curExpMs > nowMs ? (pc.session_minutes || 0) : 0) + mins,
-            session_total_paid: (pc.status === "in_use" && curExpMs > nowMs ? (pc.session_total_paid || 0) : 0) + baseAmount,
-            session_cashier: m.kode,
-            session_member_id: m.id,
-            session_member_name: m.nama,
-          }).eq("id", pc.id);
-          await db.from("transactions").insert({
-            pc_id: pc.id, pc_name: pc.name, kind: payMethod === "saved_minutes" ? "saved_minutes" : "sale",
-            tier: payMethod === "saved_minutes" ? "Saved" : "Member",
-            duration_minutes: mins, amount_paid: baseAmount, pay_method: payMethod,
-            cashier: "member-portal", note: orderCode, member_id: m.id,
-          });
+          const now = Date.now(), ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, bs = pc.status === "in_use" && ce > now ? ce : now;
+          await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && ce > now ? pc.session_started_at : nowIso(), session_expires_at: new Date(bs + mins * 60_000).toISOString(), session_minutes: (pc.status === "in_use" && ce > now ? pc.session_minutes || 0 : 0) + mins, session_total_paid: (pc.status === "in_use" && ce > now ? pc.session_total_paid || 0 : 0) + base, session_cashier: m.kode, session_member_id: m.id, session_member_name: m.nama }).eq("id", pc.id);
+          await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: pay === "saved_minutes" ? "saved_minutes" : "sale", tier: pay === "saved_minutes" ? "Saved" : "Member", duration_minutes: mins, amount_paid: base, pay_method: pay, cashier: "member-portal", note: code, member_id: m.id, receipt_token: rTok });
         }
-        const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${payMethod}:${m.kode}`, resolved_at: nowIso() }).eq("id", order.id).select().single();
-        if (m.hp) await sendFonnte(m.hp, `*Struk Order ${orderCode}*\nUnit: ${pc.name}\nTotal: Rp${totalAmount.toLocaleString("id-ID")} (${payMethod})`);
-        return json({ order: { ...done, items: itemsSnap }, auto_approved: true, member: memberDict(updatedMember) }, 201);
+        const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${pay}:${m.kode}`, resolved_at: nowIso() }).eq("id", ord.id).select().single();
+        if (m.hp) await sendFonnte(m.hp, `*Struk ${b.cafe_name} (${code})*\nUnit: ${pc.name}\nTotal: Rp${total.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+        return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, member: mDict(um) }, 201);
       }
-
-      await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${orderCode})`, body: `${pc.name} · ${orderType} · Rp${totalAmount.toLocaleString("id-ID")}`, link_tab: "ops" });
-      const b = await getBranding();
-      const qrisPayload = payMethod === "qris_unik" && totalAmount > 0 ? buildDynamicQris(String(b.qris_static_payload || DEFAULT_QRIS_STATIC), totalAmount) : null;
-      return json({ order: { ...order, items: itemsSnap }, auto_approved: false, qris_payload: qrisPayload }, 201);
+      await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${code})`, body: `${pc.name} · ${oType} · Rp${total.toLocaleString("id-ID")}`, link_tab: "ops" });
+      return json({ order: { ...ord, items: itemsSnap }, auto_approved: false, qris_payload: pay === "qris_unik" && total > 0 ? dynamicQris(String(b.qris_static_payload), total) : null }, 201);
     }
-
-    const cancelMatch = path.match(/^\/api\/member\/orders\/(\d+)\/cancel$/);
-    if (cancelMatch && method === "POST") {
-      const u = await requireRole(req, "member");
-      if (u instanceof Response) return u;
-      const oid = Number(cancelMatch[1]);
-      const { data: o } = await db.from("self_orders").select("*").eq("id", oid).eq("member_id", u.member_id).eq("status", "pending").maybeSingle();
+    const canM = path.match(/^\/api\/member\/orders\/(\d+)\/cancel$/);
+    if (canM && method === "POST") {
+      const u = await reqRole(req, "member"); if (u instanceof Response) return u;
+      const { data: o } = await db.from("self_orders").select("*").eq("id", Number(canM[1])).eq("member_id", u.member_id).eq("status", "pending").maybeSingle();
       if (!o) return err(404, "not_found", "Order pending tidak ditemukan.");
-      const { data: upd } = await db.from("self_orders").update({ status: "rejected", approved_by: "member", resolved_at: nowIso() }).eq("id", oid).select().single();
-      return json({ order: upd });
+      return json({ order: (await db.from("self_orders").update({ status: "rejected", approved_by: "member", resolved_at: nowIso() }).eq("id", o.id).select().single()).data });
     }
 
-    // ---------- TV Kiosk & Phone-Scan-TV Auto-Login ----------
-    const tvStatusMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/status$/);
-    if (tvStatusMatch && method === "GET") {
-      const token = tvStatusMatch[1];
-      const { data: pc } = await db.from("pcs").select("*").eq("tv_token", token).maybeSingle();
-      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "QR / Token TV tidak ditemukan.");
-      const b = await getBranding();
-      const d = pcToDict(pc);
-      const nowMs = Date.now();
-      const expMs = pc.session_expires_at ? new Date(String(pc.session_expires_at)).getTime() : 0;
-      const recentlyEnded = pc.status !== "in_use" && expMs > 0 && expMs <= nowMs && (nowMs - expMs) < 30 * 60_000;
-      const layar = d.is_cleaning ? "dibersihkan" : d.status === "in_use" ? "berjalan" : recentlyEnded ? "habis" : "siaga";
-      const pubUrl = String(b.public_url || "https://premiumgaming.vercel.app").replace(/\/+$/, "");
-      const playUrl = `${pubUrl}/play/${encodeURIComponent(token)}`;
-      return json({
-        unit: d.name,
-        pc_id: d.id,
-        device_type: d.device_type,
-        tv_token: token,
-        cafe_name: b.cafe_name,
-        logo_url: b.logo_url,
-        running_text: b.running_text || "",
-        layar,
-        sisa_detik: d.remaining_seconds,
-        elapsed_seconds: d.session?.started_at ? Math.max(0, Math.floor((nowMs - new Date(String(d.session.started_at)).getTime()) / 1000)) : 0,
-        is_paused: Boolean(d.session?.is_paused),
-        is_open_billing: Boolean(d.session?.is_open_billing),
-        member_id: pc.session_member_id || null,
-        member_name: pc.session_member_name || null,
-        sesi: d.session ? { tier: d.session.tier, member_name: pc.session_member_name || null } : null,
-        pengaturan: { ambang_menit: 5 },
-        play_url: playUrl,
-        qr_svg_url: `/api/public/qr?text=${encodeURIComponent(playUrl)}`,
-        qris_merchant_name: b.qris_merchant_name,
-        qris_nmid: b.qris_nmid,
-        slides: [],
-        server_time: nowIso(),
-      });
-    }
-
-    const tvCallMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/panggil$/);
-    if (tvCallMatch && method === "POST") {
-      const token = tvCallMatch[1];
-      const { data: pc } = await db.from("pcs").select("id,name,is_hidden").eq("tv_token", token).maybeSingle();
-      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "TV tidak ditemukan.");
-      await db.from("notifications").insert({ category: "tv", severity: "warn", title: `Panggilan dari ${pc.name}`, body: "Pelanggan menekan tombol Panggil Kasir di layar TV.", link_tab: "grid" });
-      return json({ status: "ok" });
-    }
-
-    const tvCheckinMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/checkin$/);
-    if (tvCheckinMatch && method === "POST") {
-      const u = await requireRole(req, "member");
-      if (u instanceof Response) return u;
-      const token = tvCheckinMatch[1];
-      const body = await readBody(req);
-      const { data: pc } = await db.from("pcs").select("*").eq("tv_token", token).maybeSingle();
-      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "Unit TV tidak ditemukan.");
-      const { data: m } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
-      if (!m || !m.is_active) return err(404, "member_not_found", "Profil member tidak ditemukan.");
-      const { data: tiers } = await db.from("pricing").select("*").eq("is_active", true).order("sort_order");
-      const nowMs = Date.now();
-      const d = pcToDict(pc);
-
-      // Already logged in on this TV by this exact member - idempotent return!
-      if (d.status === "in_use" && pc.session_member_id === m.id) {
-        return json({
-          status: "already_active",
-          unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token },
-          member: memberDict(m),
-          remaining_seconds: d.remaining_seconds,
-          expires_at: pc.session_expires_at,
-          tiers: tiers || [],
-        });
-      }
-
-      // Occupied by someone else
-      if (d.status === "in_use") {
-        return err(409, "unit_busy", `${pc.name} sedang dipakai pemain lain (sisa ${Math.ceil(d.remaining_seconds / 60)} menit).`);
-      }
-
-      // Optional explicit paid start via member saldo when requested
-      const requestedPay = String(body.pay_method || "auto");
-      const reqMins = Number(body.minutes) || 0;
-      if (requestedPay === "saldo" && reqMins >= 1) {
-        const tierId = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
-        const { data: tier } = tierId ? await db.from("pricing").select("*").eq("id", tierId).maybeSingle() : { data: (tiers && tiers[0]) || null };
-        if (!tier) return err(422, "tier_required", "Paket tarif tidak tersedia.");
-        let cost = computePrice(tier.price_per_hour, reqMins);
-        if (m.discount_pct > 0) cost = Math.max(0, cost - Math.round((cost * m.discount_pct) / 100));
-        if (m.saldo < cost) return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
-        const newSaldo = m.saldo - cost;
-        const expIso = new Date(nowMs + reqMins * 60_000).toISOString();
-        await db.from("members").update({ saldo: newSaldo }).eq("id", m.id);
-        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -cost, saldo_akhir: newSaldo, keterangan: `Scan TV ${pc.name} - ${reqMins}m`, created_by: m.kode });
-        const { data: sess } = await db.from("sessions").insert({
-          pc_id: pc.id, tier_id: tier.id, tier_name: tier.tier_name, status: "active",
-          started_at: nowIso(), expires_at: expIso, minutes_purchased: reqMins, total_paid: cost,
-          created_by: u.id, cashier: "tv-qr", member_id: m.id,
-        }).select().single();
-        await db.from("transactions").insert({
-          pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: "sale", tier: tier.tier_name,
-          price_per_hour: tier.price_per_hour, start_time: nowIso(), end_time: expIso,
-          duration_minutes: reqMins, amount_paid: cost, pay_method: "saldo", cashier: "tv-qr", note: `TV QR ${m.kode}`, member_id: m.id,
-        });
-        await db.from("pcs").update({
-          status: "in_use", active_tier: tier.tier_name, session_started_at: nowIso(), session_expires_at: expIso,
-          session_cashier: m.kode, session_minutes: reqMins, session_total_paid: cost,
-          session_member_id: m.id, session_member_name: m.nama, is_open_billing: false, is_paused: false,
-        }).eq("id", pc.id);
-        return json({
-          status: "started", pay_method: "saldo", minutes_used: reqMins, amount_paid: cost,
-          remaining_seconds: reqMins * 60, expires_at: expIso,
-          unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token },
-          member: memberDict({ ...m, saldo: newSaldo }), tiers: tiers || [],
-        }, 201);
-      }
-
-      // Default automatic flow: if member has saved_minutes > 0, login & start TV immediately!
-      if (m.saved_minutes > 0) {
-        const useMins = reqMins > 0 ? Math.min(reqMins, m.saved_minutes) : m.saved_minutes;
-        const leftSaved = m.saved_minutes - useMins;
-        const expIso = new Date(nowMs + useMins * 60_000).toISOString();
-        await db.from("members").update({ saved_minutes: leftSaved }).eq("id", m.id);
-        await db.from("member_mutasi").insert({
-          member_id: m.id, jenis: "pakai_waktu", jumlah: -useMins, saldo_akhir: m.saldo,
-          keterangan: `Auto login TV ${pc.name} (scan QR)`, created_by: m.kode,
-        });
-        const { data: sess } = await db.from("sessions").insert({
-          pc_id: pc.id, tier_id: pc.default_tier_id || null, tier_name: "Member", status: "active",
-          started_at: nowIso(), expires_at: expIso, minutes_purchased: useMins, total_paid: 0,
-          created_by: u.id, cashier: "tv-qr", member_id: m.id,
-        }).select().single();
-        await db.from("transactions").insert({
-          pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: "saved_minutes", tier: "Member",
-          price_per_hour: 0, start_time: nowIso(), end_time: expIso,
-          duration_minutes: useMins, amount_paid: 0, pay_method: "saved_minutes",
-          cashier: "tv-qr", note: `TV QR ${m.kode}`, member_id: m.id,
-        });
-        await db.from("pcs").update({
-          status: "in_use", active_tier: "Member", session_started_at: nowIso(), session_expires_at: expIso,
-          session_cashier: m.kode, session_minutes: useMins, session_total_paid: 0,
-          session_member_id: m.id, session_member_name: m.nama, is_open_billing: false, is_paused: false,
-        }).eq("id", pc.id);
-        await db.from("notifications").insert({ category: "member", severity: "info", title: `${m.nama} Login ke ${pc.name}`, body: `Scan QR TV · pakai ${useMins} mnt tersimpan`, link_tab: "grid" });
-        return json({
-          status: "started", pay_method: "saved_minutes", minutes_used: useMins, amount_paid: 0,
-          remaining_seconds: useMins * 60, expires_at: expIso,
-          unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token },
-          member: memberDict({ ...m, saved_minutes: leftSaved }), tiers: tiers || [],
-        }, 201);
-      }
-
-      // Member has 0 saved_minutes -> prompt quick start with Saldo / QRIS
-      return json({
-        status: "needs_time",
-        unit: { id: pc.id, name: pc.name, device_type: pc.device_type, tv_token: token, default_tier_id: pc.default_tier_id },
-        member: memberDict(m),
-        tiers: tiers || [],
-      });
-    }
-
-    const tvCheckoutMatch = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/checkout$/);
-    if (tvCheckoutMatch && method === "POST") {
-      const u = await requireRole(req, "member");
-      if (u instanceof Response) return u;
-      const token = tvCheckoutMatch[1];
-      const { data: pc } = await db.from("pcs").select("*").eq("tv_token", token).maybeSingle();
-      if (!pc) return err(404, "tv_unknown", "Unit TV tidak ditemukan.");
-      if (pc.status !== "in_use" || pc.session_member_id !== u.member_id) {
-        return err(403, "not_your_session", "Sesi di TV ini bukan milik akun Anda.");
-      }
-      const remSec = pc.session_expires_at ? Math.max(0, Math.floor((new Date(String(pc.session_expires_at)).getTime() - Date.now()) / 1000)) : 0;
-      const saveMin = Math.floor(remSec / 60);
-      const { data: m } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
-      let newSaved = m?.saved_minutes || 0;
-      if (m && saveMin > 0) {
-        newSaved = m.saved_minutes + saveMin;
-        await db.from("members").update({ saved_minutes: newSaved }).eq("id", m.id);
-        await db.from("member_mutasi").insert({
-          member_id: m.id, jenis: "simpan_waktu", jumlah: saveMin, saldo_akhir: m.saldo,
-          keterangan: `Keluar TV ${pc.name} - sisa ${saveMin}m disimpan kembali`, created_by: m.kode,
-        });
-      }
-      await db.from("pcs").update({
-        status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0,
-        session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false,
-      }).eq("id", pc.id);
-      await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "member_checkout" }).eq("pc_id", pc.id).eq("status", "active");
-      return json({ status: "checked_out", saved_back_minutes: saveMin, member: m ? memberDict({ ...m, saved_minutes: newSaved }) : null });
-    }
-
-    // ---------- Staff: Member QR Lookup ----------
     if (path === "/api/members/lookup" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const q = (url.searchParams.get("code") || "").trim();
-      if (!q) return err(422, "empty_code", "Masukkan kode atau nomor WA member.");
-      let { data: m } = await db.from("members").select("*").ilike("kode", q).maybeSingle();
-      if (!m) {
-        const wa = normalizeWhatsapp(q);
-        if (wa) m = (await db.from("members").select("*").eq("hp", wa).maybeSingle()).data;
-      }
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const q = (url.searchParams.get("code") || "").trim(); if (!q) return err(422, "empty_code", "Masukkan kode atau nomor WA member.");
+      let m = (await db.from("members").select("*").ilike("kode", q).maybeSingle()).data;
+      if (!m) { const wa = normWa(q); if (wa) m = (await db.from("members").select("*").eq("hp", wa).maybeSingle()).data; }
       if (!m) m = (await db.from("members").select("*").ilike("nama", `%${q}%`).limit(1).maybeSingle()).data;
       if (!m) return err(404, "member_not_found", `Member '${q}' tidak ditemukan.`);
-      const { data: mut } = await db.from("member_mutasi").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(10);
-      return json({ member: memberDict(m), mutasi: mut || [] });
+      return json({ member: mDict(m), mutasi: (await db.from("member_mutasi").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(10)).data || [] });
     }
 
-    // ---------- Staff: PCs / Units & Sessions ----------
+    // PCs & Sessions
     if (path === "/api/pcs" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const [pcsRes, tiersRes, today, b] = await Promise.all([
-        db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
-        db.from("pricing").select("*").eq("is_active", true).order("sort_order"),
-        getTodaySummary(),
-        getBranding(),
-      ]);
-      return json({
-        pcs: (pcsRes.data || []).map(pcToDict),
-        tiers: tiersRes.data || [],
-        today,
-        server_time: nowIso(),
-        meta: { cafe_name: b.cafe_name, currency_symbol: "Rp", currency_thousands_sep: ".", pricing_round_to: 100, timezone: "Asia/Jakarta" },
-      });
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [pcsR, tiersR, today, b] = await Promise.all([db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"), db.from("pricing").select("*").eq("is_active", true).order("sort_order"), todaySum(), getBrand()]);
+      return json({ pcs: (pcsR.data || []).map(pcDict), tiers: tiersR.data || [], today, server_time: nowIso(), meta: { cafe_name: b.cafe_name, currency_symbol: "Rp", currency_thousands_sep: ".", pricing_round_to: 100, timezone: "Asia/Jakarta" } });
     }
-
     if (path === "/api/pcs" && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const name = String(body.name || "").trim();
-      const dtype = String(body.device_type || "ps");
-      const { data, error } = await db.from("pcs").insert({
-        identity: `${dtype}-${name.toLowerCase().replace(/\s+/g, "-")}-${randHex(3)}`,
-        name, device_type: dtype, default_tier_id: body.default_tier_id ? Number(body.default_tier_id) : null, status: "available", tv_token: randHex(8),
-      }).select().single();
-      if (error) return err(400, "pc_error", error.message);
-      return json({ pc: pcToDict(data) }, 201);
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), name = String(body.name || "").trim(), dt = String(body.device_type || "ps");
+      const reqModel = body.console_model ? String(body.console_model).toLowerCase() : "";
+      const cModel = ["ps3", "ps4", "ps5", "pc", "tv"].includes(reqModel) ? reqModel : detectConsole(name, dt);
+      const autoTier = body.default_tier_id ? Number(body.default_tier_id) : (await findTierForConsole(cModel))?.id || null;
+      const { data, error } = await db.from("pcs").insert({ identity: `${dt}-${name.toLowerCase().replace(/\s+/g, "-")}-${randHex(3)}`, name, device_type: dt, console_model: cModel, console_detect_mode: reqModel ? "manual" : "auto", default_tier_id: autoTier, status: "available", tv_token: randHex(8) }).select().single();
+      return error ? err(400, "pc_error", error.message) : json({ pc: pcDict(data) }, 201);
     }
-
+    const pcPatchM = path.match(/^\/api\/pcs\/(\d+)$/);
+    if (pcPatchM && method === "PATCH") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const pcId = Number(pcPatchM[1]), b = await rBody(req);
+      const { data: cur } = await db.from("pcs").select("*").eq("id", pcId).maybeSingle();
+      if (!cur) return err(404, "pc_not_found", "Unit tidak ditemukan.");
+      const upd: Record<string, unknown> = { updated_at: nowIso() };
+      for (const k of ["name", "kategori", "plug_url", "catatan", "is_hidden"]) if (b[k] !== undefined) upd[k] = b[k];
+      if (b.console_model !== undefined || b.console_detect_mode === "auto") {
+        const mode = b.console_detect_mode === "auto" ? "auto" : "manual";
+        const cm = mode === "auto" ? detectConsole(String(b.name ?? cur.name), String(cur.device_type || "ps")) : String(b.console_model || "ps4").toLowerCase();
+        if (!["ps3", "ps4", "ps5", "pc", "tv"].includes(cm)) return err(422, "invalid_console", "Pilih PS3, PS4, PS5, PC, atau TV.");
+        upd.console_model = cm; upd.console_detect_mode = mode;
+        const matched = await findTierForConsole(cm); if (matched && b.default_tier_id === undefined) upd.default_tier_id = matched.id;
+      }
+      if (b.default_tier_id !== undefined) upd.default_tier_id = b.default_tier_id ? Number(b.default_tier_id) : null;
+      const { data, error } = await db.from("pcs").update(upd).eq("id", pcId).select().single();
+      return error ? err(400, "pc_error", error.message) : json({ pc: pcDict(data) });
+    }
     if (path === "/api/pcs/bulk" && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const prefix = String(body.name || "PS").trim();
-      const count = Math.max(1, Math.min(50, Number(body.count) || 1));
-      const dtype = String(body.device_type || "ps");
-      const rows = Array.from({ length: count }, (_, i) => ({
-        identity: `${dtype}-${prefix.toLowerCase().replace(/\s+/g, "-")}-${i + 1}-${randHex(2)}`,
-        name: `${prefix} ${String(i + 1).padStart(2, "0")}`,
-        device_type: dtype, status: "available", sort_order: i + 1, tv_token: randHex(8),
-      }));
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), pref = String(body.name || "PS").trim(), cnt = Math.max(1, Math.min(50, Number(body.count) || 1)), dt = String(body.device_type || "ps");
+      const reqM = body.console_model ? String(body.console_model).toLowerCase() : "";
+      const cm = ["ps3", "ps4", "ps5", "pc", "tv"].includes(reqM) ? reqM : detectConsole(pref, dt);
+      const tId = body.default_tier_id ? Number(body.default_tier_id) : (await findTierForConsole(cm))?.id || null;
+      const rows = Array.from({ length: cnt }, (_, i) => ({ identity: `${dt}-${pref.toLowerCase().replace(/\s+/g, "-")}-${i + 1}-${randHex(2)}`, name: `${pref} ${String(i + 1).padStart(2, "0")}`, device_type: dt, console_model: cm, console_detect_mode: reqM ? "manual" : "auto", default_tier_id: tId, status: "available", sort_order: i + 1, tv_token: randHex(8) }));
       await db.from("pcs").insert(rows);
-      return json({ created: count, names: rows.map((r) => r.name) }, 201);
+      return json({ created: cnt, names: rows.map((r) => r.name) }, 201);
     }
 
-    const startSessMatch = path.match(/^\/api\/pcs\/(\d+)\/sessions$/);
-    if (startSessMatch && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const pcId = Number(startSessMatch[1]);
-      const body = await readBody(req);
-      const { data: pc } = await db.from("pcs").select("*").eq("id", pcId).maybeSingle();
+    const ssM = path.match(/^\/api\/pcs\/(\d+)\/sessions$/);
+    if (ssM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), { data: pc } = await db.from("pcs").select("*").eq("id", Number(ssM[1])).maybeSingle();
       if (!pc) return err(404, "pc_not_found", "Unit tidak ditemukan.");
-      const useSaved = Math.max(0, Number(body.use_saved_minutes) || 0);
-      const mins = Math.max(0, Number(body.minutes) || 0);
-      const totalMins = mins + useSaved;
-      const tierId = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
-      const { data: tier } = tierId ? await db.from("pricing").select("*").eq("id", tierId).maybeSingle() : { data: null };
-      const payMethod = String(body.pay_method || "tunai");
-      let amount = mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0;
-      amount = Math.max(0, amount - (Number(body.discount_amount) || 0));
-
+      const useS = Math.max(0, Math.floor(Number(body.use_saved_minutes) || 0)), mins = Math.max(0, Math.floor(Number(body.minutes) || 0)), totM = mins + useS;
+      const tid = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
+      const tier = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
+      const pay = String(body.pay_method || "tunai"), disc = Math.max(0, Math.floor(Number(body.discount_amount) || 0));
+      const amt = Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
+      let mName: string | null = null, mWa: string | null = null;
       if (body.member_id) {
         const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
         if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
-        if (useSaved > 0) {
-          if (m.saved_minutes < useSaved) return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup.");
-          await db.from("members").update({ saved_minutes: m.saved_minutes - useSaved }).eq("id", m.id);
-          await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useSaved, saldo_akhir: m.saldo, keterangan: `Pakai ${useSaved}m di ${pc.name}`, created_by: u.username });
-        }
-        if (payMethod === "saldo" && amount > 0) {
-          if (m.saldo < amount) return err(409, "saldo_insufficient", "Saldo member tidak cukup.");
-          await db.from("members").update({ saldo: m.saldo - amount }).eq("id", m.id);
-          await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amount, saldo_akhir: m.saldo - amount, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username });
-        }
+        mName = m.nama; mWa = m.hp || null;
+        if (useS > 0) { const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - useS }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle(); if (!dM) return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username }); }
+        if (pay === "saldo" && amt > 0) { const { data: dM } = await db.from("members").update({ saldo: m.saldo - amt }).eq("id", m.id).gte("saldo", amt).select().maybeSingle(); if (!dM) return err(409, "saldo_insufficient", "Saldo member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amt, saldo_akhir: dM.saldo, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username }); }
       }
-
-      const expIso = body.is_open_billing ? new Date(Date.now() + 86400_000).toISOString() : new Date(Date.now() + totalMins * 60_000).toISOString();
-      const { data: activeSh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-      const { data: sess } = await db.from("sessions").insert({
-        pc_id: pc.id, tier_id: tier?.id || null, tier_name: tier?.tier_name || "Free", status: "active",
-        started_at: nowIso(), expires_at: expIso, minutes_purchased: totalMins, total_paid: amount,
-        created_by: u.id, cashier: u.username, is_open_billing: Boolean(body.is_open_billing),
-        member_id: body.member_id ? Number(body.member_id) : null,
-      }).select().single();
-      const { data: tx } = await db.from("transactions").insert({
-        pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null,
-        kind: useSaved > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tier?.tier_name || "Free",
-        price_per_hour: tier?.price_per_hour || 0, start_time: nowIso(), end_time: expIso,
-        duration_minutes: totalMins, amount_paid: amount, pay_method: payMethod,
-        shift_id: activeSh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null,
-        member_id: body.member_id ? Number(body.member_id) : null,
-      }).select().single();
-      await db.from("pcs").update({
-        status: "in_use", active_tier: tier?.tier_name || "Free", session_started_at: nowIso(),
-        session_expires_at: expIso, session_cashier: u.username, session_minutes: totalMins, session_total_paid: amount,
-        is_open_billing: Boolean(body.is_open_billing), is_paused: false,
-      }).eq("id", pc.id);
-      return json({ session: sess, transaction: tx }, 201);
+      const rTok = randHex(12), b = await getBrand(), invUrl = invoiceUrl(String(b.public_url), rTok);
+      const expIso = body.is_open_billing ? new Date(Date.now() + 86400_000).toISOString() : new Date(Date.now() + totM * 60_000).toISOString();
+      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      const { data: sess } = await db.from("sessions").insert({ pc_id: pc.id, tier_id: tier?.id || null, tier_name: tier?.tier_name || "PS", status: "active", started_at: nowIso(), expires_at: expIso, minutes_purchased: totM, total_paid: amt, created_by: u.id, cashier: u.username, is_open_billing: Boolean(body.is_open_billing), member_id: body.member_id ? Number(body.member_id) : null }).select().single();
+      const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tier?.tier_name || "PS", price_per_hour: tier?.price_per_hour || 0, start_time: nowIso(), end_time: expIso, duration_minutes: totM, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
+      await db.from("pcs").update({ status: "in_use", active_tier: tier?.tier_name || "PS", session_started_at: nowIso(), session_expires_at: expIso, session_cashier: u.username, session_minutes: totM, session_total_paid: amt, session_member_id: body.member_id ? Number(body.member_id) : null, session_member_name: mName, is_open_billing: Boolean(body.is_open_billing), is_paused: false }).eq("id", pc.id);
+      if (mWa) await sendFonnte(mWa, `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tier?.tier_name || "PS"})\nDurasi: ${totM} menit\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+      return json({ session: sess, transaction: tx, invoice_url: invUrl }, 201);
     }
 
-    const endSessMatch = path.match(/^\/api\/sessions\/(\d+)\/(end|extend|pause|resume|bonus|save-time)$/);
-    if (endSessMatch && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const sid = Number(endSessMatch[1]);
-      const action = endSessMatch[2];
-      const body = await readBody(req);
-      // In cloud mode pc.id doubles as session id from pcToDict
-      const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle();
-      if (!pc) return err(404, "not_found", "Sesi/unit tidak ditemukan.");
-      if (action === "end") {
-        await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
-        await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "admin_lock" }).eq("pc_id", pc.id).eq("status", "active");
-        return json({ status: "ended" });
+    const mvPrevM = path.match(/^\/api\/sessions\/(\d+)\/move-preview$/);
+    if (mvPrevM && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const fromId = Number(mvPrevM[1]), toId = Number(url.searchParams.get("to_pc_id") || 0);
+      const [{ data: from }, { data: to }, { data: tiers }] = await Promise.all([db.from("pcs").select("*").eq("id", fromId).maybeSingle(), db.from("pcs").select("*").eq("id", toId).maybeSingle(), db.from("pricing").select("*").eq("is_active", true)]);
+      if (!from || !to) return err(404, "pc_not_found", "Unit tidak ditemukan.");
+      const findT = (name?: string | null, id?: number | null) => (tiers || []).find((t) => name && t.tier_name.toUpperCase() === name.toUpperCase()) || (tiers || []).find((t) => id && t.id === id) || null;
+      const tf = findT(from.active_tier, from.default_tier_id), tt = findT(null, to.default_tier_id);
+      const rFrom = tf?.price_per_hour || 0, rTo = tt?.price_per_hour || rFrom;
+      const remSec = from.session_expires_at ? Math.max(0, (new Date(String(from.session_expires_at)).getTime() - Date.now()) / 1000) : 0;
+      const valRp = (remSec / 3600) * rFrom;
+      const convSec = rFrom > 0 && rTo > 0 ? valRp / (rTo / 3600) : remSec;
+      return json({ from_name: from.name, to_name: to.name, from_tier: tf?.tier_name || String(from.console_model || "PS").toUpperCase(), to_tier: tt?.tier_name || String(to.console_model || "PS").toUpperCase(), rate_from: rFrom, rate_to: rTo, old_remaining_seconds: remSec, new_remaining_seconds: convSec, preserved_value_rp: Math.round(valRp), default_auto_convert: Boolean(await getSet("auto_convert_time", true)) });
+    }
+    const esM = path.match(/^\/api\/sessions\/(\d+)\/(end|extend|pause|resume|bonus|save-time|move)$/);
+    if (esM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), act = esM[2], sid = Number(esM[1]);
+      if (act === "move") {
+        const toId = parsePosInt(body.to_pc_id, 1, 999999); if (toId === null) return err(422, "invalid_target", "Pilih unit tujuan.");
+        const autoConv = body.convert_time !== undefined ? Boolean(body.convert_time) : Boolean(await getSet("auto_convert_time", true));
+        const { data: res, error: rpcErr } = await db.rpc("move_session_atomic", { p_from_pc_id: sid, p_to_pc_id: toId, p_auto_convert: autoConv, p_actor: String(u.username) });
+        if (rpcErr) return err(500, "rpc_error", rpcErr.message);
+        if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "move_failed"), String(res?.detail || "Gagal pindah unit."));
+        return json(res);
       }
-      if (action === "extend") {
-        const addM = Math.max(1, Number(body.minutes) || 30);
-        const curExp = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
-        const newExp = new Date(Math.max(Date.now(), curExp) + addM * 60_000).toISOString();
-        const { data: tier } = pc.default_tier_id ? await db.from("pricing").select("*").eq("id", pc.default_tier_id).maybeSingle() : { data: null };
-        const amt = tier ? computePrice(tier.price_per_hour, addM) : 0;
-        await db.from("pcs").update({ session_expires_at: newExp, session_minutes: (pc.session_minutes || 0) + addM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
-        const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "add_time", tier: tier?.tier_name || "Standard", duration_minutes: addM, amount_paid: amt, pay_method: String(body.pay_method || "tunai"), cashier: u.username }).select().single();
-        return json({ transaction: tx, delivered: true });
+      const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle(); if (!pc) return err(404, "not_found", "Sesi/unit tidak ditemukan.");
+      if (act === "end") { await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id); await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "admin_lock" }).eq("pc_id", pc.id).eq("status", "active"); return json({ status: "ended" }); }
+      if (act === "extend") {
+        const addM = parsePosInt(body.minutes ?? 30, 1, 1440); if (addM === null) return err(422, "invalid_minutes", "Menit tambahan 1–1440.");
+        const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
+        const tier = pc.default_tier_id ? (await db.from("pricing").select("*").eq("id", pc.default_tier_id).maybeSingle()).data : null;
+        const amt = tier ? computePrice(tier.price_per_hour, addM) : 0, rTok = randHex(12), b = await getBrand();
+        await db.from("pcs").update({ session_expires_at: new Date(Math.max(Date.now(), ce) + addM * 60_000).toISOString(), session_minutes: (pc.session_minutes || 0) + addM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
+        const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "add_time", tier: tier?.tier_name || "PS", price_per_hour: tier?.price_per_hour || 0, duration_minutes: addM, amount_paid: amt, pay_method: String(body.pay_method || "tunai"), cashier: u.username, receipt_token: rTok }).select().single();
+        return json({ transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true });
       }
-      if (action === "pause") {
-        await db.from("pcs").update({ is_paused: true }).eq("id", pc.id);
-        return json({ status: "paused" });
-      }
-      if (action === "resume") {
-        await db.from("pcs").update({ is_paused: false }).eq("id", pc.id);
-        return json({ status: "resumed" });
-      }
-      if (action === "bonus") {
-        const bm = Math.max(1, Number(body.minutes) || 10);
-        const curExp = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
-        await db.from("pcs").update({ session_expires_at: new Date(curExp + bm * 60_000).toISOString() }).eq("id", pc.id);
-        return json({ status: "ok" });
-      }
-      if (action === "save-time") {
-        const remMin = pc.session_expires_at ? Math.max(0, Math.floor((new Date(pc.session_expires_at).getTime() - Date.now()) / 60_000)) : 0;
-        const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
-        if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
-        await db.from("members").update({ saved_minutes: m.saved_minutes + remMin }).eq("id", m.id);
-        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "simpan_waktu", jumlah: remMin, saldo_akhir: m.saldo, keterangan: `Simpan ${remMin}m dari ${pc.name}`, created_by: u.username });
+      if (act === "pause" || act === "resume") { await db.from("pcs").update({ is_paused: act === "pause" }).eq("id", pc.id); return json({ status: act === "pause" ? "paused" : "resumed" }); }
+      if (act === "bonus") { const bm = parsePosInt(body.minutes ?? 10, 1, 240); if (bm === null) return err(422, "invalid_minutes", "Bonus 1–240 menit."); await db.from("pcs").update({ session_expires_at: new Date((pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now()) + bm * 60_000).toISOString() }).eq("id", pc.id); return json({ status: "ok" }); }
+      if (act === "save-time") {
+        const remM = pc.session_expires_at ? Math.max(0, Math.floor((new Date(pc.session_expires_at).getTime() - Date.now()) / 60_000)) : 0;
+        const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle(); if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
+        await db.from("members").update({ saved_minutes: m.saved_minutes + remM }).eq("id", m.id);
+        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "simpan_waktu", jumlah: remM, saldo_akhir: m.saldo, keterangan: `Simpan ${remM}m dari ${pc.name}`, created_by: u.username });
         await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null }).eq("id", pc.id);
-        return json({ saved_minutes: remMin, member_saved_total: m.saved_minutes + remMin });
+        return json({ saved_minutes: remM, member_saved_total: m.saved_minutes + remM });
       }
     }
 
-    // ---------- Pricing, Products, POS, Members, Shifts, Expenses, Orders ----------
-    if (path === "/api/pricing" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("pricing").select("*").order("sort_order");
-      return json({ tiers: data || [] });
+    // Pricing & Products (with image_url + normal_price_per_hour)
+    if (path === "/api/pricing" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ tiers: (await db.from("pricing").select("*").order("sort_order")).data || [] }); }
+    const prM = path.match(/^\/api\/pricing\/(\d+)$/);
+    if (prM && method === "PATCH") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req), upd: Record<string, unknown> = { updated_at: nowIso() };
+      for (const k of ["tier_name", "price_per_hour", "normal_price_per_hour", "is_active", "note"]) if (b[k] !== undefined) upd[k] = b[k];
+      return json({ tier: (await db.from("pricing").update(upd).eq("id", Number(prM[1])).select().single()).data });
     }
     if (path === "/api/pricing/quote" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const mins = Math.max(1, Number(url.searchParams.get("minutes") || 60));
-      const tid = Number(url.searchParams.get("tier_id") || 0);
-      const { data: t } = tid ? await db.from("pricing").select("*").eq("id", tid).maybeSingle() : { data: null };
-      return json({ tier: t?.tier_name || "Free", minutes: mins, amount: t ? computePrice(t.price_per_hour, mins) : 0 });
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const mins = Math.max(1, Math.min(1440, Number(url.searchParams.get("minutes") || 60))), tid = Number(url.searchParams.get("tier_id") || 0);
+      const t = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
+      return json({ tier: t?.tier_name || "PS", minutes: mins, amount: t ? computePrice(t.price_per_hour, mins) : 0 });
     }
     if (path === "/api/products" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("products").select("*").order("sort_order").order("id");
-      return json({ products: data || [] });
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      return json({ products: (await db.from("products").select("*").eq("is_active", true).order("sort_order").order("id")).data || [] });
     }
     if (path === "/api/products" && method === "POST") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const imgUrl = b.image_url ? String(b.image_url).trim() : null;
+      if (imgUrl && !isValidImageUrl(imgUrl)) return err(422, "invalid_image", "Foto menu harus WebP/JPG/PNG dan maksimal 1 MB.");
       const { data, error } = await db.from("products").insert({
-        nama: String(body.nama || "").trim(), harga: Number(body.harga) || 0,
-        kategori: body.kategori ? String(body.kategori) : null,
-        stok: body.stok === null || body.stok === undefined || body.stok === "" ? null : Number(body.stok),
+        nama: String(b.nama || "").trim(), harga: Math.max(0, Math.floor(Number(b.harga) || 0)),
+        kategori: b.kategori ? String(b.kategori) : null, image_url: imgUrl,
+        deskripsi: b.deskripsi ? String(b.deskripsi).trim().slice(0, 400) : null,
+        stok: b.stok == null || b.stok === "" ? null : Math.max(0, Math.floor(Number(b.stok))),
       }).select().single();
-      if (error) return err(400, "product_error", error.message);
-      return json({ product: data }, 201);
+      return error ? err(400, "product_error", error.message) : json({ product: data }, 201);
     }
-    const prodMatch = path.match(/^\/api\/products\/(\d+)$/);
-    if (prodMatch && method === "PATCH") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const upd: Record<string, unknown> = {};
-      for (const k of ["nama", "kategori", "harga", "stok", "is_active"]) if (body[k] !== undefined) upd[k] = body[k];
-      const { data, error } = await db.from("products").update(upd).eq("id", Number(prodMatch[1])).select().single();
-      if (error) return err(400, "product_error", error.message);
-      return json({ product: data });
+    const pImgM = path.match(/^\/api\/products\/(\d+)\/image$/);
+    if (pImgM && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const b = await rBody(req), imgUrl = String(b.data_url || b.image_url || "").trim();
+      if (imgUrl && !isValidImageUrl(imgUrl)) return err(422, "invalid_image", "Foto menu harus WebP/JPG/PNG dan maksimal 1 MB.");
+      const { data, error } = await db.from("products").update({ image_url: imgUrl || null, updated_at: nowIso() }).eq("id", Number(pImgM[1])).select().single();
+      return error ? err(400, "product_error", error.message) : json({ product: data });
     }
-    if (prodMatch && method === "DELETE") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      await db.from("products").update({ is_active: false }).eq("id", Number(prodMatch[1]));
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    const pM = path.match(/^\/api\/products\/(\d+)$/);
+    if (pM && method === "PATCH") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req), upd: Record<string, unknown> = { updated_at: nowIso() };
+      for (const k of ["nama", "kategori", "harga", "stok", "is_active"]) if (b[k] !== undefined) upd[k] = b[k];
+      if (b.deskripsi !== undefined) upd.deskripsi = b.deskripsi ? String(b.deskripsi).trim().slice(0, 400) : null;
+      if (b.image_url !== undefined) {
+        const imgUrl = b.image_url ? String(b.image_url).trim() : null;
+        if (imgUrl && !isValidImageUrl(imgUrl)) return err(422, "invalid_image", "Foto menu harus WebP/JPG/PNG dan maksimal 1 MB.");
+        upd.image_url = imgUrl;
+      }
+      const { data, error } = await db.from("products").update(upd).eq("id", Number(pM[1])).select().single();
+      return error ? err(400, "product_error", error.message) : json({ product: data });
     }
+    if (pM && method === "DELETE") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; await db.from("products").update({ is_active: false }).eq("id", Number(pM[1])); return new Response(null, { status: 204, headers: CORS }); }
     if (path === "/api/pos/sales" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data: sales } = await db.from("pos_sales").select("*, pos_sale_items(*)").order("sold_at", { ascending: false }).limit(20);
-      return json({ sales: (sales || []).map((s) => ({ ...s, items: s.pos_sale_items || [] })) });
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [{ data }, b] = await Promise.all([db.from("pos_sales").select("*, pos_sale_items(*)").order("sold_at", { ascending: false }).limit(20), getBrand()]);
+      return json({ sales: (data || []).map((s) => ({ ...s, items: s.pos_sale_items || [], invoice_url: s.receipt_token ? invoiceUrl(String(b.public_url), s.receipt_token) : null })) });
     }
     if (path === "/api/pos/sale" && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const items = Array.isArray(body.items) ? body.items : [];
-      let total = 0;
-      const lines: Array<Record<string, unknown>> = [];
-      for (const it of items) {
-        const { data: pr } = await db.from("products").select("*").eq("id", Number(it.product_id)).maybeSingle();
-        if (!pr) continue;
-        const qty = Math.max(1, Number(it.qty) || 1);
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      let total = 0; const lines: Array<Record<string, unknown>> = [];
+      for (const it of Array.isArray(b.items) ? b.items : []) {
+        const qty = parsePosInt(it?.qty, 1, 100); if (qty === null) return err(422, "invalid_qty", "Jumlah item harus positif (1–100).");
+        const { data: pr } = await db.from("products").select("*").eq("id", Number(it.product_id)).maybeSingle(); if (!pr) continue;
         total += pr.harga * qty;
         lines.push({ product_id: pr.id, nama: pr.nama, harga: pr.harga, qty, subtotal: pr.harga * qty });
         if (pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - qty) }).eq("id", pr.id);
       }
+      const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
       const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-      const { data: sale } = await db.from("pos_sales").insert({
-        shift_id: sh?.id || null, pay_method: String(body.pay_method || "tunai"),
-        seat: body.seat ? String(body.seat) : null, total, cashier: u.username,
-      }).select().single();
+      const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: String(b.pay_method || "tunai"), seat: b.seat ? String(b.seat) : null, total, cashier: u.username, receipt_token: rTok }).select().single();
       if (sale && lines.length) await db.from("pos_sale_items").insert(lines.map((l) => ({ ...l, sale_id: sale.id })));
-      return json({ sale: { ...sale, items: lines } }, 201);
+      return json({ sale: { ...sale, items: lines }, invoice_url: invUrl }, 201);
     }
 
-    if (path === "/api/members" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("members").select("*").order("id", { ascending: false });
-      return json({ members: (data || []).map(memberDict) });
-    }
+    // Remaining routes (Members, Shifts, Orders, Expenses, Notifications, Settings, Owner Studio, Developer)
+    if (path === "/api/members" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ members: ((await db.from("members").select("*").order("id", { ascending: false })).data || []).map(mDict) }); }
     if (path === "/api/members" && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const { data, error } = await db.from("members").insert({
-        kode: `MBR-${randHex(3).toUpperCase()}`, nama: String(body.nama || "").trim(),
-        hp: body.hp ? (normalizeWhatsapp(String(body.hp)) || String(body.hp)) : null,
-        tier: String(body.tier || "Reguler"), discount_pct: Number(body.discount_pct) || 0,
-      }).select().single();
-      if (error) return err(400, "member_error", error.message);
-      return json({ member: memberDict(data) }, 201);
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("members").insert({ kode: `MBR-${randHex(3).toUpperCase()}`, nama: String(b.nama || "").trim(), hp: b.hp ? (normWa(String(b.hp)) || String(b.hp)) : null, tier: String(b.tier || "Reguler"), discount_pct: Math.max(0, Math.min(100, Number(b.discount_pct) || 0)) }).select().single();
+      return error ? err(400, "member_error", error.message) : json({ member: mDict(data) }, 201);
     }
-    const topupMatch = path.match(/^\/api\/members\/(\d+)\/topup$/);
-    if (topupMatch && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const mid = Number(topupMatch[1]);
-      const amt = Math.max(1, Number((await readBody(req)).amount) || 0);
-      const { data: m } = await db.from("members").select("*").eq("id", mid).maybeSingle();
-      if (!m) return err(404, "not_found", "Member tidak ditemukan.");
+    const tpM = path.match(/^\/api\/members\/(\d+)\/topup$/);
+    if (tpM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const mid = Number(tpM[1]), amt = parsePosInt((await rBody(req)).amount, 100, 50_000_000);
+      if (amt === null) return err(422, "invalid_amount", "Nominal top-up Rp100–Rp50.000.000.");
+      const { data: m } = await db.from("members").select("*").eq("id", mid).maybeSingle(); if (!m) return err(404, "not_found", "Member tidak ditemukan.");
       await db.from("members").update({ saldo: m.saldo + amt }).eq("id", mid);
       await db.from("member_mutasi").insert({ member_id: mid, jenis: "topup", jumlah: amt, saldo_akhir: m.saldo + amt, keterangan: "Top-up saldo kasir", created_by: u.username });
       return json({ saldo: m.saldo + amt });
     }
-
     if (path === "/api/shifts/active" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
       const { data: sh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
       if (!sh) return json({ shift: null });
-      const [txs, sales, exps] = await Promise.all([
-        db.from("transactions").select("pay_method,amount_paid,duration_minutes").eq("shift_id", sh.id),
-        db.from("pos_sales").select("pay_method,total").eq("shift_id", sh.id),
-        db.from("expenses").select("jumlah,sumber").eq("shift_id", sh.id).eq("status", "aktif"),
-      ]);
-      const sewa_tunai = (txs.data || []).filter((t) => t.pay_method === "tunai").reduce((a, t) => a + t.amount_paid, 0);
-      const sewa_qris = (txs.data || []).filter((t) => t.pay_method === "qris").reduce((a, t) => a + t.amount_paid, 0);
-      const fnb_tunai = (sales.data || []).filter((s) => s.pay_method === "tunai").reduce((a, s) => a + s.total, 0);
-      const fnb_qris = (sales.data || []).filter((s) => s.pay_method === "qris").reduce((a, s) => a + s.total, 0);
-      const peng_laci = (exps.data || []).filter((e) => e.sumber === "laci").reduce((a, e) => a + e.jumlah, 0);
-      const peng_rek = (exps.data || []).filter((e) => e.sumber !== "laci").reduce((a, e) => a + e.jumlah, 0);
-      return json({
-        shift: {
-          ...sh, sewa_tunai, sewa_qris, sewa_count: (txs.data || []).length,
-          sewa_minutes: (txs.data || []).reduce((a, t) => a + (t.duration_minutes || 0), 0),
-          fnb_tunai, fnb_qris, fnb_count: (sales.data || []).length,
-          pengeluaran_laci: peng_laci, pengeluaran_rekening: peng_rek,
-          kas_seharusnya: (sh.kas_awal || 0) + sewa_tunai + fnb_tunai - peng_laci,
-        },
-      });
+      const [txs, sales, exps] = await Promise.all([db.from("transactions").select("pay_method,amount_paid,duration_minutes").eq("shift_id", sh.id), db.from("pos_sales").select("pay_method,total").eq("shift_id", sh.id), db.from("expenses").select("jumlah,sumber").eq("shift_id", sh.id).eq("status", "aktif")]);
+      const st = (txs.data || []).filter((t) => t.pay_method === "tunai").reduce((a, t) => a + t.amount_paid, 0);
+      const sq = (txs.data || []).filter((t) => t.pay_method === "qris").reduce((a, t) => a + t.amount_paid, 0);
+      const ft = (sales.data || []).filter((s) => s.pay_method === "tunai").reduce((a, s) => a + s.total, 0);
+      const fq = (sales.data || []).filter((s) => s.pay_method === "qris").reduce((a, s) => a + s.total, 0);
+      const pl = (exps.data || []).filter((e) => e.sumber === "laci").reduce((a, e) => a + e.jumlah, 0);
+      const pr = (exps.data || []).filter((e) => e.sumber !== "laci").reduce((a, e) => a + e.jumlah, 0);
+      return json({ shift: { ...sh, sewa_tunai: st, sewa_qris: sq, sewa_count: (txs.data || []).length, sewa_minutes: (txs.data || []).reduce((a, t) => a + (t.duration_minutes || 0), 0), fnb_tunai: ft, fnb_qris: fq, fnb_count: (sales.data || []).length, pengeluaran_laci: pl, pengeluaran_rekening: pr, kas_seharusnya: (sh.kas_awal || 0) + st + ft - pl } });
     }
-    if (path === "/api/shifts" && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const { data } = await db.from("shifts").insert({ opened_by: u.id, kas_awal: Math.max(0, Number(body.kas_awal) || 0), status: "buka" }).select().single();
-      return json({ shift: data }, 201);
-    }
-    if (path === "/api/shifts" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("shifts").select("*").order("id", { ascending: false }).limit(20);
-      return json({ shifts: data || [] });
-    }
-    const shiftCloseMatch = path.match(/^\/api\/shifts\/(\d+)\/tutup$/);
-    if (shiftCloseMatch && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const shId = Number(shiftCloseMatch[1]);
-      const body = await readBody(req);
-      const { data: sh } = await db.from("shifts").select("*").eq("id", shId).maybeSingle();
+    if (path === "/api/shifts" && method === "POST") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req); return json({ shift: (await db.from("shifts").insert({ opened_by: u.id, kas_awal: Math.max(0, Math.floor(Number(b.kas_awal) || 0)), status: "buka" }).select().single()).data }, 201); }
+    if (path === "/api/shifts" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ shifts: (await db.from("shifts").select("*").order("id", { ascending: false }).limit(20)).data || [] }); }
+    const scM = path.match(/^\/api\/shifts\/(\d+)\/tutup$/);
+    if (scM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data: sh } = await db.from("shifts").select("*").eq("id", Number(scM[1])).maybeSingle();
       if (!sh || sh.status !== "buka") return err(404, "shift_not_open", "Shift aktif tidak ditemukan.");
-      const [txs, sales, exps] = await Promise.all([
-        db.from("transactions").select("pay_method,amount_paid,duration_minutes").eq("shift_id", sh.id),
-        db.from("pos_sales").select("pay_method,total").eq("shift_id", sh.id),
-        db.from("expenses").select("jumlah,sumber").eq("shift_id", sh.id).eq("status", "aktif"),
-      ]);
-      const sewa_tunai = (txs.data || []).filter((t) => t.pay_method === "tunai").reduce((a, t) => a + t.amount_paid, 0);
-      const sewa_qris = (txs.data || []).filter((t) => t.pay_method === "qris").reduce((a, t) => a + t.amount_paid, 0);
-      const fnb_tunai = (sales.data || []).filter((s) => s.pay_method === "tunai").reduce((a, s) => a + s.total, 0);
-      const fnb_qris = (sales.data || []).filter((s) => s.pay_method === "qris").reduce((a, s) => a + s.total, 0);
-      const peng_laci = (exps.data || []).filter((e) => e.sumber === "laci").reduce((a, e) => a + e.jumlah, 0);
-      const peng_rek = (exps.data || []).filter((e) => e.sumber !== "laci").reduce((a, e) => a + e.jumlah, 0);
-      const seharusnya = (sh.kas_awal || 0) + sewa_tunai + fnb_tunai - peng_laci;
-      const fisik = Math.max(0, Number(body.kas_fisik) || 0);
-      const selisih = fisik - seharusnya;
-      const ditinggal = Math.max(0, Math.min(Number(body.kas_ditinggal) || 0, fisik));
-      const { data: closed } = await db.from("shifts").update({
-        status: "tutup", closed_at: nowIso(), kas_fisik: fisik, kas_seharusnya: seharusnya,
-        selisih, kas_ditinggal: ditinggal, setoran: fisik - ditinggal,
-        catatan: body.catatan ? String(body.catatan) : null, closed_by: u.username,
-      }).eq("id", sh.id).select().single();
-      return json({
-        ...closed, sewa_tunai, sewa_qris, sewa_count: (txs.data || []).length,
-        sewa_minutes: (txs.data || []).reduce((a, t) => a + (t.duration_minutes || 0), 0),
-        fnb_tunai, fnb_qris, fnb_count: (sales.data || []).length,
-        pengeluaran_laci: peng_laci, pengeluaran_rekening: peng_rek,
-        wa_text: `*TUTUP KAS - Shift #${sh.id}*\nKasir: ${u.username}\nSeharusnya: Rp${seharusnya.toLocaleString("id-ID")}\nFisik: Rp${fisik.toLocaleString("id-ID")}\nSelisih: Rp${selisih.toLocaleString("id-ID")}\nSetoran: Rp${(fisik - ditinggal).toLocaleString("id-ID")}`,
-      });
+      const [txs, sales, exps] = await Promise.all([db.from("transactions").select("pay_method,amount_paid,duration_minutes").eq("shift_id", sh.id), db.from("pos_sales").select("pay_method,total").eq("shift_id", sh.id), db.from("expenses").select("jumlah,sumber").eq("shift_id", sh.id).eq("status", "aktif")]);
+      const st = (txs.data || []).filter((t) => t.pay_method === "tunai").reduce((a, t) => a + t.amount_paid, 0);
+      const sq = (txs.data || []).filter((t) => t.pay_method === "qris").reduce((a, t) => a + t.amount_paid, 0);
+      const ft = (sales.data || []).filter((s) => s.pay_method === "tunai").reduce((a, s) => a + s.total, 0);
+      const fq = (sales.data || []).filter((s) => s.pay_method === "qris").reduce((a, s) => a + s.total, 0);
+      const pl = (exps.data || []).filter((e) => e.sumber === "laci").reduce((a, e) => a + e.jumlah, 0);
+      const pr = (exps.data || []).filter((e) => e.sumber !== "laci").reduce((a, e) => a + e.jumlah, 0);
+      const seh = (sh.kas_awal || 0) + st + ft - pl, fis = Math.max(0, Math.floor(Number(b.kas_fisik) || 0)), sel = fis - seh, dit = Math.max(0, Math.min(Math.floor(Number(b.kas_ditinggal) || 0), fis));
+      const { data: cl } = await db.from("shifts").update({ status: "tutup", closed_at: nowIso(), kas_fisik: fis, kas_seharusnya: seh, selisih: sel, kas_ditinggal: dit, setoran: fis - dit, catatan: b.catatan ? String(b.catatan) : null, closed_by: u.username }).eq("id", sh.id).select().single();
+      return json({ ...cl, sewa_tunai: st, sewa_qris: sq, sewa_count: (txs.data || []).length, sewa_minutes: (txs.data || []).reduce((a, t) => a + (t.duration_minutes || 0), 0), fnb_tunai: ft, fnb_qris: fq, fnb_count: (sales.data || []).length, pengeluaran_laci: pl, pengeluaran_rekening: pr, wa_text: `*TUTUP KAS - Shift #${sh.id}*\nKasir: ${u.username}\nSeharusnya: Rp${seh.toLocaleString("id-ID")}\nFisik: Rp${fis.toLocaleString("id-ID")}\nSelisih: Rp${sel.toLocaleString("id-ID")}\nSetoran: Rp${(fis - dit).toLocaleString("id-ID")}` });
     }
-
-    if (path === "/api/self-orders" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("self_orders").select("*").order("created_at", { ascending: false }).limit(100);
-      return json({ orders: (data || []).map((o) => ({ ...o, items: o.items_json ? JSON.parse(o.items_json) : [] })) });
-    }
-    const ordActMatch = path.match(/^\/api\/self-orders\/(\d+)\/(approve|reject)$/);
-    if (ordActMatch && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const oid = Number(ordActMatch[1]);
-      const { data: o } = await db.from("self_orders").select("*").eq("id", oid).eq("status", "pending").maybeSingle();
+    if (path === "/api/self-orders" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const { data } = await db.from("self_orders").select("*").order("created_at", { ascending: false }).limit(100); return json({ orders: (data || []).map((o) => ({ ...o, items: o.items_json ? JSON.parse(o.items_json) : [] })) }); }
+    const oaM = path.match(/^\/api\/self-orders\/(\d+)\/(approve|reject)$/);
+    if (oaM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const { data: o } = await db.from("self_orders").select("*").eq("id", Number(oaM[1])).eq("status", "pending").maybeSingle();
       if (!o) return err(404, "not_found", "Order pending tidak ditemukan.");
-      if (ordActMatch[2] === "reject") {
-        const { data: upd } = await db.from("self_orders").update({ status: "rejected", approved_by: `manual:${u.username}`, resolved_at: nowIso() }).eq("id", oid).select().single();
-        return json({ order: upd });
-      }
+      if (oaM[2] === "reject") return json({ order: (await db.from("self_orders").update({ status: "rejected", approved_by: `manual:${u.username}`, resolved_at: nowIso() }).eq("id", o.id).select().single()).data });
+      const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
       if (o.order_type === "fnb") {
         const items = o.items_json ? JSON.parse(o.items_json) : [];
-        const { data: sale } = await db.from("pos_sales").insert({ pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username }).select().single();
+        const { data: sale } = await db.from("pos_sales").insert({ pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username, receipt_token: rTok }).select().single();
         if (sale && items.length) await db.from("pos_sale_items").insert(items.map((i: Record<string, unknown>) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
       } else if (o.pc_id) {
         const { data: pc } = await db.from("pcs").select("*").eq("id", o.pc_id).maybeSingle();
         if (pc) {
-          const curExp = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0;
-          const baseMs = pc.status === "in_use" && curExp > Date.now() ? curExp : Date.now();
-          await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && curExp > Date.now() ? pc.session_started_at : nowIso(), session_expires_at: new Date(baseMs + o.minutes * 60_000).toISOString(), session_cashier: u.username, session_minutes: (pc.session_minutes || 0) + o.minutes }).eq("id", pc.id);
-          await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: o.minutes, amount_paid: o.base_amount, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, cashier: u.username, note: o.order_code, member_id: o.member_id });
+          const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, bm = pc.status === "in_use" && ce > Date.now() ? ce : Date.now();
+          let mName: string | null = pc.session_member_name || null;
+          if (o.member_id && !mName) { const { data: m } = await db.from("members").select("nama").eq("id", o.member_id).maybeSingle(); mName = m?.nama || null; }
+          await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && ce > Date.now() ? pc.session_started_at : nowIso(), session_expires_at: new Date(bm + o.minutes * 60_000).toISOString(), session_cashier: u.username, session_minutes: (pc.session_minutes || 0) + o.minutes, session_member_id: o.member_id || pc.session_member_id, session_member_name: mName }).eq("id", pc.id);
+          await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: o.minutes, amount_paid: o.base_amount, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, cashier: u.username, note: o.order_code, member_id: o.member_id, receipt_token: rTok });
         }
       }
-      const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `manual:${u.username}`, resolved_at: nowIso() }).eq("id", oid).select().single();
-      return json({ order: done });
+      return json({ order: (await db.from("self_orders").update({ status: "approved", approved_by: `manual:${u.username}`, resolved_at: nowIso() }).eq("id", o.id).select().single()).data, invoice_url: invUrl });
     }
-
-    if (path === "/api/expenses" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("expenses").select("*").order("created_at", { ascending: false }).limit(50);
-      return json({ expenses: data || [] });
-    }
+    if (path === "/api/expenses" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ expenses: (await db.from("expenses").select("*").order("created_at", { ascending: false }).limit(50)).data || [] }); }
     if (path === "/api/expenses" && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
       const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-      const { data } = await db.from("expenses").insert({ shift_id: sh?.id || null, kategori: String(body.kategori || "operasional"), jumlah: Number(body.jumlah) || 0, keterangan: body.keterangan ? String(body.keterangan) : null, sumber: String(body.sumber || "laci"), created_by: u.username }).select().single();
-      return json({ expense: data }, 201);
+      return json({ expense: (await db.from("expenses").insert({ shift_id: sh?.id || null, kategori: String(b.kategori || "operasional"), jumlah: Math.max(0, Math.floor(Number(b.jumlah) || 0)), keterangan: b.keterangan ? String(b.keterangan) : null, sumber: String(b.sumber || "laci"), created_by: u.username }).select().single()).data }, 201);
     }
-
     if (path === "/api/transactions" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("transactions").select("*").order("sold_at", { ascending: false }).limit(200);
-      return json({ items: data || [], total: (data || []).length });
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [{ data }, b] = await Promise.all([db.from("transactions").select("*").order("sold_at", { ascending: false }).limit(200), getBrand()]);
+      const items = (data || []).map((t) => ({ ...t, invoice_url: t.receipt_token ? invoiceUrl(String(b.public_url), t.receipt_token) : null }));
+      return json({ items, total: items.length });
     }
-    if (path === "/api/notifications" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("notifications").select("*").order("created_at", { ascending: false }).limit(40);
-      return json({ notifications: data || [], unread: (data || []).filter((n) => !n.is_read).length });
-    }
-    if (path === "/api/notifications/read-all" && method === "POST") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      await db.from("notifications").update({ is_read: true }).eq("is_read", false);
-      return json({ status: "ok" });
-    }
-
+    if (path === "/api/notifications" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const { data } = await db.from("notifications").select("*").order("created_at", { ascending: false }).limit(40); return json({ notifications: data || [], unread: (data || []).filter((n) => !n.is_read).length }); }
+    if (path === "/api/notifications/read-all" && method === "POST") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; await db.from("notifications").update({ is_read: true }).eq("is_read", false); return json({ status: "ok" }); }
     if (path === "/api/settings" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const [b, sRows] = await Promise.all([getBranding(), db.from("app_settings").select("*")]);
-      const out: Record<string, unknown> = { ...b };
-      for (const row of sRows.data || []) {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [b, sR] = await Promise.all([getBrand(), db.from("app_settings").select("*")]);
+      const out: Record<string, unknown> = { ...b, auto_convert_time: true };
+      for (const row of sR.data || []) {
         if (row.key === "portal_jwt_secret") continue;
-        let val: unknown;
-        try { val = JSON.parse(row.value_json); } catch { val = row.value_json; }
-        out[row.key] = SENSITIVE_SETTING_KEYS.has(row.key) && !OWNER_ROLES.has(String(u.role)) && val ? "********" : val;
+        let v: unknown; try { v = JSON.parse(row.value_json); } catch { v = row.value_json; }
+        out[row.key] = SENSITIVE_KEYS.has(row.key) && !OWNER_ROLES.has(String(u.role)) && v ? "********" : v;
       }
       return json({ settings: out });
     }
     if (path === "/api/settings" && method === "PUT") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      for (const [k, v] of Object.entries(body)) {
-        if (k === "portal_jwt_secret" || (SENSITIVE_SETTING_KEYS.has(k) && v === "********")) continue;
-        await setSetting(k, v);
-      }
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      for (const [k, v] of Object.entries(b)) if (k !== "portal_jwt_secret" && !(SENSITIVE_KEYS.has(k) && v === "********")) await setSet(k, v);
       return json({ status: "ok" });
     }
 
-    // ---------- Owner Studio ----------
     if (path === "/api/platform/branding" && method === "PUT") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const bUpdates: Record<string, unknown> = { updated_at: nowIso() };
-      for (const k of ["cafe_name", "tagline", "cafe_address", "cafe_phone", "logo_url", "primary_color", "accent_color", "qris_merchant_name", "qris_nmid", "qris_static_payload", "public_url", "running_text"]) {
-        if (body[k] !== undefined && body[k] !== null) bUpdates[k] = body[k];
-      }
-      if (Object.keys(bUpdates).length > 1) await db.from("app_branding").update(bUpdates).eq("id", 1);
-      if (body.fonnte_enabled !== undefined) await setSetting("fonnte_enabled", Boolean(body.fonnte_enabled));
-      if (typeof body.fonnte_token === "string" && body.fonnte_token !== "********") await setSetting("fonnte_token", body.fonnte_token.trim());
-      return json(await getBranding());
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req), upd: Record<string, unknown> = { updated_at: nowIso() };
+      for (const k of ["cafe_name", "tagline", "cafe_address", "cafe_phone", "logo_url", "primary_color", "accent_color", "qris_merchant_name", "qris_nmid", "qris_static_payload", "public_url", "running_text"]) if (b[k] != null) upd[k] = b[k];
+      if (Object.keys(upd).length > 1) await db.from("app_branding").update(upd).eq("id", 1);
+      if (b.fonnte_enabled !== undefined) await setSet("fonnte_enabled", Boolean(b.fonnte_enabled));
+      if (typeof b.fonnte_token === "string" && b.fonnte_token !== "********") await setSet("fonnte_token", b.fonnte_token.trim());
+      return json(await getBrand());
     }
     if (path === "/api/platform/logo" && method === "POST") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const dataUrl = String((await readBody(req)).data_url || "").trim();
-      if (!dataUrl.startsWith("data:image/") || dataUrl.length > 1_500_000) return err(422, "invalid_image", "Gambar harus PNG/JPG/WebP < 1 MB.");
-      await db.from("app_branding").update({ logo_url: dataUrl, updated_at: nowIso() }).eq("id", 1);
-      return json({ logo_url: dataUrl });
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const du = String((await rBody(req)).data_url || "").trim();
+      if (!isValidImageUrl(du)) return err(422, "invalid_image", "Gambar harus PNG/JPG/WebP < 1 MB.");
+      await db.from("app_branding").update({ logo_url: du, updated_at: nowIso() }).eq("id", 1);
+      return json({ logo_url: du });
     }
-    if (path === "/api/platform/fonnte/status" && method === "GET") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      return json({ enabled: Boolean(await getSetting("fonnte_enabled", false)), configured: Boolean(String((await getSetting("fonnte_token", "")) || "").trim()) });
-    }
-    if (path === "/api/platform/fonnte/test" && method === "POST") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const b = await getBranding();
-      return json(await sendFonnte(String(body.whatsapp || ""), String(body.message || `Test pesan WhatsApp dari *${b.cafe_name}* via Fonnte!`), true));
-    }
-
-    if (path === "/api/platform/branches" && method === "GET") {
-      const u = await requireRole(req, "staff");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("branches").select("*").order("id");
-      return json({ branches: data || [] });
-    }
+    if (path === "/api/platform/fonnte/status" && method === "GET") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; return json({ enabled: Boolean(await getSet("fonnte_enabled", false)), configured: Boolean(String((await getSet("fonnte_token", "")) || "").trim()) }); }
+    if (path === "/api/platform/fonnte/test" && method === "POST") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req), br = await getBrand(); return json(await sendFonnte(String(b.whatsapp || ""), String(b.message || `Test pesan WhatsApp dari *${br.cafe_name}* via Fonnte!`), true)); }
+    if (path === "/api/platform/branches" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ branches: (await db.from("branches").select("*").order("id")).data || [] }); }
     if (path === "/api/platform/branches" && method === "POST") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const { data, error } = await db.from("branches").insert({
-        owner_id: u.id, kode: String(body.kode || "").trim().toUpperCase(),
-        nama: String(body.nama || "").trim(), alamat: body.alamat || null,
-        whatsapp: body.whatsapp ? normalizeWhatsapp(String(body.whatsapp)) : null,
-      }).select().single();
-      if (error) return err(409, "branch_exists", error.message);
-      return json({ branch: data }, 201);
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      const { data, error } = await db.from("branches").insert({ owner_id: u.id, kode: String(b.kode || "").trim().toUpperCase(), nama: String(b.nama || "").trim(), alamat: b.alamat || null, whatsapp: b.whatsapp ? normWa(String(b.whatsapp)) : null }).select().single();
+      return error ? err(409, "branch_exists", error.message) : json({ branch: data }, 201);
     }
-    const brMatch = path.match(/^\/api\/platform\/branches\/(\d+)$/);
-    if (brMatch && method === "PATCH") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const { data } = await db.from("branches").update(await readBody(req)).eq("id", Number(brMatch[1])).select().single();
-      return json({ branch: data });
-    }
-    if (brMatch && method === "DELETE") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      await db.from("branches").delete().eq("id", Number(brMatch[1]));
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-
+    const brM = path.match(/^\/api\/platform\/branches\/(\d+)$/);
+    if (brM && method === "PATCH") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; return json({ branch: (await db.from("branches").update(await rBody(req)).eq("id", Number(brM[1])).select().single()).data }); }
+    if (brM && method === "DELETE") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; await db.from("branches").delete().eq("id", Number(brM[1])); return new Response(null, { status: 204, headers: CORS }); }
     if (path === "/api/platform/staff" && method === "GET") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
       let q = db.from("users").select("*").not("role", "in", "(developer,member)").order("id");
       if (u.role !== "developer") q = q.neq("role", "owner");
-      const { data } = await q;
-      return json({ staff: (data || []).map(userDict) });
+      return json({ staff: ((await q).data || []).map(uDict) });
     }
     if (path === "/api/platform/staff" && method === "POST") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const role = ["cashier", "supervisor", "teknisi"].includes(String(body.role)) ? String(body.role) : "cashier";
-      const { data, error } = await db.from("users").insert({
-        username: String(body.username || "").trim(),
-        full_name: body.full_name || null, role,
-        whatsapp: body.whatsapp ? normalizeWhatsapp(String(body.whatsapp)) : null,
-        branch_id: body.branch_id ? Number(body.branch_id) : null,
-        owner_id: u.id, password_hash: await hashPassword(String(body.password || "")), is_active: true,
-      }).select().single();
-      if (error) return err(409, "username_taken", error.message);
-      return json({ staff: userDict(data) }, 201);
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
+      if (String(b.password || "").length < 6) return err(422, "weak_password", "Password minimal 6 karakter.");
+      const role = ["cashier", "supervisor", "teknisi"].includes(String(b.role)) ? String(b.role) : "cashier";
+      const { data, error } = await db.from("users").insert({ username: String(b.username || "").trim(), full_name: b.full_name || null, role, whatsapp: b.whatsapp ? normWa(String(b.whatsapp)) : null, branch_id: b.branch_id ? Number(b.branch_id) : null, owner_id: u.id, password_hash: await hashPw(String(b.password || "")), is_active: true }).select().single();
+      return error ? err(409, "username_taken", error.message) : json({ staff: uDict(data) }, 201);
     }
-    const staffMatch = path.match(/^\/api\/platform\/staff\/(\d+)$/);
-    if (staffMatch && method === "PATCH") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const upd: Record<string, unknown> = {};
-      for (const k of ["full_name", "role", "branch_id", "is_active"]) if (body[k] !== undefined) upd[k] = body[k];
-      if (body.new_password) upd.password_hash = await hashPassword(String(body.new_password));
-      const { data } = await db.from("users").update(upd).eq("id", Number(staffMatch[1])).select().single();
-      return json({ staff: userDict(data) });
+    const sfM = path.match(/^\/api\/platform\/staff\/(\d+)$/);
+    if (sfM && method === "PATCH") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req), upd: Record<string, unknown> = {};
+      for (const k of ["full_name", "role", "branch_id", "is_active"]) if (b[k] !== undefined) upd[k] = b[k];
+      if (b.new_password) { if (String(b.new_password).length < 6) return err(422, "weak_password", "Password minimal 6 karakter."); upd.password_hash = await hashPw(String(b.new_password)); }
+      return json({ staff: uDict((await db.from("users").update(upd).eq("id", Number(sfM[1])).select().single()).data) });
     }
-
     if (path === "/api/platform/cashier-report" && method === "GET") {
-      const u = await requireRole(req, "owner");
-      if (u instanceof Response) return u;
-      const fd = url.searchParams.get("from_date");
-      const td = url.searchParams.get("to_date");
-      let txQ = db.from("transactions").select("*");
-      let posQ = db.from("pos_sales").select("*");
-      let expQ = db.from("expenses").select("*");
-      let shQ = db.from("shifts").select("*");
-      if (fd) {
-        const s = `${fd}T00:00:00Z`;
-        txQ = txQ.gte("sold_at", s); posQ = posQ.gte("sold_at", s); expQ = expQ.gte("created_at", s); shQ = shQ.gte("opened_at", s);
-      }
-      if (td) {
-        const e = `${td}T23:59:59Z`;
-        txQ = txQ.lte("sold_at", e); posQ = posQ.lte("sold_at", e); expQ = expQ.lte("created_at", e); shQ = shQ.lte("opened_at", e);
-      }
-      const [txs, sales, exps, shifts] = await Promise.all([txQ, posQ, expQ, shQ]);
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const fd = url.searchParams.get("from_date"), td = url.searchParams.get("to_date");
+      let tQ = db.from("transactions").select("*"), pQ = db.from("pos_sales").select("*"), eQ = db.from("expenses").select("*"), sQ = db.from("shifts").select("*");
+      if (fd) { const s = `${fd}T00:00:00Z`; tQ = tQ.gte("sold_at", s); pQ = pQ.gte("sold_at", s); eQ = eQ.gte("created_at", s); sQ = sQ.gte("opened_at", s); }
+      if (td) { const e = `${td}T23:59:59Z`; tQ = tQ.lte("sold_at", e); pQ = pQ.lte("sold_at", e); eQ = eQ.lte("created_at", e); sQ = sQ.lte("opened_at", e); }
+      const [txs, sales, exps, shifts] = await Promise.all([tQ, pQ, eQ, sQ]);
       const map = new Map<string, Record<string, number | string>>();
-      const bucket = (name: string | null) => {
-        const k = (name || "system").trim() || "system";
-        if (!map.has(k)) {
-          map.set(k, { cashier: k, sewa_count: 0, sewa_total: 0, fnb_count: 0, fnb_total: 0, tunai: 0, qris: 0, transfer: 0, saldo: 0, pengeluaran: 0, void_count: 0, shift_count: 0, selisih_total: 0, risk_score: 0, grand_total: 0 });
-        }
-        return map.get(k)!;
-      };
-      for (const t of txs.data || []) {
-        const b = bucket(t.cashier);
-        if (t.is_void) { (b.void_count as number)++; continue; }
-        (b.sewa_count as number)++;
-        b.sewa_total = (b.sewa_total as number) + (t.amount_paid || 0);
-        if (["tunai", "qris", "transfer", "saldo"].includes(t.pay_method)) b[t.pay_method] = (b[t.pay_method] as number) + (t.amount_paid || 0);
-        b.grand_total = (b.sewa_total as number) + (b.fnb_total as number);
-      }
-      for (const s of sales.data || []) {
-        const b = bucket(s.cashier);
-        (b.fnb_count as number)++;
-        b.fnb_total = (b.fnb_total as number) + (s.total || 0);
-        if (["tunai", "qris", "transfer", "saldo"].includes(s.pay_method)) b[s.pay_method] = (b[s.pay_method] as number) + (s.total || 0);
-        b.grand_total = (b.sewa_total as number) + (b.fnb_total as number);
-      }
-      for (const e of exps.data || []) if (e.status === "aktif") bucket(e.created_by).pengeluaran = (bucket(e.created_by).pengeluaran as number) + (e.jumlah || 0);
-      for (const sh of shifts.data || []) if (sh.closed_by) { const b = bucket(sh.closed_by); (b.shift_count as number)++; b.selisih_total = (b.selisih_total as number) + (sh.selisih || 0); }
+      const bk = (n: string | null) => { const k = (n || "system").trim() || "system"; if (!map.has(k)) map.set(k, { cashier: k, sewa_count: 0, sewa_total: 0, fnb_count: 0, fnb_total: 0, tunai: 0, qris: 0, transfer: 0, saldo: 0, pengeluaran: 0, void_count: 0, shift_count: 0, selisih_total: 0, risk_score: 0, grand_total: 0 }); return map.get(k)!; };
+      for (const t of txs.data || []) { const b = bk(t.cashier); if (t.is_void) { (b.void_count as number)++; continue; } (b.sewa_count as number)++; b.sewa_total = (b.sewa_total as number) + (t.amount_paid || 0); if (["tunai", "qris", "transfer", "saldo"].includes(t.pay_method)) b[t.pay_method] = (b[t.pay_method] as number) + (t.amount_paid || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
+      for (const s of sales.data || []) { const b = bk(s.cashier); (b.fnb_count as number)++; b.fnb_total = (b.fnb_total as number) + (s.total || 0); if (["tunai", "qris", "transfer", "saldo"].includes(s.pay_method)) b[s.pay_method] = (b[s.pay_method] as number) + (s.total || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
+      for (const e of exps.data || []) if (e.status === "aktif") bk(e.created_by).pengeluaran = (bk(e.created_by).pengeluaran as number) + (e.jumlah || 0);
+      for (const sh of shifts.data || []) if (sh.closed_by) { const b = bk(sh.closed_by); (b.shift_count as number)++; b.selisih_total = (b.selisih_total as number) + (sh.selisih || 0); }
       const rows = Array.from(map.values()).sort((a, b) => Number(b.grand_total) - Number(a.grand_total));
-      return json({
-        cashiers: rows,
-        totals: {
-          sewa_total: rows.reduce((a, r) => a + Number(r.sewa_total), 0),
-          fnb_total: rows.reduce((a, r) => a + Number(r.fnb_total), 0),
-          grand_total: rows.reduce((a, r) => a + Number(r.grand_total), 0),
-          pengeluaran: rows.reduce((a, r) => a + Number(r.pengeluaran), 0),
-        },
-      });
+      return json({ cashiers: rows, totals: { sewa_total: rows.reduce((a, r) => a + Number(r.sewa_total), 0), fnb_total: rows.reduce((a, r) => a + Number(r.fnb_total), 0), grand_total: rows.reduce((a, r) => a + Number(r.grand_total), 0), pengeluaran: rows.reduce((a, r) => a + Number(r.pengeluaran), 0) } });
     }
-
-    // ---------- Master Developer Panel ----------
     if (path === "/api/developer/owners" && method === "GET") {
-      const u = await requireRole(req, "developer");
-      if (u instanceof Response) return u;
-      const [owRes, allU, allB] = await Promise.all([
-        db.from("users").select("*").in("role", ["owner", "admin"]).order("id"),
-        db.from("users").select("owner_id"),
-        db.from("branches").select("owner_id"),
-      ]);
-      const owners = (owRes.data || []).map((o) => ({
-        ...userDict(o),
-        cashier_count: (allU.data || []).filter((x) => x.owner_id === o.id).length,
-        branch_count: (allB.data || []).filter((x) => x.owner_id === o.id).length,
-      }));
-      return json({ owners });
+      const u = await reqRole(req, "developer"); if (u instanceof Response) return u;
+      const [owR, allU, allB] = await Promise.all([db.from("users").select("*").in("role", ["owner", "admin"]).order("id"), db.from("users").select("owner_id"), db.from("branches").select("owner_id")]);
+      return json({ owners: (owR.data || []).map((o) => ({ ...uDict(o), cashier_count: (allU.data || []).filter((x) => x.owner_id === o.id).length, branch_count: (allB.data || []).filter((x) => x.owner_id === o.id).length })) });
     }
     if (path === "/api/developer/owners" && method === "POST") {
-      const u = await requireRole(req, "developer");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const { data, error } = await db.from("users").insert({
-        username: String(body.username || "").trim(),
-        full_name: body.full_name || null, role: "owner",
-        brand_name: body.brand_name || null, brand_logo_url: body.brand_logo_url || null,
-        whatsapp: body.whatsapp ? normalizeWhatsapp(String(body.whatsapp)) : null,
-        password_hash: await hashPassword(String(body.password || "")), is_active: true,
-      }).select().single();
+      const u = await reqRole(req, "developer"); if (u instanceof Response) return u; const b = await rBody(req);
+      if (String(b.password || "").length < 6) return err(422, "weak_password", "Password minimal 6 karakter.");
+      const { data, error } = await db.from("users").insert({ username: String(b.username || "").trim(), full_name: b.full_name || null, role: "owner", brand_name: b.brand_name || null, brand_logo_url: b.brand_logo_url || null, whatsapp: b.whatsapp ? normWa(String(b.whatsapp)) : null, password_hash: await hashPw(String(b.password || "")), is_active: true }).select().single();
       if (error) return err(409, "username_taken", error.message);
-      if (body.brand_name) await db.from("app_branding").update({ cafe_name: String(body.brand_name) }).eq("id", 1);
-      return json({ owner: userDict(data) }, 201);
+      if (b.brand_name) await db.from("app_branding").update({ cafe_name: String(b.brand_name) }).eq("id", 1);
+      return json({ owner: uDict(data) }, 201);
     }
-    const devOwnMatch = path.match(/^\/api\/developer\/owners\/(\d+)$/);
-    if (devOwnMatch && method === "PATCH") {
-      const u = await requireRole(req, "developer");
-      if (u instanceof Response) return u;
-      const body = await readBody(req);
-      const upd: Record<string, unknown> = {};
-      for (const k of ["full_name", "brand_name", "brand_logo_url", "is_active"]) if (body[k] !== undefined) upd[k] = body[k];
-      if (body.new_password) upd.password_hash = await hashPassword(String(body.new_password));
-      const { data } = await db.from("users").update(upd).eq("id", Number(devOwnMatch[1])).select().single();
-      return json({ owner: userDict(data) });
+    const doM = path.match(/^\/api\/developer\/owners\/(\d+)$/);
+    if (doM && method === "PATCH") {
+      const u = await reqRole(req, "developer"); if (u instanceof Response) return u; const b = await rBody(req), upd: Record<string, unknown> = {};
+      for (const k of ["full_name", "brand_name", "brand_logo_url", "is_active"]) if (b[k] !== undefined) upd[k] = b[k];
+      if (b.new_password) { if (String(b.new_password).length < 6) return err(422, "weak_password", "Password minimal 6 karakter."); upd.password_hash = await hashPw(String(b.new_password)); }
+      return json({ owner: uDict((await db.from("users").update(upd).eq("id", Number(doM[1])).select().single()).data) });
     }
     if (path === "/api/developer/system" && method === "GET") {
-      const u = await requireRole(req, "developer");
-      if (u instanceof Response) return u;
-      const [ow, st, mb, br, un, ord] = await Promise.all([
-        db.from("users").select("id", { count: "exact", head: true }).in("role", ["owner", "admin"]),
-        db.from("users").select("id", { count: "exact", head: true }).in("role", ["cashier", "supervisor", "teknisi"]),
-        db.from("members").select("id", { count: "exact", head: true }),
-        db.from("branches").select("id", { count: "exact", head: true }),
-        db.from("pcs").select("id", { count: "exact", head: true }),
-        db.from("self_orders").select("id", { count: "exact", head: true }).eq("status", "pending"),
-      ]);
-      const tok = String((await getSetting("fonnte_token", "")) || "").trim();
-      return json({ owners: ow.count || 0, staff: st.count || 0, members: mb.count || 0, branches: br.count || 0, units: un.count || 0, pending_orders: ord.count || 0, fonnte_configured: Boolean(tok) });
+      const u = await reqRole(req, "developer"); if (u instanceof Response) return u;
+      const [ow, st, mb, br, un, ord] = await Promise.all([db.from("users").select("id", { count: "exact", head: true }).in("role", ["owner", "admin"]), db.from("users").select("id", { count: "exact", head: true }).in("role", ["cashier", "supervisor", "teknisi"]), db.from("members").select("id", { count: "exact", head: true }), db.from("branches").select("id", { count: "exact", head: true }), db.from("pcs").select("id", { count: "exact", head: true }), db.from("self_orders").select("id", { count: "exact", head: true }).eq("status", "pending")]);
+      return json({ owners: ow.count || 0, staff: st.count || 0, members: mb.count || 0, branches: br.count || 0, units: un.count || 0, pending_orders: ord.count || 0, fonnte_configured: Boolean(String((await getSet("fonnte_token", "")) || "").trim()) });
     }
 
-    // Minimal stubs for secondary tabs so Vercel never 404s
-    if (path === "/api/vouchers" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      return json({ vouchers: (await db.from("vouchers").select("*")).data || [] });
-    }
-    if (path === "/api/accessories" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      return json({ accessories: [] });
-    }
-    if (path === "/api/bookings" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      return json({ bookings: (await db.from("bookings").select("*").order("created_at", { ascending: false })).data || [] });
-    }
-    if (path === "/api/queue" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      return json({ queue: (await db.from("lounge_queues").select("*").order("created_at")).data || [] });
-    }
-    if (path === "/api/tournaments" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      return json({ tournaments: (await db.from("tournaments").select("*")).data || [] });
-    }
-    if (path === "/api/reports/daily" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      const t = await getTodaySummary();
-      return json({ date: nowIso().slice(0, 10), ...t, grand_total: t.total_amount, by_tier: [], by_pc: [], by_hour: Array(24).fill(0), timezone: "Asia/Jakarta" });
-    }
-    if (path === "/api/reports/series" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      return json({ days: [], total: 0 });
-    }
-    if (path === "/api/network/info" && method === "GET") {
-      const u = await requireRole(req, "staff"); if (u instanceof Response) return u;
-      const b = await getBranding();
-      const pub = String(b.public_url || "https://premiumgaming.vercel.app").replace(/\/+$/, "");
-      return json({ dashboard_url: pub, billboard_url: `${pub}/billboard`, booking_url: `${pub}/booking`, tv_kiosk_url: `${pub}/tv` });
-    }
+    if (path === "/api/vouchers" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ vouchers: (await db.from("vouchers").select("*")).data || [] }); }
+    if (path === "/api/accessories" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ accessories: [] }); }
+    if (path === "/api/bookings" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ bookings: (await db.from("bookings").select("*").order("created_at", { ascending: false })).data || [] }); }
+    if (path === "/api/queue" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ queue: (await db.from("lounge_queues").select("*").order("created_at")).data || [] }); }
+    if (path === "/api/tournaments" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ tournaments: (await db.from("tournaments").select("*")).data || [] }); }
+    if (path === "/api/reports/daily" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const t = await todaySum(); return json({ date: nowIso().slice(0, 10), ...t, grand_total: t.total_amount, by_tier: [], by_pc: [], by_hour: Array(24).fill(0), timezone: "Asia/Jakarta" }); }
+    if (path === "/api/reports/series" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ days: [], total: 0 }); }
+    if (path === "/api/network/info" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await getBrand(), pub = String(b.public_url || PUB_DEFAULT).replace(/\/+$/, ""); return json({ dashboard_url: pub, billboard_url: `${pub}/billboard`, booking_url: `${pub}/booking`, tv_kiosk_url: `${pub}/tv` }); }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di cloud API.`);
-  } catch (e) {
-    console.error("portal-api error:", e);
-    return err(500, "internal_error", String(e));
-  }
+  } catch (e) { console.error("portal-api error:", e); return err(500, "internal_error", String(e)); }
 });

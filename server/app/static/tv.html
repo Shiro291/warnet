@@ -169,12 +169,17 @@ const API_BASE = String(localStorage.getItem("warnet_server") || BUILD_API_BASE)
 const TOKEN_KEY = "warnet_tv_token";
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const api = (path, opts) => fetch(API_BASE + "/api" + path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}))
+const api = (path, opts) => {
+  const base = (API_BASE.includes("/functions/v1/portal-api") && /^\/tv\/[^/]+\/status$/.test(path))
+    ? API_BASE.replace("/functions/v1/portal-api", "/functions/v1/member-api")
+    : API_BASE;
+  return fetch(base + "/api" + path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}))
   .then(async r => {
     const d = r.status === 204 ? null : await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(d.detail || ("HTTP " + r.status)), { code: d.code });
     return d;
   });
+};
 
 let pollTimer = null, beepTimer = null, lastScreenSig = "";
 const ST = {
@@ -312,7 +317,7 @@ function render(force) {
               <li><span class="num">2</span> Login otomatis (member baru bisa daftar gratis)</li>
               <li><span class="num">3</span> TV langsung menyala dan sisa waktu berjalan</li>
             </ul>
-            <div class="short-url">${esc(displayUrl)}</div>
+            <div class="short-url">${esc(ST.unit)} · QR berganti otomatis tiap 5 mnt untuk keamanan</div>
           </div>
         </div>`;
       }

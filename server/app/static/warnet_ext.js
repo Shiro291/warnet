@@ -57,34 +57,80 @@ async function openHpModal() {
 
 async function openQrisModal(amount, label) {
   const amt = Math.max(0, Math.round(Number(amount) || 0));
+  const b = (typeof S !== "undefined" && S.brand) || {};
+  const merchant = b.qris_merchant_name || "PREMIUM GAMING - GAME";
+  const nmid = b.qris_nmid || "ID1026670759228";
+  const logoSrc = typeof brandLogoSrc === "function" ? brandLogoSrc(b.logo_url) : "/static/logo.png";
   const qrisSvg = `${apiBase()}/api/public/qris-svg?amount=${amt}`;
   const staticImg = "/static/qris.jpg";
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:440px;text-align:center" onclick="event.stopPropagation()">
-    <h2><span style="display:flex;align-items:center;gap:8px"><img src="/static/logo.png" style="width:28px;height:28px;border-radius:50%"> QRIS Pembayaran</span><button class="close" id="qclose">✕</button></h2>
-    <p class="small muted" style="margin:6px 0">${esc(label || "PREMIUM GAMING - GAME")} · NMID: <b>ID1026670759228</b></p>
-    ${amt > 0 ? `<div style="font-size:22px;font-weight:800;color:var(--neon-blue);margin:6px 0">${fmtMoney(amt)}</div>` : ""}
-    <div style="background:#fff;border-radius:14px;padding:12px;display:inline-block;max-width:100%">
-      <img id="qris-view-img" src="${amt > 0 ? qrisSvg : staticImg}" alt="QRIS Premium Gaming" style="width:100%;max-width:290px;display:block;border-radius:8px">
+  d.innerHTML = `<div class="modal" style="max-width:420px;text-align:center" onclick="event.stopPropagation()">
+    <h2><span>Pembayaran QRIS</span><button class="close" id="qclose">x</button></h2>
+    <p class="small muted" style="margin:2px 0 8px">${esc(label || merchant)}</p>
+    <div id="qris-themed-wrap" class="qris-theme-card">
+      <div class="qris-theme-head">
+        <img src="${esc(logoSrc)}" alt="Logo" onerror="this.src='/static/logo.png'">
+        <div>
+          <div class="nm">${esc(merchant)}</div>
+          <div class="nmid">NMID: ${esc(nmid)}</div>
+        </div>
+      </div>
+      ${amt > 0 ? `<div class="qris-theme-amt">${fmtMoney(amt)}</div>` : `<div class="small" style="color:#7dd3fc;margin-bottom:8px">Scan &amp; masukkan nominal</div>`}
+      <div class="qris-quiet-zone">
+        <img id="qris-view-img" src="${qrisSvg}" alt="QRIS ${esc(merchant)}" crossorigin="anonymous">
+      </div>
+      <div class="qris-theme-foot">GoPay · DANA · OVO · ShopeePay · BCA · BRI · Mandiri · BNI</div>
     </div>
     <div class="actions" style="justify-content:center;margin-top:12px">
-      ${amt > 0 ? `<button id="qtoggle">Lihat Standee Resmi</button>` : ""}
-      <button id="qprint">Cetak / Simpan</button>
+      <button type="button" class="primary" id="qsave">Simpan QR (PNG)</button>
+      <button type="button" id="qtoggle">Standee Resmi</button>
     </div>
-    <p class="small muted">${amt > 0 ? "QRIS dinamis ini sudah terisi nominal otomatis (EMVCo + CRC16)." : "Scan dengan GoPay, DANA, OVO, ShopeePay, BCA, BRI, Mandiri, BNI, dll."}</p>
+    <p class="small muted" style="margin-bottom:0">${amt > 0 ? "Nominal sudah tertanam otomatis di QRIS (EMVCo + CRC16)." : "QRIS resmi siap di-scan dari semua aplikasi e-wallet & m-banking."}</p>
   </div>`;
   d.onclick = e => { if (e.target === d) d.remove(); };
   document.body.appendChild(d);
   $("#qclose").onclick = () => d.remove();
-  let showingDynamic = amt > 0;
-  const qt = $("#qtoggle");
-  if (qt) qt.onclick = () => {
+  let showingDynamic = true;
+  $("#qtoggle").onclick = () => {
     showingDynamic = !showingDynamic;
     $("#qris-view-img").src = showingDynamic ? qrisSvg : staticImg;
-    qt.textContent = showingDynamic ? "Lihat Standee Resmi" : "Lihat QRIS Nominal Otomatis";
+    $("#qtoggle").textContent = showingDynamic ? "Standee Resmi" : "QRIS Tema Brand";
   };
-  $("#qprint").onclick = () => { window.open(staticImg, "_blank"); };
+  $("#qsave").onclick = async () => {
+    try {
+      const qrImg = $("#qris-view-img");
+      const cw = 640, ch = 820, cv = document.createElement("canvas");
+      cv.width = cw; cv.height = ch;
+      const ctx = cv.getContext("2d");
+      const grad = ctx.createLinearGradient(0, 0, cw, ch);
+      grad.addColorStop(0, "#0d1324"); grad.addColorStop(0.55, "#140f24"); grad.addColorStop(1, "#09090d");
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, cw, ch);
+      ctx.strokeStyle = "#0ea5e9"; ctx.lineWidth = 4; ctx.strokeRect(18, 18, cw - 36, ch - 36);
+      ctx.fillStyle = "#ffffff"; ctx.font = "bold 28px Arial"; ctx.textAlign = "center";
+      ctx.fillText(merchant, cw / 2, 82);
+      ctx.fillStyle = "#93c5fd"; ctx.font = "18px monospace";
+      ctx.fillText("NMID: " + nmid, cw / 2, 114);
+      if (amt > 0) {
+        ctx.fillStyle = "#38bdf8"; ctx.font = "bold 40px monospace";
+        ctx.fillText(fmtMoney(amt), cw / 2, 174);
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(90, 205, 460, 460);
+      ctx.drawImage(qrImg, 116, 231, 408, 408);
+      ctx.fillStyle = "#a5b4fc"; ctx.font = "18px Arial";
+      ctx.fillText("GoPay / DANA / OVO / ShopeePay / BCA / BRI / Mandiri", cw / 2, 718);
+      ctx.fillStyle = "#6e6e82"; ctx.font = "15px Arial";
+      ctx.fillText("Powered by ArenaOS", cw / 2, 760);
+      const a = document.createElement("a");
+      a.href = cv.toDataURL("image/png");
+      a.download = `QRIS-${amt || "statis"}.png`;
+      a.click();
+      toast("Gambar QRIS berhasil disimpan!", "ok");
+    } catch (e) {
+      window.open(qrisSvg, "_blank");
+    }
+  };
 }
 window.openQrisModal = openQrisModal;
 
@@ -388,23 +434,35 @@ async function loadOpsTab() {
         <b>Alur Kasir:</b> Order masuk (muncul badge pending) &rarr; Kasir cek uang masuk / mutasi QRIS / tunai &rarr; Klik <b>ACC</b> (waktu PS langsung jalan / stok F&amp;B terpotong &amp; struk WA siap dikirim) atau <b>Tolak</b>. Jika Mode Otomatis aktif + App Owner v1.5 menyala, pembayaran QRIS kode unik akan di-ACC otomatis.
       </div>
       <div class="filters" style="background:var(--panel2);padding:12px;border-radius:10px;border:1px solid var(--line);align-items:center">
-        <label style="display:flex;gap:8px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-auto" style="width:18px;height:18px;min-height:18px;flex-shrink:0;accent-color:var(--neon-blue)" ${st.qris_auto_verify_enabled ? "checked" : ""}> <span><b>Mode Otomatis Baca Notif QRIS</b> (jika mati: wajib klik ACC / Tolak manual)</span></label>
+        <div style="display:flex;flex-direction:column;gap:8px;min-width:240px">
+          <label style="display:flex;gap:10px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-uniq" style="width:18px;min-width:18px;height:18px;min-height:18px;flex:0 0 18px;accent-color:var(--neon-blue);margin:0" ${st.qris_unique_code_enabled ? "checked" : ""}> <span><b>Aktifkan Kode Unik 3 Digit (+100..999)</b></span></label>
+          <label style="display:flex;gap:10px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="or-auto" style="width:18px;min-width:18px;height:18px;min-height:18px;flex:0 0 18px;accent-color:var(--neon-blue);margin:0" ${st.qris_auto_verify_enabled ? "checked" : ""}> <span><b>Mode Otomatis Baca Notif QRIS</b> (jika mati: wajib klik ACC / Tolak manual)</span></label>
+        </div>
         <div style="flex:1;min-width:200px"><label style="margin-top:0">Webhook Secret (untuk App Android)</label><input id="or-sec" value="${esc(st.qris_webhook_secret || "")}"></div>
         <button class="primary" id="or-save">Simpan Mode</button>
       </div>
-      <table><thead><tr><th>Kode / Unit</th><th>Detail</th><th class="num">Total (Kode Unik)</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
-        ${oRes.orders.length ? oRes.orders.map(o => `<tr>
+      <table><thead><tr><th>Kode / Unit</th><th>Detail &amp; Request</th><th class="num">Total</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
+        ${oRes.orders.length ? oRes.orders.map(o => {
+          const itemLines = Array.isArray(o.items) && o.items.length
+            ? `<div class="small" style="margin-top:3px">${o.items.map(it => `${esc(it.nama)} x${it.qty}${it.note ? ` <span style="color:#fde68a">(${esc(it.note)})</span>` : ""}`).join(", ")}</div>`
+            : "";
+          return `<tr>
           <td><b>${esc(o.order_code)}</b><div class="small muted">${esc(o.pc_name)} · ${localStamp(o.created_at)}</div></td>
-          <td>${esc(o.order_type)} ${o.minutes ? o.minutes+"m" : ""} (${esc(o.pay_method)})${o.notif_raw ? `<div class="small muted">Notif: ${esc(o.notif_raw)}</div>` : ""}</td>
+          <td>${esc(o.order_type)} ${o.minutes ? o.minutes+"m" : ""} (${esc(o.pay_method)})${itemLines}${o.notif_raw ? `<div class="small muted">Notif: ${esc(o.notif_raw)}</div>` : ""}</td>
           <td class="num"><b>${fmtMoney(o.total_amount)}</b>${o.unique_code ? `<div class="small muted">unik +${o.unique_code}</div>` : ""}</td>
           <td><span class="badge">${esc(o.status)}</span>${o.approved_by ? `<div class="small muted">${esc(o.approved_by)}</div>` : ""}</td>
           <td>${o.status === "pending" ? `<button class="qris-btn small" data-oqris="${o.total_amount}" data-ocode="${esc(o.order_code)}">QRIS</button> <button class="primary small" data-oacc="${o.id}">ACC</button> <button class="danger small" data-orej="${o.id}">Tolak</button>` : "-"}</td>
-        </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada order mandiri.</td></tr>'}
+        </tr>`;
+        }).join("") : '<tr><td colspan="5" class="muted">Belum ada order mandiri.</td></tr>'}
       </tbody></table>`;
     body.querySelectorAll("[data-oqris]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.oqris, `Order ${b.dataset.ocode}`));
     $("#or-save").onclick = async () => {
-      await api("/api/settings", { method: "PUT", body: JSON.stringify({ qris_auto_verify_enabled: $("#or-auto").checked, qris_webhook_secret: $("#or-sec").value.trim() }) });
-      toast("Mode verifikasi disimpan", "ok");
+      await api("/api/settings", { method: "PUT", body: JSON.stringify({
+        qris_unique_code_enabled: $("#or-uniq").checked,
+        qris_auto_verify_enabled: $("#or-auto").checked,
+        qris_webhook_secret: $("#or-sec").value.trim(),
+      }) });
+      toast("Mode verifikasi & kode unik disimpan", "ok");
     };
     body.querySelectorAll("[data-oacc]").forEach(b => b.onclick = async () => {
       try {
@@ -875,6 +933,32 @@ setInterval(() => {
   });
 }, 1000);
 
+/* Universal QR Scanner (BarcodeDetector + pure-JS jsQR fallback + photo upload) */
+async function decodeQrFromImageSource(srcEl) {
+  const cv = document.createElement("canvas");
+  const w = srcEl.videoWidth || srcEl.naturalWidth || srcEl.width || 0;
+  const h = srcEl.videoHeight || srcEl.naturalHeight || srcEl.height || 0;
+  if (!w || !h) return null;
+  const max = 640, scale = Math.min(1, max / Math.max(w, h));
+  cv.width = Math.max(1, Math.round(w * scale));
+  cv.height = Math.max(1, Math.round(h * scale));
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(srcEl, 0, 0, cv.width, cv.height);
+  if (typeof window.jsQR === "function") {
+    const imgData = ctx.getImageData(0, 0, cv.width, cv.height);
+    const hit = window.jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: "dontInvert" });
+    if (hit && hit.data) return hit.data;
+  }
+  if ("BarcodeDetector" in window) {
+    try {
+      const det = new BarcodeDetector({ formats: ["qr_code"] });
+      const codes = await det.detect(cv);
+      if (codes.length && codes[0].rawValue) return codes[0].rawValue;
+    } catch (e) {}
+  }
+  return null;
+}
+
 function openMemberTvScanModal() {
   let camStream = null, scanTimer = null;
   const stopCam = () => {
@@ -884,22 +968,32 @@ function openMemberTvScanModal() {
   const goToken = raw => {
     const val = String(raw || "").trim();
     if (!val) return;
-    const m = val.match(/\/(?:play|tv|main)\/([a-zA-Z0-9_-]+)/);
-    const token = m ? m[1] : val;
     stopCam();
+    const fullMatch = val.match(/\/play\/([a-zA-Z0-9_-]+)(\?[^\s#]*)?/);
+    if (fullMatch) {
+      location.href = `/play/${encodeURIComponent(fullMatch[1])}${fullMatch[2] || ""}`;
+      return;
+    }
+    const m = val.match(/\/(?:tv|main)\/([a-zA-Z0-9_-]+)/);
+    const token = m ? m[1] : val;
     location.href = `/play/${encodeURIComponent(token)}`;
   };
   const d = document.createElement("div");
   d.className = "back";
   d.innerHTML = `<div class="modal" style="max-width:440px" onclick="event.stopPropagation()">
-    <h2>Scan QR di Layar TV<button class="close" id="mtv-c">×</button></h2>
-    <p class="small muted">Arahkan kamera ke QR yang muncul di layar TV untuk otomatis login &amp; memakai sisa waktu member Anda (atau gunakan aplikasi kamera bawaan HP).</p>
+    <h2>Scan QR di Layar TV<button class="close" id="mtv-c">x</button></h2>
+    <p class="small muted">Scan QR yang tampil di layar TV langsung lewat kamera web ini (mendukung Android, iPhone &amp; semua browser).</p>
     <video id="mtv-vid" class="cam-box" hidden playsinline muted></video>
+    <div id="mtv-hint" class="small muted" style="margin-bottom:6px"></div>
+    <div class="actions" style="margin:6px 0 10px">
+      <button type="button" class="primary" id="mtv-cam" style="flex:1">Aktifkan Kamera</button>
+      <button type="button" id="mtv-file-btn" style="flex:1">Scan dari Foto</button>
+      <input type="file" id="mtv-file" accept="image/*" capture="environment" hidden>
+    </div>
     <div class="filters" style="margin-top:8px">
       <div style="flex:1"><input id="mtv-in" placeholder="Atau tempel link / token TV"></div>
-      <button type="button" class="primary" id="mtv-go">Buka TV</button>
+      <button type="button" id="mtv-go">Buka TV</button>
     </div>
-    <button type="button" id="mtv-cam" style="width:100%">Aktifkan Kamera</button>
   </div>`;
   const closeAll = () => { stopCam(); d.remove(); };
   d.onclick = e => { if (e.target === d) closeAll(); };
@@ -907,22 +1001,34 @@ function openMemberTvScanModal() {
   $("#mtv-c").onclick = closeAll;
   $("#mtv-go").onclick = () => goToken($("#mtv-in").value);
   $("#mtv-in").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); goToken($("#mtv-in").value); } });
+  $("#mtv-file-btn").onclick = () => $("#mtv-file").click();
+  $("#mtv-file").onchange = async e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    const u = URL.createObjectURL(f), img = new Image();
+    img.onload = async () => {
+      URL.revokeObjectURL(u);
+      const val = await decodeQrFromImageSource(img);
+      if (val) goToken(val);
+      else toast("QR tidak terbaca di foto. Pastikan gambar jelas & tidak silau.", "err");
+    };
+    img.onerror = () => { URL.revokeObjectURL(u); toast("File gambar tidak valid.", "err"); };
+    img.src = u;
+  };
   $("#mtv-cam").onclick = async () => {
     const video = $("#mtv-vid");
-    if (!("BarcodeDetector" in window)) {
-      return toast("Browser tidak mendukung scanner bawaan. Gunakan aplikasi Kamera HP langsung ke QR di layar TV.", "err", 6000);
-    }
     try {
-      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      stopCam();
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
       video.srcObject = camStream; video.hidden = false; await video.play();
-      const det = new BarcodeDetector({ formats: ["qr_code"] });
+      $("#mtv-hint").textContent = "Arahkan kotak QR di layar TV ke dalam kamera...";
       scanTimer = setInterval(async () => {
-        try {
-          const codes = await det.detect(video);
-          if (codes.length && codes[0].rawValue) goToken(codes[0].rawValue);
-        } catch (e) {}
-      }, 400);
-    } catch (e) { toast("Kamera gagal dibuka: " + e.message, "err"); }
+        if (video.readyState < 2) return;
+        const val = await decodeQrFromImageSource(video);
+        if (val) goToken(val);
+      }, 300);
+    } catch (e) {
+      toast("Kamera gagal dibuka: " + e.message + ". Coba tombol Scan dari Foto.", "err", 6000);
+    }
   };
 }
 
@@ -1024,9 +1130,53 @@ function renderMemberBody() {
     const selPc = allUnits.find(u => u.id === selPcId) || units[0];
     const tiers = live.tiers || [];
     const products = live.products || [];
+    const uniqueOn = Boolean(live.qris_unique_code_enabled);
+    const fnbView = localStorage.getItem("mbr_fnb_view") || (window.innerWidth <= 640 ? "list" : "grid");
     const cartTotal = MBR_CART.reduce((a, l) => a + l.harga * l.qty, 0);
+    const openProductDetailModal = pr => {
+      const pd = document.createElement("div");
+      pd.className = "back";
+      let qty = 1;
+      pd.innerHTML = `<div class="modal" style="max-width:440px" onclick="event.stopPropagation()">
+        <h2><span>${esc(pr.nama)}</span><button class="close" id="pd-x">x</button></h2>
+        ${pr.image_url ? `<img src="${esc(pr.image_url)}" alt="${esc(pr.nama)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:12px;border:1px solid var(--line);margin:6px 0 12px">` : ""}
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span style="font:700 20px var(--font-mono);color:var(--neon-blue)">${fmtMoney(pr.harga)}</span>
+          <span class="small muted">${pr.stok === null ? "Tersedia" : "Stok: " + pr.stok}</span>
+        </div>
+        <p class="small muted" style="margin:0 0 12px;line-height:1.5">${esc(pr.deskripsi || "Tidak ada deskripsi tambahan. Anda tetap bisa menulis request di bawah.")}</p>
+        <label for="pd-note">Catatan / Request (opsional)</label>
+        <input id="pd-note" maxlength="160" placeholder="Mis. pedas, ga pake sawi, ga pake daun bawang">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;gap:12px">
+          <div style="display:inline-flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px">
+            <button type="button" class="small" id="pd-dec">-</button>
+            <b id="pd-qty" style="min-width:22px;text-align:center;font-family:var(--font-mono)">1</b>
+            <button type="button" class="small" id="pd-inc">+</button>
+          </div>
+          <button type="button" class="primary" id="pd-add" style="flex:1">Tambah - ${fmtMoney(pr.harga)}</button>
+        </div>
+      </div>`;
+      pd.onclick = e => { if (e.target === pd) pd.remove(); };
+      document.body.appendChild(pd);
+      $("#pd-x").onclick = () => pd.remove();
+      const sync = () => {
+        $("#pd-qty").textContent = String(qty);
+        $("#pd-add").textContent = `Tambah - ${fmtMoney(pr.harga * qty)}`;
+      };
+      $("#pd-dec").onclick = () => { qty = Math.max(1, qty - 1); sync(); };
+      $("#pd-inc").onclick = () => { qty = pr.stok !== null ? Math.min(pr.stok, qty + 1) : Math.min(99, qty + 1); sync(); };
+      $("#pd-add").onclick = () => {
+        const note = ($("#pd-note").value || "").trim();
+        const existing = MBR_CART.find(l => l.id === pr.id && (l.note || "") === note);
+        if (existing) existing.qty += qty;
+        else MBR_CART.push({ id: pr.id, nama: pr.nama, harga: pr.harga, qty, note });
+        pd.remove();
+        toast(`${pr.nama} x${qty} masuk keranjang`, "ok", 2200);
+        renderMemberBody();
+      };
+    };
     box.innerHTML = `
-      <h3 style="margin-top:0">Pesan Waktu Main atau Makanan & Minuman</h3>
+      <h3 style="margin-top:0">Pesan Waktu Main atau Makanan &amp; Minuman</h3>
       <div class="filters">
         <div style="flex:1;min-width:220px"><label>Pilih Unit / TV</label>
           <select id="mo-pc">${allUnits.map(u => `<option value="${u.id}" ${selPc && selPc.id === u.id ? "selected" : ""}>${esc(u.name)} - ${u.status === "available" ? "KOSONG" : u.status === "in_use" ? "MAIN (sisa " + fmtClock(u.remaining_seconds || 0) + ")" : u.status}</option>`).join("")}</select>
@@ -1039,92 +1189,126 @@ function renderMemberBody() {
       ${MBR_ORDER_MODE === "time" ? `
         <div class="filters">
           <div><label>Paket Tarif</label><select id="mo-tier">${tiers.map(t => `<option value="${t.id}" ${selPc && selPc.default_tier_id === t.id ? "selected" : ""}>${esc(t.tier_name)} - ${fmtMoney(t.price_per_hour)}/jam${t.normal_price_per_hour && t.normal_price_per_hour > t.price_per_hour ? ` (normal ${fmtMoney(t.normal_price_per_hour)})` : ""}</option>`).join("")}</select></div>
-          <div><label>Durasi (menit)</label><input id="mo-min" type="number" min="15" max="1440" value="60" style="width:110px"></div>
+          <div><label>Durasi (menit, min. 60)</label><input id="mo-min" type="number" min="60" max="1440" value="60" style="width:120px"></div>
           <div><label>Bayar Dengan</label><select id="mo-pay">
-            <option value="qris_unik">QRIS (Kode Unik Otomatis)</option>
+            <option value="qris_unik">${uniqueOn ? "QRIS (Kode Unik)" : "QRIS Dinamis"}</option>
             <option value="saldo">Saldo Member (${fmtMoney(m.saldo)})</option>
             <option value="saved_minutes">Sisa Waktu (${m.saved_minutes} mnt)</option>
             <option value="tunai">Bayar di Kasir (Tunai)</option>
           </select></div>
         </div>
         <div class="actions">
-          <button type="button" class="small" data-qmin="30">30 mnt</button>
           <button type="button" class="small" data-qmin="60">1 jam</button>
           <button type="button" class="small" data-qmin="120">2 jam</button>
           <button type="button" class="small" data-qmin="180">3 jam</button>
+          <button type="button" class="small" data-qmin="300">5 jam</button>
         </div>
-        <div id="mo-quote" class="warnbox" style="border-color:rgba(0,212,255,.45);color:#cfefff;background:rgba(0,212,255,.08)">Menghitung…</div>
-        <button class="primary" id="mo-submit-time">Kirim Pesanan Waktu</button>
+        <div id="mo-quote" class="warnbox" style="border-color:rgba(0,212,255,.45);color:#cfefff;background:rgba(0,212,255,.08)">Menghitung...</div>
+        <div class="actions">
+          <button class="primary" id="mo-submit-time">Kirim Pesanan Waktu</button>
+          <button type="button" class="qris-btn" id="mo-preview-qris">Lihat QRIS</button>
+        </div>
       ` : `
-        <div class="prodgrid">${products.length ? products.map(pr => `
-          <button type="button" class="prod ${!pr.available ? "habis" : ""}" data-mprod="${pr.id}" ${!pr.available ? "disabled" : ""}>
-            ${pr.image_url ? `<img class="prod-thumb" src="${esc(pr.image_url)}" alt="${esc(pr.nama)}" loading="lazy">` : ""}
-            <b title="${esc(pr.nama)}">${esc(pr.nama)}</b>
-            <span class="p-meta"><span>${fmtMoney(pr.harga)}</span><span>${pr.stok === null ? "" : "stok " + pr.stok}</span></span>
-          </button>`).join("") : '<div class="empty">Menu F&B belum tersedia.</div>'}
+        <div class="prod-view-bar">
+          <span class="small muted">${products.length} menu tersedia · ketuk untuk detail &amp; request</span>
+          <div class="prod-view-toggle">
+            <button type="button" id="fv-list" class="${fnbView === "list" ? "active" : ""}">Daftar</button>
+            <button type="button" id="fv-grid" class="${fnbView === "grid" ? "active" : ""}">Ikon</button>
+          </div>
         </div>
+        ${fnbView === "list" ? `
+          <div class="prodlist">${products.length ? products.map(pr => `
+            <button type="button" class="prod-row ${!pr.available ? "habis" : ""}" data-mprod="${pr.id}" ${!pr.available ? "disabled" : ""}>
+              ${pr.image_url ? `<img class="prod-row-thumb" src="${esc(pr.image_url)}" alt="${esc(pr.nama)}" loading="lazy">` : `<div class="prod-row-thumb" style="display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--subtle)">F&amp;B</div>`}
+              <div class="prod-row-body">
+                <span class="prod-row-title">${esc(pr.nama)}</span>
+                ${pr.deskripsi ? `<span class="prod-row-desc">${esc(pr.deskripsi)}</span>` : ""}
+                <span class="prod-row-meta"><span>${fmtMoney(pr.harga)}</span><span class="small muted">${pr.stok === null ? "" : "stok " + pr.stok}</span></span>
+              </div>
+            </button>`).join("") : '<div class="empty">Menu F&amp;B belum tersedia.</div>'}
+          </div>
+        ` : `
+          <div class="prodgrid">${products.length ? products.map(pr => `
+            <button type="button" class="prod ${!pr.available ? "habis" : ""}" data-mprod="${pr.id}" ${!pr.available ? "disabled" : ""}>
+              ${pr.image_url ? `<img class="prod-thumb" src="${esc(pr.image_url)}" alt="${esc(pr.nama)}" loading="lazy">` : ""}
+              <b>${esc(pr.nama)}</b>
+              <span class="p-meta"><span>${fmtMoney(pr.harga)}</span><span>${pr.stok === null ? "" : "stok " + pr.stok}</span></span>
+            </button>`).join("") : '<div class="empty">Menu F&amp;B belum tersedia.</div>'}
+          </div>
+        `}
         <div class="mb-cart-bar">
           ${MBR_CART.length ? `
-            <div>${MBR_CART.map((l, i) => `<div class="cart-row"><span class="nm"><b>${esc(l.nama)}</b></span><span class="qtybox"><button type="button" data-md="${i}">−</button> <b>${l.qty}</b> <button type="button" data-mi="${i}">+</button></span><span class="num">${fmtMoney(l.harga * l.qty)}</span></div>`).join("")}</div>
+            <div>${MBR_CART.map((l, i) => `<div class="cart-row"><span class="nm"><b>${esc(l.nama)}</b>${l.note ? `<div class="small" style="color:#fde68a">Catatan: ${esc(l.note)}</div>` : ""}</span><span class="qtybox"><button type="button" data-md="${i}">-</button> <b>${l.qty}</b> <button type="button" data-mi="${i}">+</button></span><span class="num">${fmtMoney(l.harga * l.qty)}</span></div>`).join("")}</div>
             <div class="filters" style="margin:10px 0 0;align-items:flex-end">
               <div><label>Bayar Dengan</label><select id="mo-fpay">
-                <option value="qris_unik">QRIS (Kode Unik Otomatis)</option>
+                <option value="qris_unik">${uniqueOn ? "QRIS (Kode Unik)" : "QRIS Dinamis"}</option>
                 <option value="saldo">Saldo Member (${fmtMoney(m.saldo)})</option>
                 <option value="tunai">Bayar di Kasir (Tunai)</option>
               </select></div>
-              <button type="button" class="primary" id="mo-submit-fnb">Pesan F&B - ${fmtMoney(cartTotal)}</button>
+              <button type="button" class="primary" id="mo-submit-fnb">Pesan F&amp;B - ${fmtMoney(cartTotal)}</button>
             </div>
-          ` : '<div class="small muted">Ketuk menu makanan/minuman di atas untuk menambahkan ke keranjang.</div>'}
+          ` : '<div class="small muted">Ketuk menu makanan/minuman di atas untuk melihat deskripsi, tulis request, lalu tambah ke keranjang.</div>'}
         </div>
       `}`;
     $("#mo-pc").onchange = e => { MBR_DATA.selectedPc = +e.target.value; renderMemberBody(); };
     $("#mo-mode-time").onclick = () => { MBR_ORDER_MODE = "time"; renderMemberBody(); };
     $("#mo-mode-fnb").onclick = () => { MBR_ORDER_MODE = "fnb"; renderMemberBody(); };
     if (MBR_ORDER_MODE === "time") {
+      const calcRaw = () => {
+        const mins = Math.max(60, +$("#mo-min").value || 60);
+        const tier = tiers.find(t => t.id === +$("#mo-tier").value);
+        if (!tier) return 0;
+        let raw = Math.round((tier.price_per_hour * mins) / 60 / 100) * 100;
+        if (m.discount_pct > 0) raw = Math.max(0, raw - Math.round(raw * m.discount_pct / 100));
+        return raw;
+      };
       const updQ = () => {
-        const pay = $("#mo-pay").value, mins = Math.max(1, +$("#mo-min").value || 60);
+        const pay = $("#mo-pay").value, mins = Math.max(60, +$("#mo-min").value || 60);
         const tier = tiers.find(t => t.id === +$("#mo-tier").value);
         if (pay === "saved_minutes") {
-          $("#mo-quote").innerHTML = `Menggunakan <b>${mins} menit</b> dari Sisa Waktu Tersimpan (sisa Anda: ${m.saved_minutes} mnt) → <b>Rp 0</b>.`;
+          $("#mo-quote").innerHTML = `Menggunakan <b>${mins} menit</b> dari Sisa Waktu Tersimpan (sisa Anda: ${m.saved_minutes} mnt) &rarr; <b>Rp 0</b>.`;
         } else if (tier) {
-          let raw = Math.round((tier.price_per_hour * mins) / 60 / 100) * 100;
-          if (m.discount_pct > 0) raw = Math.max(0, raw - Math.round(raw * m.discount_pct / 100));
-          $("#mo-quote").innerHTML = `Estimasi: <b>${mins} mnt</b> (${esc(tier.tier_name)}) → <b>${fmtMoney(raw)}</b>${m.discount_pct ? ` (sudah diskon member ${m.discount_pct}%)` : ""}${pay === "qris_unik" ? " + kode unik 3 digit" : ""}.`;
+          const raw = calcRaw();
+          $("#mo-quote").innerHTML = `Estimasi: <b>${mins} mnt (${(mins/60).toFixed(mins%60?1:0)} jam)</b> (${esc(tier.tier_name)}) &rarr; <b>${fmtMoney(raw)}</b>${m.discount_pct ? ` (diskon member ${m.discount_pct}%)` : ""}${pay === "qris_unik" && uniqueOn ? " + kode unik 3 digit" : ""}.`;
         }
       };
       box.querySelectorAll("[data-qmin]").forEach(b => b.onclick = () => { $("#mo-min").value = b.dataset.qmin; updQ(); });
       $("#mo-min").oninput = $("#mo-tier").onchange = $("#mo-pay").onchange = updQ;
+      $("#mo-preview-qris").onclick = () => openQrisModal(calcRaw(), "Preview QRIS Pembayaran");
       updQ();
       $("#mo-submit-time").onclick = async () => {
         if (!selPc) return toast("Belum ada unit tersedia", "err");
+        const mins = Math.floor(+$("#mo-min").value || 0);
+        if (mins < 60) return toast("Durasi minimal 1 jam (60 menit).", "err");
         const orderType = selPc.status === "in_use" ? "extend" : "session";
         const body = {
           pc_id: +$("#mo-pc").value,
           order_type: orderType,
           tier_id: +$("#mo-tier").value || null,
-          minutes: +$("#mo-min").value || 60,
+          minutes: mins,
           pay_method: $("#mo-pay").value,
         };
         try {
           const r = await api("/api/member/order", { method: "POST", body: JSON.stringify(body) });
+          MBR_TAB = "history";
+          await loadMemberData(false);
           if (r.auto_approved) {
             toast(`Order ${r.order.order_code} langsung aktif!`, "ok", 6000);
           } else if (r.order.pay_method === "qris_unik") {
-            openQrisModal(r.order.total_amount, `Order ${r.order.order_code} (incl. kode unik +${r.order.unique_code})`);
+            const lbl = r.order.unique_code ? `Order ${r.order.order_code} (incl. kode unik +${r.order.unique_code})` : `Order ${r.order.order_code}`;
+            openQrisModal(r.order.total_amount, lbl);
           } else {
             toast(`Order ${r.order.order_code} dibuat - bayar di kasir.`, "ok", 6000);
           }
-          MBR_TAB = "history";
-          await loadMemberData(false);
         } catch (e) { toast(e.message, "err"); }
       };
     } else {
+      if ($("#fv-list")) $("#fv-list").onclick = () => { localStorage.setItem("mbr_fnb_view", "list"); renderMemberBody(); };
+      if ($("#fv-grid")) $("#fv-grid").onclick = () => { localStorage.setItem("mbr_fnb_view", "grid"); renderMemberBody(); };
       box.querySelectorAll("[data-mprod]").forEach(btn => {
         btn.onclick = () => {
           const pr = products.find(x => x.id === +btn.dataset.mprod);
-          const line = MBR_CART.find(l => l.id === pr.id);
-          if (line) line.qty += 1; else MBR_CART.push({ id: pr.id, nama: pr.nama, harga: pr.harga, qty: 1 });
-          renderMemberBody();
+          if (pr) openProductDetailModal(pr);
         };
       });
       box.querySelectorAll("[data-mi]").forEach(b => b.onclick = () => { MBR_CART[+b.dataset.mi].qty += 1; renderMemberBody(); });
@@ -1135,15 +1319,17 @@ function renderMemberBody() {
           const r = await api("/api/member/order", { method: "POST", body: JSON.stringify({
             pc_id: +$("#mo-pc").value,
             order_type: "fnb",
-            items: MBR_CART.map(l => ({ product_id: l.id, qty: l.qty })),
+            items: MBR_CART.map(l => ({ product_id: l.id, qty: l.qty, note: l.note || "" })),
             pay_method: $("#mo-fpay").value,
           }) });
           MBR_CART = [];
-          if (r.auto_approved) toast(`Pesanan F&B ${r.order.order_code} lunas via saldo!`, "ok", 6000);
-          else if (r.order.pay_method === "qris_unik") openQrisModal(r.order.total_amount, `F&B ${r.order.order_code} (unik +${r.order.unique_code})`);
-          else toast(`Pesanan F&B ${r.order.order_code} dikirim ke kasir!`, "ok", 6000);
           MBR_TAB = "history";
           await loadMemberData(false);
+          if (r.auto_approved) toast(`Pesanan F&B ${r.order.order_code} lunas via saldo!`, "ok", 6000);
+          else if (r.order.pay_method === "qris_unik") {
+            const lbl = r.order.unique_code ? `F&B ${r.order.order_code} (unik +${r.order.unique_code})` : `F&B ${r.order.order_code}`;
+            openQrisModal(r.order.total_amount, lbl);
+          } else toast(`Pesanan F&B ${r.order.order_code} dikirim ke kasir!`, "ok", 6000);
         } catch (e) { toast(e.message, "err"); }
       };
     }
@@ -1260,24 +1446,19 @@ window.openMemberQrScanModal = function (preselectPcId) {
   $("#mq-code").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); lookup($("#mq-code").value); } });
   $("#mq-cam").onclick = async () => {
     const video = $("#mq-video");
-    if (!("BarcodeDetector" in window)) {
-      return toast("Browser ini tidak mendukung BarcodeDetector kamera. Gunakan scanner USB atau ketik kode.", "err", 6000);
-    }
     try {
-      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      stopCam();
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
       video.srcObject = camStream; video.hidden = false; await video.play();
-      const det = new BarcodeDetector({ formats: ["qr_code"] });
       scanTimer = setInterval(async () => {
-        try {
-          const codes = await det.detect(video);
-          if (codes.length && codes[0].rawValue) {
-            const val = codes[0].rawValue;
-            $("#mq-code").value = val;
-            stopCam(); video.hidden = true;
-            lookup(val);
-          }
-        } catch (e) {}
-      }, 450);
+        if (video.readyState < 2) return;
+        const val = await decodeQrFromImageSource(video);
+        if (val) {
+          $("#mq-code").value = val;
+          stopCam(); video.hidden = true;
+          lookup(val);
+        }
+      }, 320);
     } catch (e) {
       toast("Kamera gagal diakses: " + e.message, "err");
     }

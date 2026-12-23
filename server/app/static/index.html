@@ -133,6 +133,7 @@ tr:hover td{background:rgba(255,255,255,.02)}
 .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
 .filters>div{min-width:140px}
 .filters input,.filters select{width:auto;min-width:140px}
+.filters input[type="checkbox"]{width:18px;min-width:18px;height:18px;min-height:18px;padding:0;flex:0 0 18px;accent-color:var(--neon-blue)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
 .stat{background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
 .stat .v{font:700 22px/1.25 var(--font-mono);font-variant-numeric:tabular-nums;margin-top:4px;color:var(--text)}
@@ -171,14 +172,36 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}
 .tier-row .tag{font-size:11px;color:var(--muted)}
 .muted{color:var(--muted)}.small{font-size:12px}
 .prodgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:10px}
-.prod{background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:10px;cursor:pointer;text-align:left;display:flex;flex-direction:column;width:100%;overflow:hidden;min-width:0}
+.prodlist{display:flex;flex-direction:column;gap:10px}
+.prod-row{background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;cursor:pointer;display:flex;align-items:center;gap:12px;text-align:left;width:100%;color:var(--text);transition:border-color .12s,background .12s}
+.prod-row:hover{border-color:var(--neon-blue);background:var(--surface3)}
+.prod-row.habis{opacity:.4;cursor:not-allowed}
+.prod-row-thumb{width:68px;height:68px;object-fit:cover;border-radius:10px;border:1px solid var(--line);flex-shrink:0;background:var(--bg)}
+.prod-row-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.prod-row-title{font-size:14px;font-weight:600;color:var(--text);white-space:normal;line-height:1.3}
+.prod-row-desc{font-size:12px;color:var(--muted);white-space:normal;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.prod-row-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:2px;font-family:var(--font-mono);font-size:12.5px;color:#7dd3fc}
+.prod-view-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 12px}
+.prod-view-toggle{display:inline-flex;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px;gap:2px}
+.prod-view-toggle button{border:none;background:transparent;color:var(--muted);padding:5px 10px;min-height:28px;font-size:12px;border-radius:6px}
+.prod-view-toggle button.active{background:var(--surface3);color:var(--text);font-weight:600}
+.qris-theme-card{background:linear-gradient(145deg,#0d1324 0%,#140f24 55%,#09090d 100%);border:1px solid rgba(14,165,233,.45);border-radius:18px;padding:18px 16px;box-shadow:0 0 0 1px rgba(236,72,153,.22) inset,0 16px 40px rgba(0,0,0,.55);margin:8px auto;max-width:340px;text-align:center}
+.qris-theme-head{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:8px}
+.qris-theme-head img{width:34px;height:34px;border-radius:50%;border:1px solid rgba(14,165,233,.5);background:#000}
+.qris-theme-head .nm{font-size:14px;font-weight:700;letter-spacing:.3px;color:#fff;text-align:left;line-height:1.2}
+.qris-theme-head .nmid{font-size:10.5px;color:#93c5fd;font-family:var(--font-mono)}
+.qris-theme-amt{font:800 22px var(--font-mono);color:#38bdf8;margin:4px 0 10px;letter-spacing:-.3px}
+.qris-quiet-zone{background:#fff;border-radius:14px;padding:14px;display:inline-block;max-width:100%;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.qris-quiet-zone img{width:236px;max-width:100%;height:auto;display:block}
+.qris-theme-foot{margin-top:10px;font-size:11px;color:#a5b4fc;letter-spacing:.2px}
+.prod{background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:10px;cursor:pointer;text-align:left;display:flex;flex-direction:column;width:100%;overflow:hidden;min-width:0;align-items:stretch}
 .prod-thumb{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block;margin-bottom:8px;background:var(--bg);border:1px solid var(--line)}
 .np-thumb{width:40px;height:40px;object-fit:cover;border-radius:7px;border:1px solid var(--line);flex-shrink:0;background:var(--bg);display:block}
 .old-price{color:var(--subtle);text-decoration:line-through;text-decoration-color:rgba(239,68,68,.85);text-decoration-thickness:1.5px;font:500 12.5px var(--font-mono);margin-right:6px}
 .promo-chip{font-size:10px;font-weight:700;letter-spacing:.3px;padding:2px 6px;border-radius:4px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.35);color:#fca5a5}
 .prod:hover{border-color:var(--neon-blue);background:var(--surface3)}
-.prod b{display:block;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.prod .p-meta{color:var(--muted);font-size:12px;font-family:var(--font-mono);display:flex;justify-content:space-between;margin-top:6px}
+.prod b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;font-weight:600;line-height:1.3;white-space:normal;color:var(--text)}
+.prod .p-meta{color:var(--muted);font-size:12px;font-family:var(--font-mono);display:flex;justify-content:space-between;margin-top:auto;padding-top:6px}
 .prod.habis{opacity:.38;cursor:not-allowed}
 .cart-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(36,36,50,.7)}
 .cart-row .nm{flex:1}
@@ -332,6 +355,13 @@ function apiUrl(path, method) {
       p.startsWith("/api/auth/2fa/") ||
       p === "/api/email/send-invoice";
     if (isAuth) return base.replace("/functions/v1/portal-api", "/functions/v1/auth-api") + path;
+    const isMember =
+      p === "/api/member/live" ||
+      p === "/api/member/order" ||
+      /^\/api\/tv\/[^/]+\/(status|checkin|checkout)$/.test(p) ||
+      (p === "/api/products" && (m === "GET" || m === "POST")) ||
+      (/^\/api\/products\/\d+$/.test(p) && m === "PATCH");
+    if (isMember) return base.replace("/functions/v1/portal-api", "/functions/v1/member-api") + path;
   }
   return base + path;
 }
@@ -1685,6 +1715,7 @@ async function loadKasir() {
           <div><label>Nama</label><input id="np-nama" style="width:150px"></div>
           <div><label>Harga</label><input id="np-harga" type="number" min="0" value="5000" style="width:100px"></div>
           <div><label>Stok (kosong = tak dilacak)</label><input id="np-stok" type="number" min="0" placeholder="∞" style="width:110px"></div>
+          <div><label>Deskripsi Menu (opsional)</label><input id="np-desc" placeholder="mis. porsi besar, bisa request pedas" style="width:210px"></div>
           <div><label>Foto Menu (auto-compress &lt;1MB)</label><input id="np-img" type="file" accept="image/*" style="width:190px;padding:6px"></div>
           <button class="primary" id="np-go">Tambah produk</button>
         </div>
@@ -1725,7 +1756,8 @@ async function loadKasir() {
         let image_url = null;
         if (imgFile) image_url = await compressMenuImage(imgFile);
         await api("/api/products", { method: "POST", body: JSON.stringify({
-          nama: nama, harga: +$("#np-harga").value || 0, stok: stokRaw === "" ? null : +stokRaw, image_url: image_url }) });
+          nama: nama, harga: +$("#np-harga").value || 0, stok: stokRaw === "" ? null : +stokRaw,
+          deskripsi: ($("#np-desc") && $("#np-desc").value.trim()) || null, image_url: image_url }) });
         toast("Produk ditambahkan", "ok"); loadKasir();
       } catch (e) { toast(e.message, "err"); }
     };
@@ -1846,10 +1878,11 @@ function renderNpList(products) {
   box.innerHTML = products.length ? `<table><tbody>${products.map(function (p) {
     return `<tr><td><div style="display:flex;align-items:center;gap:10px">
         ${p.image_url ? `<img class="np-thumb" src="${esc(p.image_url)}" alt="">` : `<div class="np-thumb" style="display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--subtle)">no img</div>`}
-        <div><b>${esc(p.nama)}</b>${p.is_active ? "" : ' <span class="badge offline">off</span>'}<div class="muted small">${esc(p.kategori || "")}</div></div>
+        <div><b>${esc(p.nama)}</b>${p.is_active ? "" : ' <span class="badge offline">off</span>'}<div class="muted small">${esc(p.kategori || "")}${p.deskripsi ? " · " + esc(p.deskripsi) : ""}</div></div>
       </div></td>
       <td class="num">${fmtMoney(p.harga)}</td>
       <td style="text-align:right;white-space:nowrap">
+        <button type="button" class="small" data-desc-ed="${p.id}" data-cur-desc="${esc(p.deskripsi || "")}">Deskripsi</button>
         <button type="button" class="small" data-img-up="${p.id}">Foto</button>
         ${p.image_url ? `<button type="button" class="ghost small" data-img-del="${p.id}">Hapus Foto</button>` : ""}
         <input class="np-stok" data-id="${p.id}" type="number" min="0" value="${p.stok === null ? "" : p.stok}" placeholder="∞" style="width:66px;display:inline-block">
@@ -1857,6 +1890,14 @@ function renderNpList(products) {
         ${p.is_active ? `<button class="danger small" data-off="${p.id}">hapus</button>` : `<button class="ghost small" data-on="${p.id}">aktifkan</button>`}
       </td></tr>`;
   }).join("")}</tbody></table>` : "";
+  box.querySelectorAll("[data-desc-ed]").forEach(function (b) {
+    b.onclick = async function () {
+      const val = prompt("Deskripsi menu (tampil saat pelanggan ketuk kartu menu):", b.dataset.curDesc || "");
+      if (val === null) return;
+      try { await api("/api/products/" + b.dataset.descEd, { method: "PATCH", body: JSON.stringify({ deskripsi: val.trim() }) }); toast("Deskripsi disimpan", "ok"); loadKasir(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+  });
   box.querySelectorAll("[data-img-up]").forEach(function (b) {
     b.onclick = function () {
       const inp = document.createElement("input");
@@ -1904,6 +1945,7 @@ function renderNpList(products) {
 
 window.addEventListener("DOMContentLoaded", boot);
 </script>
+<script src="/static/jsqr.min.js"></script>
 <script src="/static/warnet_ext.js"></script>
 </body>
 </html>

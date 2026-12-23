@@ -60,11 +60,12 @@
   .stat{background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:12px}
   .stat .k{font-size:11px;color:var(--muted)}
   .stat .v{font:700 16px var(--font-mono);margin-top:2px}
-  .quick-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+  .quick-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
   .quick-grid button{min-height:42px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);color:var(--text);font:600 13px var(--font-sans);cursor:pointer}
   .quick-grid button.sel{border-color:var(--accent);background:rgba(14,165,233,.12);color:#7dd3fc}
-  .qris-box{background:#fff;color:#09090d;border-radius:12px;padding:14px;text-align:center;margin-top:12px}
-  .qris-box img{width:220px;height:220px;display:block;margin:8px auto}
+  .qris-box{background:linear-gradient(145deg,#0d1324 0%,#140f24 60%,#09090d 100%);border:1px solid rgba(14,165,233,.45);color:#ededf2;border-radius:16px;padding:16px;text-align:center;margin-top:12px;box-shadow:0 0 0 1px rgba(236,72,153,.2) inset}
+  .qris-box .qq{background:#fff;border-radius:12px;padding:12px;display:inline-block;margin:10px auto}
+  .qris-box .qq img{width:210px;height:210px;display:block}
   .links{display:flex;justify-content:center;gap:18px;font-size:12.5px;margin-top:14px}
   .links a{color:var(--muted);text-decoration:none}
   .links a:hover{color:var(--text)}
@@ -107,7 +108,18 @@ const fmtClock = s => {
 
 const pathParts = location.pathname.replace(/\/+$/, "").split("/");
 const tvToken = pathParts[2] || "";
+const qrNonce = new URLSearchParams(location.search).get("n") || "";
 let tvInfo = null, timerHandle = null, remSeconds = 0, timerLocalAt = 0;
+
+function apiUrl(path) {
+  if (API_BASE.includes("/functions/v1/portal-api")) {
+    const p = String(path || "").split("?")[0];
+    if (p === "/api/member/order" || /^\/api\/tv\/[^/]+\/(status|checkin|checkout)$/.test(p)) {
+      return API_BASE.replace("/functions/v1/portal-api", "/functions/v1/member-api") + path;
+    }
+  }
+  return API_BASE + path;
+}
 
 function authHeaders() {
   const t = localStorage.getItem(TOKEN_KEY) || "";
@@ -115,7 +127,7 @@ function authHeaders() {
 }
 
 async function api(path, opts) {
-  const r = await fetch(API_BASE + path, Object.assign({ headers: authHeaders() }, opts || {}));
+  const r = await fetch(apiUrl(path), Object.assign({ headers: authHeaders() }, opts || {}));
   const d = r.status === 204 ? null : await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(d.detail || ("HTTP " + r.status)), { status: r.status, code: d.code });
   return d;
@@ -274,10 +286,13 @@ function renderNeedsTime(res) {
     </div>
     ${tiers.length > 1 ? `<label for="tier-sel">Paket Tarif</label><select id="tier-sel">${tiers.map(t => `<option value="${t.id}" ${selTier && selTier.id === t.id ? "selected" : ""}>${esc(t.tier_name)} - ${rp(t.price_per_hour)}/jam</option>`).join("")}</select>` : ""}
     <div class="quick-grid">
-      <button type="button" data-m="30">30 mnt</button>
       <button type="button" data-m="60" class="sel">1 jam</button>
       <button type="button" data-m="120">2 jam</button>
+      <button type="button" data-m="180">3 jam</button>
+      <button type="button" data-m="300">5 jam</button>
     </div>
+    <label for="cust-min">Atau durasi custom (menit, minimal 60)</label>
+    <input id="cust-min" type="number" min="60" max="1440" value="60">
     <div class="err" id="e-need"></div>
     <button class="btn primary" id="pay-saldo" ${(m.saldo || 0) < calc() ? "disabled" : ""}>Mulai Pakai Saldo</button>
     <button class="btn" id="pay-qris">Bayar QRIS Dinamis</button>
@@ -292,33 +307,46 @@ function renderNeedsTime(res) {
   document.querySelectorAll("[data-m]").forEach(b => {
     b.onclick = () => {
       mins = +b.dataset.m;
+      $("#cust-min").value = String(mins);
       document.querySelectorAll("[data-m]").forEach(x => x.classList.toggle("sel", +x.dataset.m === mins));
       syncCost();
     };
   });
+  $("#cust-min").oninput = e => {
+    const v = Math.floor(+e.target.value || 0);
+    if (v >= 60) {
+      mins = Math.min(1440, v);
+      document.querySelectorAll("[data-m]").forEach(x => x.classList.toggle("sel", +x.dataset.m === mins));
+      syncCost();
+    }
+  };
   if ($("#tier-sel")) $("#tier-sel").onchange = e => { selTier = tiers.find(t => t.id === +e.target.value); syncCost(); };
   $("#pay-saldo").onclick = async () => {
     $("#e-need").textContent = "";
+    const sendMins = Math.floor(+$("#cust-min").value || mins);
+    if (sendMins < 60) { $("#e-need").textContent = "Durasi minimal 1 jam (60 menit)."; return; }
     try {
       const r = await api(`/api/tv/${encodeURIComponent(tvToken)}/checkin`, {
-        method: "POST", body: JSON.stringify({ pay_method: "saldo", minutes: mins, tier_id: selTier?.id || null }),
+        method: "POST", body: JSON.stringify({ pay_method: "saldo", minutes: sendMins, tier_id: selTier?.id || null, nonce: qrNonce }),
       });
       renderActive(r);
     } catch (ex) { $("#e-need").textContent = ex.message; }
   };
   $("#pay-qris").onclick = async () => {
     $("#e-need").textContent = "";
+    const sendMins = Math.floor(+$("#cust-min").value || mins);
+    if (sendMins < 60) { $("#e-need").textContent = "Durasi minimal 1 jam (60 menit)."; return; }
     try {
       const r = await api("/api/member/order", {
         method: "POST",
-        body: JSON.stringify({ pc_id: u.id, order_type: "session", tier_id: selTier?.id || null, minutes: mins, pay_method: "qris_unik" }),
+        body: JSON.stringify({ pc_id: u.id, order_type: "session", tier_id: selTier?.id || null, minutes: sendMins, pay_method: "qris_unik" }),
       });
       const o = r.order;
       $("#qris-slot").innerHTML = `<div class="qris-box">
-        <b>PREMIUM GAMING - GAME</b><br>
-        <small>Scan QRIS (${o.order_code}) - Total <b>${rp(o.total_amount)}</b></small>
-        <img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis">
-        <small>Setelah pembayaran terkonfirmasi kasir/otomatis, TV akan langsung menyala.</small>
+        <b style="color:#fff">PREMIUM GAMING - GAME</b><br>
+        <small style="color:#93c5fd">Order ${esc(o.order_code)} · Total <b style="color:#38bdf8">${rp(o.total_amount)}</b>${o.unique_code ? ` (unik +${o.unique_code})` : ""}</small>
+        <div class="qq"><img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis"></div>
+        <small style="color:#a5b4fc">Scan dengan GoPay, DANA, OVO, ShopeePay, BCA, BRI, Mandiri, BNI.<br>Setelah terkonfirmasi, TV langsung menyala.</small>
       </div>`;
     } catch (ex) { $("#e-need").textContent = ex.message; }
   };
@@ -327,15 +355,23 @@ function renderNeedsTime(res) {
 async function autoCheckin() {
   const tok = localStorage.getItem(TOKEN_KEY);
   if (!tok) { renderAuth("login"); return; }
-  $("#root").innerHTML = `<div class="card"><p class="sub" style="margin:0">Memeriksa akun &amp; menyalakan ${esc(tvInfo?.unit || "TV")}…</p></div>`;
+  $("#root").innerHTML = `<div class="card"><p class="sub" style="margin:0">Memeriksa akun &amp; menyalakan ${esc(tvInfo?.unit || "TV")}...</p></div>`;
   try {
-    const res = await api(`/api/tv/${encodeURIComponent(tvToken)}/checkin`, { method: "POST", body: JSON.stringify({ pay_method: "auto" }) });
+    const res = await api(`/api/tv/${encodeURIComponent(tvToken)}/checkin`, { method: "POST", body: JSON.stringify({ pay_method: "auto", nonce: qrNonce }) });
     if (res.status === "started" || res.status === "already_active") renderActive(res);
     else renderNeedsTime(res);
   } catch (ex) {
     if (ex.status === 401 || ex.status === 403) {
       localStorage.removeItem(TOKEN_KEY);
       renderAuth("login", ex.status === 403 ? "Silakan masuk dengan akun member." : "");
+    } else if (ex.code === "qr_expired") {
+      $("#logout-btn").hidden = false;
+      $("#root").innerHTML = `<div class="card">
+        <div class="eyebrow warn">QR Kadaluarsa</div>
+        <h1>Scan ulang QR di layar TV</h1>
+        <p class="sub">${esc(ex.message)}</p>
+        <a href="/member" style="text-decoration:none"><button class="btn primary" type="button">Buka Scanner di Portal Member</button></a>
+      </div>`;
     } else if (ex.code === "unit_busy") {
       $("#logout-btn").hidden = false;
       $("#root").innerHTML = `<div class="card">
