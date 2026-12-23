@@ -92,13 +92,14 @@ function openQuickWizard() {
   const d = document.createElement("div");
   d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
-    <h2>Setup Cepat Rental (1 Klik)<button class="close" id="wz-close">✕</button></h2>
-    <p class="small muted">Isi nama rental dan jumlah unit PS/TV Anda - semua kartu unit langsung dibuat otomatis.</p>
-    <label>Nama Rental / Warnet</label><input id="wz-cafe" value="${esc((S.meta && S.meta.cafe_name) || "Premium Gaming")}">
+    <h2>Setup Cepat Rental (1 Klik)<button class="close" id="wz-close">x</button></h2>
+    <p class="small muted">Isi nama rental dan jumlah unit PS/TV Anda. Tarif promo otomatis disesuaikan per jenis konsol (PS3 / PS4 / PS5).</p>
+    <label>Nama Rental</label><input id="wz-cafe" value="${esc((S.meta && S.meta.cafe_name) || "Premium Gaming")}">
     <div class="filters">
-      <div><label>Awalan Nama</label><input id="wz-prefix" value="PS"></div>
-      <div><label>Jumlah Unit</label><input id="wz-count" type="number" min="1" max="50" value="6"></div>
+      <div><label>Awalan Nama</label><input id="wz-prefix" value="PS5"></div>
+      <div><label>Jumlah Unit</label><input id="wz-count" type="number" min="1" max="50" value="4"></div>
       <div><label>Tipe</label><select id="wz-type"><option value="ps">PlayStation</option><option value="tv">Smart TV</option></select></div>
+      <div><label>Model Konsol</label><select id="wz-model"><option value="">Auto Detect</option><option value="ps3">PS3 (Rp 5.000/jam)</option><option value="ps4">PS4 (Rp 10.000/jam)</option><option value="ps5">PS5 (Rp 20.000/jam)</option><option value="tv">TV Lain</option></select></div>
     </div>
     <div class="actions"><button class="primary" id="wz-go">Buat Unit & Simpan</button></div>
   </div>`;
@@ -107,9 +108,11 @@ function openQuickWizard() {
   $("#wz-close").onclick = () => d.remove();
   $("#wz-go").onclick = async () => {
     const cafe = $("#wz-cafe").value.trim();
-    if (cafe) await api("/api/settings", { method: "PUT", body: JSON.stringify({ cafe_name: cafe }) });
+    if (cafe) await api("/api/platform/branding", { method: "PUT", body: JSON.stringify({ cafe_name: cafe }) }).catch(() => api("/api/settings", { method: "PUT", body: JSON.stringify({ cafe_name: cafe }) }));
     const count = Math.max(1, Math.min(50, +$("#wz-count").value || 1));
-    await api("/api/pcs/bulk", { method: "POST", body: JSON.stringify({ name: $("#wz-prefix").value || "PS", count, device_type: $("#wz-type").value }) });
+    const body = { name: $("#wz-prefix").value || "PS", count, device_type: $("#wz-type").value };
+    if ($("#wz-model").value) body.console_model = $("#wz-model").value;
+    await api("/api/pcs/bulk", { method: "POST", body: JSON.stringify(body) });
     toast(`${count} unit berhasil dibuat!`, "ok");
     d.remove();
     ingestPcs(await api("/api/pcs"));
@@ -1789,3 +1792,120 @@ window.openAccountModal = async function () {
   };
   await render();
 };
+
+/* =====================================================================
+   LOUD INCOMING ORDER MONITOR (Billing / Tambah Waktu / F&B)
+   Badge merah di tab Operasional + banner atas + nada dering keras!
+   ===================================================================== */
+let ORDER_RING_TIMER = null;
+let LAST_PENDING_IDS = new Set();
+let ORDER_ALARM_MUTED = false;
+
+function playLoudOrderRing() {
+  if (ORDER_ALARM_MUTED) return;
+  try {
+    const ctx = ensureAudio ? ensureAudio() : null;
+    if (!ctx) return;
+    let t = ctx.currentTime;
+    // Urgent high-volume siren pattern (2 alternating tones, 4 bursts)
+    const seq = [
+      [1046, 0.16], [1318, 0.16], [1568, 0.22], [0, 0.08],
+      [1046, 0.16], [1318, 0.16], [1568, 0.28], [0, 0.12],
+      [1568, 0.18], [1318, 0.18], [1568, 0.30],
+    ];
+    seq.forEach(([freq, dur]) => {
+      if (!freq) { t += dur; return; }
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sawtooth";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.45, t);
+      g.gain.exponentialRampToValueAtTime(0.01, t + dur);
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start(t);
+      o.stop(t + dur);
+      t += dur + 0.02;
+    });
+  } catch (e) {}
+}
+
+function ensureOrderBanner() {
+  let bar = $("#order-alert-bar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "order-alert-bar";
+    bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:70;background:linear-gradient(90deg,#be123c,#e11d48);color:#fff;padding:12px 18px;display:none;align-items:center;gap:12px;box-shadow:0 6px 24px rgba(0,0,0,.55);border-bottom:2px solid #fda4af;font-weight:600";
+    bar.innerHTML = `<span style="background:#fff;color:#be123c;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:800;letter-spacing:.6px">ORDER MASUK</span>
+      <span id="order-alert-text" style="flex:1;font-size:14px"></span>
+      <button type="button" id="order-alert-open" style="background:#fff;color:#881337;border:none;font-weight:700">Buka &amp; ACC</button>
+      <button type="button" id="order-alert-mute" style="background:rgba(0,0,0,.25);color:#fff;border:1px solid rgba(255,255,255,.45)">Bisukan</button>`;
+    document.body.appendChild(bar);
+    $("#order-alert-open").onclick = () => {
+      ORDER_ALARM_MUTED = true;
+      clearInterval(ORDER_RING_TIMER); ORDER_RING_TIMER = null;
+      OPS_SUB = "orders";
+      switchTab("ops");
+    };
+    $("#order-alert-mute").onclick = () => {
+      ORDER_ALARM_MUTED = true;
+      clearInterval(ORDER_RING_TIMER); ORDER_RING_TIMER = null;
+      toast("Suara dering order dibisukan sampai ada order baru.", "ok", 3000);
+    };
+  }
+  return bar;
+}
+
+function updateOpsBadge(pendingCount) {
+  const navBtn = document.querySelector('nav button[data-tab="ops"]');
+  if (!navBtn) return;
+  let b = navBtn.querySelector(".ops-pend-badge");
+  if (pendingCount > 0) {
+    if (!b) {
+      b = document.createElement("span");
+      b.className = "ops-pend-badge";
+      b.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:11px;font-weight:700;margin-left:6px";
+      navBtn.appendChild(b);
+    }
+    b.textContent = String(pendingCount);
+  } else if (b) {
+    b.remove();
+  }
+}
+
+async function pollPendingOrders() {
+  if (typeof S === "undefined" || !S.token || !S.user || (typeof isMemberRole === "function" && isMemberRole())) return;
+  try {
+    const r = await api("/api/self-orders");
+    const pend = (r.orders || []).filter(o => o.status === "pending");
+    updateOpsBadge(pend.length);
+    const bar = ensureOrderBanner();
+    const curIds = new Set(pend.map(o => o.id));
+    const hasNew = pend.some(o => !LAST_PENDING_IDS.has(o.id));
+    LAST_PENDING_IDS = curIds;
+
+    if (pend.length > 0) {
+      const summary = pend.slice(0, 3).map(o => `${o.pc_name} (${String(o.order_type).toUpperCase()} Rp${Number(o.total_amount || 0).toLocaleString("id-ID")})`).join(" · ");
+      $("#order-alert-text").textContent = `${pend.length} order menunggu ACC: ${summary}${pend.length > 3 ? " ..." : ""}`;
+      bar.style.display = "flex";
+      if (hasNew) {
+        ORDER_ALARM_MUTED = false;
+        playLoudOrderRing();
+        toast(`Order baru masuk! (${pend.length} pending)`, "err", 7000);
+      }
+      if (!ORDER_RING_TIMER && !ORDER_ALARM_MUTED) {
+        ORDER_RING_TIMER = setInterval(() => {
+          if (LAST_PENDING_IDS.size > 0 && !ORDER_ALARM_MUTED) playLoudOrderRing();
+        }, 7000);
+      }
+    } else {
+      bar.style.display = "none";
+      ORDER_ALARM_MUTED = false;
+      if (ORDER_RING_TIMER) { clearInterval(ORDER_RING_TIMER); ORDER_RING_TIMER = null; }
+    }
+  } catch (e) {}
+}
+
+setInterval(pollPendingOrders, 6000);
+setTimeout(pollPendingOrders, 2200);
+document.addEventListener("pointerdown", () => { try { ensureAudio(); } catch (e) {} }, { once: true });

@@ -179,7 +179,7 @@ const api = (path, opts) => fetch(API_BASE + "/api" + path, Object.assign({ head
 let pollTimer = null, beepTimer = null, lastScreenSig = "";
 const ST = {
   token: null, sisa: 0, elapsed: 0, localAt: 0, layar: "siaga",
-  latchedHabis: false, lastCall: 0, unit: "", memberName: null,
+  latchedHabis: false, habisAt: 0, lastCall: 0, unit: "", memberName: null,
   isPaused: false, isOpen: false, runningText: "", playUrl: "", qrSvgUrl: "",
 };
 
@@ -214,32 +214,47 @@ function render(force) {
   const left = ST.isPaused ? ST.sisa : ST.sisa - (Date.now() - ST.localAt) / 1000;
   const elapsed = ST.isPaused ? ST.elapsed : ST.elapsed + (Date.now() - ST.localAt) / 1000;
   const warn = 300;
-  if (ST.layar === "berjalan" && !ST.isOpen && !ST.isPaused && left <= 0) ST.latchedHabis = true;
-  const habis = ST.latchedHabis || ST.layar === "habis";
+  if (ST.layar === "berjalan" && !ST.isOpen && !ST.isPaused && left <= 0) {
+    if (!ST.latchedHabis) { ST.latchedHabis = true; ST.habisAt = Date.now(); }
+  }
+  const habisRaw = ST.latchedHabis || ST.layar === "habis";
+  if (habisRaw && !ST.habisAt) ST.habisAt = Date.now();
+  // After 3 minutes (180s) of inactivity on expired screen, revert to default Scan-to-Play login QR
+  const expiredIdleTimedOut = habisRaw && ST.habisAt > 0 && (Date.now() - ST.habisAt) >= 180_000;
+  const habis = habisRaw && !expiredIdleTimedOut;
   document.body.classList.toggle("habis", habis);
 
   const qrImg = ST.qrSvgUrl
     ? (ST.qrSvgUrl.startsWith("http") ? ST.qrSvgUrl : API_BASE + ST.qrSvgUrl)
     : `${API_BASE}/api/public/qr?text=${encodeURIComponent(ST.playUrl || (location.origin + "/play/" + ST.token))}`;
   const displayUrl = (ST.playUrl || (location.origin + "/play/" + ST.token)).replace(/^https?:\/\//, "");
-  const stateKey = habis ? "habis" : ST.layar;
+  const stateKey = habis ? "habis" : (expiredIdleTimedOut ? "siaga" : ST.layar);
   const sig = `${stateKey}|${ST.memberName || ""}|${ST.isPaused}|${ST.isOpen}|${ST.unit}|${qrImg}`;
 
   if (stateKey === "habis") {
+    const secsToIdle = Math.max(0, Math.ceil((180_000 - (Date.now() - ST.habisAt)) / 1000));
     if (force || sig !== lastScreenSig) {
       lastScreenSig = sig;
+      const msgTitle = ST.memberName ? "WAKTU MEMBER HABIS" : "WAKTU HABIS";
+      const msgBody = ST.memberName
+        ? "Mohon maaf, waktu/billing member Anda telah habis. Silakan scan QR di bawah ini untuk menambah waktu."
+        : "Mohon maaf, waktu bermain Anda telah habis. Silakan scan QR di bawah ini untuk menambah waktu.";
       $("#isi").innerHTML = `<div class="center-card">
-        <div style="color:#f9a8d4;font-weight:700;letter-spacing:1.2px;font-size:clamp(16px,2vw,26px)">WAKTU HABIS</div>
+        <div style="color:#f9a8d4;font-weight:700;letter-spacing:1.2px;font-size:clamp(16px,2vw,26px)">${esc(msgTitle)}</div>
         <div class="timer merah" style="margin-top:8px">00:00</div>
-        <div class="play-sub">Scan QR di bawah untuk perpanjang waktu atau bayar QRIS.</div>
+        <div class="play-sub">${esc(msgBody)}</div>
         <div class="habis-row">
-          <div class="habis-card"><img src="${esc(qrImg)}" alt="QR Perpanjang"><small>PERPANJANG WAKTU</small></div>
+          <div class="habis-card"><img src="${esc(qrImg)}" alt="QR Perpanjang"><small>SCAN UNTUK TAMBAH WAKTU</small></div>
           <div class="habis-card"><img src="/static/qris.jpg" alt="QRIS"><small>QRIS PREMIUM GAMING</small></div>
         </div>
+        <div id="habis-countdown" class="short-url" style="margin-top:16px">Kembali ke layar utama dalam ${Math.floor(secsToIdle / 60)}:${String(secsToIdle % 60).padStart(2, "0")}</div>
       </div>`;
       clearInterval(beepTimer);
       beepTimer = setInterval(beep, 12000);
       beep();
+    } else {
+      const hc = $("#habis-countdown");
+      if (hc) hc.textContent = `Kembali ke layar utama dalam ${Math.floor(secsToIdle / 60)}:${String(secsToIdle % 60).padStart(2, "0")}`;
     }
   } else {
     clearInterval(beepTimer); beepTimer = null;
@@ -329,7 +344,8 @@ async function poll() {
     ST.unit = d.unit || "TV";
     ST.playUrl = d.play_url || (location.origin + "/play/" + ST.token);
     ST.qrSvgUrl = d.qr_svg_url || "";
-    if (d.layar === "berjalan") ST.latchedHabis = false;
+    if (d.layar === "berjalan") { ST.latchedHabis = false; ST.habisAt = 0; }
+    else if (d.layar === "siaga" && !ST.latchedHabis) { ST.habisAt = 0; }
     $("#cafe").textContent = d.cafe_name || "Premium Gaming";
     $("#unit").textContent = ST.unit;
     render(false);
