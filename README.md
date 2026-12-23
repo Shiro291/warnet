@@ -32,25 +32,29 @@ LAN management for an internet cafe & PlayStation/TV rental: one server (FastAPI
    - Pada layar hitam/terminal akan langsung tampil alamat untuk **HP / Tablet** (mis. `http://192.168.1.10:8000`) dan **TV** (`http://192.168.1.10:8000/tv`).
 3. Login pertama kali dengan username **`admin`** dan password yang ada di file `server/data/initial-admin-password.txt` (file ini otomatis terhapus setelah login pertama — segera ganti password di tab **Setup**).
 
-### 3b. Remote Setup (Pasang di PC Klien dari Jarak Jauh)
+### 3b. Remote Setup (Dipasang oleh Developer dari Jarak Jauh)
 
-Bisa dipasang dari PC kamu ke PC klien menggunakan salah satu jalur resmi berikut:
-1. **RustDesk / AnyDesk (paling gampang untuk non-teknis)**: remote layar PC klien -> buka PowerShell (Run as Administrator) -> jalankan 1 perintah:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File C:\PremiumGaming\tools\remote-setup.ps1 -LockIp
-   ```
-   *(atau download dulu `remote-setup.ps1` dari GitHub: `irm https://raw.githubusercontent.com/Shiro291/warnet/main/tools/remote-setup.ps1 -OutFile $env:TEMP\pg.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\pg.ps1 -LockIp`)*
-2. **Tailscale + OpenSSH Server (full otomatis dari terminal PC kamu)**:
-   - Install **Tailscale** & aktifkan **OpenSSH Server** di PC klien satu kali (login akun yang diotorisasi klien).
-   - Dari PC kamu tinggal jalankan:
+Untuk **Web Portal Member / Owner / Kasir Online** (`https://premiumgaming.vercel.app`), **tidak perlu setup apa pun** di PC klien — langsung buka browser.
+
+Setup lokal (`tools/remote-setup.ps1`) hanya dibutuhkan jika rental ingin **server lokal LAN** (untuk TV kiosk offline, agent PC gaming, atau auto-start Windows). Klien cukup memilih **salah satu** dari dua cara agar developer bisa memasangnya langsung:
+
+1. **RustDesk / AnyDesk (paling mudah untuk non-teknis)**:
+   - Install RustDesk atau AnyDesk di PC kasir klien, lalu kirim **ID + Password sementara** ke developer.
+   - Developer masuk ke layar PC klien, buka PowerShell (*Run as Administrator*), dan jalankan:
      ```powershell
-     ssh user@<IP-TAILSCALE-KLIEN> "powershell -ExecutionPolicy Bypass -File C:\PremiumGaming\tools\remote-setup.ps1 -LockIp"
+     irm https://raw.githubusercontent.com/Shiro291/warnet/main/tools/remote-setup.ps1 -OutFile $env:TEMP\pg.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\pg.ps1 -LockIp
      ```
-   Skrip otomatis install Git/Python (bila belum ada), clone/update repo, pasang library, buka Firewall port `8000`, daftar auto-start Windows, kunci IP statis (dengan `-LockIp`), dan menyalakan server **Premium Gaming**.
+2. **Tailscale + OpenSSH Server (full dari terminal developer)**:
+   - Pasang **Tailscale** & aktifkan **OpenSSH Server** di PC klien satu kali (login akun yang diizinkan klien).
+   - Dari terminal PC developer cukup jalankan:
+     ```powershell
+     ssh user@<IP-TAILSCALE-KLIEN> "irm https://raw.githubusercontent.com/Shiro291/warnet/main/tools/remote-setup.ps1 -OutFile %TEMP%\pg.ps1 && powershell -ExecutionPolicy Bypass -File %TEMP%\pg.ps1 -LockIp"
+     ```
+   Skrip otomatis mengecek/memasang Git & Python 3.12 via `winget`, clone/update repo ke `C:\PremiumGaming`, pasang library Python, membuka Windows Firewall TCP port `8000`, mendaftarkan auto-start Windows, mengunci IP statis (`-LockIp`), dan menyalakan server **Premium Gaming**.
 
 ### 4. Cara Buka dari HP & Fungsi QR Code (Pemilik vs Pelanggan)
 
-Klik tombol **`📱 HP`** di pojok kanan atas dashboard untuk memunculkan **4 QR Code otomatis** (tidak perlu mengetik alamat IP di HP):
+Klik tombol **HP** di pojok kanan atas dashboard untuk memunculkan **4 QR Code otomatis** (tidak perlu mengetik alamat IP di HP):
 
 1. **QR Dashboard Kasir / Owner** (`http://<IP-SERVER>:8000`) — di-scan oleh **pemilik/kasir** untuk pantau omzet, mulai/pause sesi, dan jual F&B langsung dari HP.
 2. **QR Billboard Status Unit** (`http://<IP-SERVER>:8000/billboard`) — dicetak/ditempel di meja atau dinding agar **pelanggan** bisa lihat unit mana yang kosong/sisa waktunya dari HP.
@@ -79,7 +83,7 @@ flowchart LR
 | **Order Mandiri & Toggle Auto-ACC QRIS** | ![Order Mandiri](docs/screenshots/07-order-mandiri-qris.png) |
 | **Layar TV Kiosk (`/tv/{token}`)** | ![TV Kiosk](docs/screenshots/10-tv-kiosk.png) |
 | **Order Mandiri dari HP Pelanggan (`/main/{token}`)** | ![Self Order HP](docs/screenshots/12-hp-self-order.png) |
-| **Login Satu Pintu (`Masuk` / `Daftar Member Gratis`)** | ![Login Unified](docs/screenshots/14-login-unified.png) |
+| **Halaman Login (`Masuk` / `Daftar Member Gratis`)** | ![Login Unified](docs/screenshots/14-login-unified.png) |
 | **Portal Member (QR Digital, Sisa Waktu & TV Live)** | ![Member Portal](docs/screenshots/16-member-portal.png) |
 | **Pesan Makanan & Minuman dari Portal Member** | ![Member Order FnB](docs/screenshots/17-member-order-fnb.png) |
 | **Kasir Scan QR Member & Mulai Sesi Sisa Waktu** | ![Cashier QR Scan](docs/screenshots/18-cashier-qr-scan.png) |
@@ -87,11 +91,11 @@ flowchart LR
 | **Owner Studio — Custom Brand, Logo & Tema** | ![Owner Brand Studio](docs/screenshots/20-owner-brand-studio.png) |
 | **Panel Master Developer (Buka/Tutup Akses Owner)** | ![Developer Panel](docs/screenshots/21-developer-panel.png) |
 
-### 5a. Login Satu Pintu, Portal Member (Vercel Tanpa Wi-Fi), Owner & Developer
+### 5a. Login Terpadu, Portal Member (Vercel Tanpa Wi-Fi), Owner & Developer
 
-- **Satu Halaman Login (`/` atau `/member`)**: semua peran masuk lewat halaman yang sama; hak akses ditentukan penuh oleh backend (RBAC ketat):
+- **Satu Halaman Login (`/login` atau `/member`)**: semua peran masuk lewat halaman yang sama; hak akses ditentukan penuh oleh backend (RBAC ketat):
   - **`member`**: daftar gratis dengan nomor WhatsApp valid (`08xxx` → `628xxx`). Mendapat kartu member + **QR Code (`MBR-XXXXXX`)**, cek sisa waktu tersimpan, saldo, poin, status **TV kosong & sisa waktu semua TV yang sedang main**, pesan waktu/extend & **F&B** (`QRIS kode unik` / `Saldo` / `Sisa Waktu` / `Tunai`). Tidak bisa mengakses endpoint kasir/owner/developer (`403`) maupun WebSocket admin.
-  - **`cashier` / `supervisor` / `teknisi`**: operasional harian + tombol **`📷 Scan QR Member`** di header (mendukung scanner USB, kamera HP/laptop, atau ketik `MBR-XXXXXX`/nomor WA) untuk langsung memakai sisa waktu atau saldo member.
+  - **`cashier` / `supervisor` / `teknisi`**: operasional harian + tombol **Scan QR** di header (mendukung scanner USB, kamera HP/laptop, atau ketik `MBR-XXXXXX`/nomor WA) untuk langsung memakai sisa waktu atau saldo member.
   - **`owner` / `admin`**: semua fitur kasir + tab **Owner Studio**: **Laporan Pemasukan Per Kasir** (*kasir A/B masuk berapa*), kelola kasir/staf, kelola **cabang**, custom nama brand/logo/warna tema, dan **WhatsApp Fonnte** (token disimpan rahasia & disamarkan untuk staf).
   - **`developer`** (master): akun otomatis dibuat saat start pertama (password awal di `server/data/initial-dev-password.txt`, terhapus otomatis setelah login pertama). Bisa membuat akun **owner baru** dengan custom brand/logo serta **Buka / Tutup Akses Owner** (menutup akses owner langsung mengunci owner tersebut beserta seluruh kasir di bawahnya).
 - **WhatsApp Fonnte (Struk & Welcome Member)**: buka **Owner Studio → WhatsApp Fonnte**, isi API Token dari `fonnte.com`, centang aktifkan, lalu gunakan tombol **Kirim Tes WA**.
@@ -109,8 +113,8 @@ flowchart LR
 ### 5. Maintenance & Backup Harian
 
 - **Backup Database 1-Klik**: buka tab **Setup → Unduh Backup Database (.zip)** untuk menyimpan seluruh data transaksi, member, dan pengaturan.
-- **Sembunyikan Nominal**: klik ikon **`👁`** di header sebelum memfoto layar atau saat ada pelanggan di dekat meja kasir.
-- **Lonceng Notifikasi (`🔔`)**: mencatat booking baru, antrean baru, dan pembatalan transaksi.
+- **Sembunyikan Nominal**: klik ikon mata di header sebelum memfoto layar atau saat ada pelanggan di dekat meja kasir.
+- **Lonceng Notifikasi**: mencatat booking baru, antrean baru, dan pembatalan transaksi.
 
 ### 6. Fallback & Troubleshooting (Termasuk Wireless Debugging TV)
 

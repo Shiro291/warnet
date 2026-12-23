@@ -167,9 +167,9 @@ window.openPc = async function (id) {
     ext.innerHTML = `<hr><div class="actions">
       <button id="x-pause">${s.is_paused ? "▶ Lanjutkan (Resume)" : "⏸ Jeda (Pause)"}</button>
       <button id="x-bonus">+ Bonus Menit</button>
-      ${!s.is_open_billing ? `<button id="x-reduce">− Kurangi Menit</button><button id="x-save">💾 Simpan Sisa Waktu</button>` : ""}
+      ${!s.is_open_billing ? `<button id="x-reduce">− Kurangi Menit</button><button id="x-save">Simpan Sisa Waktu</button>` : ""}
       <button id="x-move">⇄ Pindah Unit</button>
-      <button id="x-qris" class="qris-btn">💳 QRIS Tambah Waktu</button>
+      <button id="x-qris" class="qris-btn">QRIS Tambah Waktu</button>
     </div>`;
     dsession.appendChild(ext);
     $("#x-qris").onclick = async () => {
@@ -215,8 +215,8 @@ window.openPc = async function (id) {
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="newopen" style="width:auto"> Open Billing (hitung saat selesai)</label>
       <div><label>Voucher (opsional)</label><input id="newvoucher" placeholder="KODE" style="width:120px"></div>
       <div><label>Diskon Rp</label><input id="newdisc" type="number" min="0" value="0" style="width:100px"></div>
-      <button type="button" id="new-qris-btn" class="qris-btn">💳 Tampilkan QRIS</button>
-      <button type="button" id="new-mbr-scan">📷 Pakai QR Member</button>
+      <button type="button" id="new-qris-btn" class="qris-btn">Tampilkan QRIS</button>
+      <button type="button" id="new-mbr-scan">Scan QR Member</button>
     </div>`;
     dsession.appendChild(ext);
     const nmbs = $("#new-mbr-scan");
@@ -513,7 +513,7 @@ async function loadAnalyticsTab() {
     <button class="${AN_SUB==='smart'?'active':''}" data-sub="smart">Analisa Pintar & Audit</button>
     <button class="${AN_SUB==='tax'?'active':''}" data-sub="tax">Pajak (PBJT & PPh UMKM)</button>
     <button class="${AN_SUB==='finance'?'active':''}" data-sub="finance">Neraca & Laba F&B</button>
-    <button class="${AN_SUB==='stik'?'active':''}" data-sub="stik">🎮 Tes Stik / Gamepad</button>
+    <button class="${AN_SUB==='stik'?'active':''}" data-sub="stik">Tes Stik / Gamepad</button>
   </div><div id="an-body">Memuat...</div>`;
   el.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => { AN_SUB = b.dataset.sub; loadAnalyticsTab(); });
   const body = $("#an-body");
@@ -610,7 +610,7 @@ window.loadSetup = async function () {
         <div style="flex:1;min-width:220px"><label>Nama Merchant QRIS</label><input id="st-qm" value="${esc(st.qris_merchant_name || "PREMIUM GAMING - GAME")}"></div>
         <div><label>NMID QRIS</label><input id="st-qn" value="${esc(st.qris_nmid || "ID1026670759228")}" style="width:180px"></div>
         <div style="flex:2;min-width:260px"><label>Payload QRIS Statis (EMVCo)</label><input id="st-qp" value="${esc(st.qris_static_payload || "")}"></div>
-        <button type="button" class="qris-btn" id="st-qpreview">💳 Preview QRIS</button>
+        <button type="button" class="qris-btn" id="st-qpreview">Preview QRIS</button>
       </div>
       <div class="actions">
         <button class="primary" id="st-wz">Wizard Buat Banyak Unit</button>
@@ -630,7 +630,7 @@ window.loadSetup = async function () {
       </div>
       <div class="actions">
         ${gdRes.connected
-          ? `<span class="pill">✅ Terhubung: <b>${esc(gdRes.email || "Google Drive")}</b>${gdRes.last_upload_at ? " · Terakhir: " + localStamp(gdRes.last_upload_at) : ""}</span>
+          ? `<span class="pill ok">Terhubung: <b>${esc(gdRes.email || "Google Drive")}</b>${gdRes.last_upload_at ? " · Terakhir: " + localStamp(gdRes.last_upload_at) : ""}</span>
              <button class="primary" id="gd-up">Kirim Backup Sekarang</button>
              <button class="danger" id="gd-disc">Putuskan</button>`
           : `<button class="primary" id="gd-conn">Hubungkan Google Drive</button>`}
@@ -709,7 +709,7 @@ window.renderMemberShell = async function () {
       <div><h1>${esc(cafeTitle)}</h1><small>PORTAL MEMBER · ${esc((S.user && (S.user.full_name || S.user.username)) || "")}</small></div>
     </div>
     <span class="role-tag member">MEMBER</span>
-    <button class="ghost" id="mbr-refresh">↻ Muat ulang</button>
+    <button class="ghost" id="mbr-refresh">Muat ulang</button>
     <button class="ghost" id="mbr-out">Keluar</button>
   </header>
   <nav>
@@ -799,9 +799,9 @@ function renderMemberBody() {
           <h2 style="margin:4px 0 2px;font-size:24px">${esc(m.nama)} <span class="badge available">${esc(m.tier)}${m.discount_pct ? " · -" + m.discount_pct + "%" : ""}</span></h2>
           <div class="small muted">WhatsApp: ${esc(m.hp || "-")} · Kode: <b style="color:var(--neon-blue);font-family:monospace">${esc(m.kode)}</b></div>
           <div class="actions" style="margin-top:10px">
-            <button class="primary small" id="mc-zoom">🔍 Perbesar QR</button>
+            <button class="primary small" id="mc-zoom">Perbesar QR</button>
             <button class="small" id="mc-copy">Salin Kode</button>
-            <button class="qris-btn small" id="mc-order-btn">🛒 Pesan Waktu / F&B</button>
+            <button class="qris-btn small" id="mc-order-btn">Pesan Waktu / F&amp;B</button>
           </div>
         </div>
         <div class="member-qr-box" id="mc-qr-click" title="Klik untuk perbesar QR">
@@ -864,8 +864,8 @@ function renderMemberBody() {
           <select id="mo-pc">${allUnits.map(u => `<option value="${u.id}" ${selPc && selPc.id === u.id ? "selected" : ""}>${esc(u.name)} — ${u.status === "available" ? "KOSONG" : u.status === "in_use" ? "MAIN (sisa " + fmtClock(u.remaining_seconds || 0) + ")" : u.status}</option>`).join("")}</select>
         </div>
         <div class="subtabs" style="margin:0;border:none;padding:0;align-self:flex-end">
-          <button type="button" id="mo-mode-time" class="${MBR_ORDER_MODE === "time" ? "active" : ""}">⏱ Waktu Main</button>
-          <button type="button" id="mo-mode-fnb" class="${MBR_ORDER_MODE === "fnb" ? "active" : ""}">🍜 Makan & Minum</button>
+          <button type="button" id="mo-mode-time" class="${MBR_ORDER_MODE === "time" ? "active" : ""}">Waktu Main</button>
+          <button type="button" id="mo-mode-fnb" class="${MBR_ORDER_MODE === "fnb" ? "active" : ""}">Makan &amp; Minum</button>
         </div>
       </div>
       ${MBR_ORDER_MODE === "time" ? `
@@ -1022,12 +1022,12 @@ window.openMemberQrScanModal = function (preselectPcId) {
   const d = document.createElement("div");
   d.className = "back";
   d.innerHTML = `<div class="modal" style="max-width:540px" onclick="event.stopPropagation()">
-    <h2>📷 Scan QR Member / Cek Waktu<button class="close" id="mq-close">✕</button></h2>
-    <p class="small muted">Scan dengan scanner USB (arahkan kursor di kotak), kamera HP/laptop, atau ketik kode <b>MBR-XXXXXX</b> / nomor WhatsApp.</p>
+    <h2>Scan QR Member<button class="close" id="mq-close">×</button></h2>
+    <p class="small muted">Scan dengan scanner USB, kamera perangkat, atau ketik kode <b>MBR-XXXXXX</b> / nomor WhatsApp.</p>
     <div class="filters">
       <div style="flex:1"><input id="mq-code" placeholder="MBR-XXXXXX atau 0812xxx" autofocus></div>
       <button type="button" class="primary" id="mq-find">Cari</button>
-      <button type="button" id="mq-cam">📷 Kamera</button>
+      <button type="button" id="mq-cam">Kamera</button>
     </div>
     <video id="mq-video" class="cam-box" hidden playsinline muted></video>
     <div id="mq-res"></div>
@@ -1123,11 +1123,11 @@ window.loadOwnerTab = async function () {
   const el = $("#tab-owner");
   if (!el || !isOwnerRole()) return;
   el.innerHTML = `<div class="subtabs">
-    <button class="${OWN_SUB === "cashiers" ? "active" : ""}" data-osub="cashiers">📊 Laporan Per Kasir</button>
-    <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">👥 Kasir & Staf</button>
-    <button class="${OWN_SUB === "branches" ? "active" : ""}" data-osub="branches">🏪 Cabang</button>
-    <button class="${OWN_SUB === "brand" ? "active" : ""}" data-osub="brand">🎨 Brand, Logo & Tema</button>
-    <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">📲 WhatsApp Fonnte</button>
+    <button class="${OWN_SUB === "cashiers" ? "active" : ""}" data-osub="cashiers">Laporan Per Kasir</button>
+    <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">Kasir &amp; Staf</button>
+    <button class="${OWN_SUB === "branches" ? "active" : ""}" data-osub="branches">Cabang</button>
+    <button class="${OWN_SUB === "brand" ? "active" : ""}" data-osub="brand">Brand &amp; Logo</button>
+    <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">WhatsApp Fonnte</button>
   </div><div id="own-body">Memuat…</div>`;
   el.querySelectorAll("[data-osub]").forEach(b => b.onclick = () => { OWN_SUB = b.dataset.osub; window.loadOwnerTab(); });
   const body = $("#own-body");
@@ -1165,8 +1165,8 @@ window.loadOwnerTab = async function () {
         <div><label>Dari Tanggal</label><input id="cr-from" type="date" value=""></div>
         <div><label>Sampai Tanggal</label><input id="cr-to" type="date" value=""></div>
         <button class="primary" id="cr-go">Tampilkan</button>
-        <button class="ghost" id="cr-today">Hari Ini</button>
-        <button class="ghost" id="cr-all">Semua Waktu</button>
+        <button type="button" id="cr-today">Hari Ini</button>
+        <button type="button" id="cr-all">Semua Waktu</button>
       </div><div id="cr-out">Memuat…</div>`;
     $("#cr-go").onclick = () => load($("#cr-from").value, $("#cr-to").value);
     $("#cr-today").onclick = () => { $("#cr-from").value = today; $("#cr-to").value = today; load(today, today); };
@@ -1334,7 +1334,7 @@ window.loadDevTab = async function () {
   const el = $("#tab-dev");
   if (!el || !isDevRole()) return;
   const [sys, ow] = await Promise.all([api("/api/developer/system"), api("/api/developer/owners")]);
-  el.innerHTML = `<h2 style="margin-top:0">🛠 Panel Master Developer</h2>
+  el.innerHTML = `<h2 style="margin-top:0">Panel Developer</h2>
     <div class="stats">
       <div class="stat"><div class="k">Total Owner</div><div class="v">${sys.owners}</div></div>
       <div class="stat"><div class="k">Kasir / Staf</div><div class="v">${sys.staff}</div></div>

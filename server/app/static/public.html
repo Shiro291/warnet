@@ -5,33 +5,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Premium Gaming — PS Rental</title>
 <link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#050812;--panel:#0b1124;--panel2:#101a35;--line:#1f2e57;--text:#f0f6ff;--muted:#8fa4cc;--green:#00e676;--amber:#fbbf24;--red:#ff4757;--blue:#00d4ff;--pink:#ff1fb3;--grad:linear-gradient(135deg,#00d4ff 0%,#6c3cff 50%,#ff1fb3 100%)}
-*{box-sizing:border-box}html,body{margin:0;padding:0;background:radial-gradient(circle at 15% 10%,rgba(0,212,255,.14),transparent 42%),radial-gradient(circle at 85% 5%,rgba(255,31,179,.14),transparent 42%),var(--bg);background-attachment:fixed;color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100vh}
-.wrap{max-width:1100px;margin:0 auto;padding:16px}
-.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid rgba(0,212,255,.32);border-radius:16px;padding:14px 16px;margin-bottom:14px;box-shadow:0 0 22px rgba(0,212,255,.12),0 0 22px rgba(255,31,179,.08)}
-.brand{display:flex;align-items:center;gap:12px}
-.brand img{width:46px;height:46px;border-radius:50%;border:2px solid var(--pink);box-shadow:0 0 14px rgba(0,212,255,.45),0 0 14px rgba(255,31,179,.4)}
-.top h1{margin:0;font-size:18px;background:linear-gradient(90deg,#00d4ff,#fff 55%,#ff1fb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
-.top small{display:block;color:var(--muted);font-size:11px;letter-spacing:1.2px;text-transform:uppercase}
-.nav{display:flex;gap:8px;flex-wrap:wrap}
-.nav a{color:var(--text);text-decoration:none;background:var(--panel2);border:1px solid var(--line);padding:6px 12px;border-radius:9px;font-size:13px}
-.nav a.active{background:var(--grad);border-color:rgba(0,212,255,.55);font-weight:600}
-.card{background:rgba(11,17,36,.95);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
-.unit{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:12px}
+:root{color-scheme:dark;--bg:#09090d;--panel:#111117;--panel2:#171721;--line:#242432;--line-strong:#343448;--text:#ededf2;--muted:#9898aa;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--blue:#0ea5e9;--pink:#ec4899}
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:400 14px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;min-height:100vh;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding:16px 20px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-bottom:16px}
+.brand{display:flex;align-items:center;gap:10px}
+.brand img{width:34px;height:34px;border-radius:50%;border:1px solid var(--line-strong)}
+.top h1{margin:0;font-size:15px;font-weight:700;color:var(--text)}
+.top small{display:block;color:var(--muted);font-size:11px}
+.nav{display:flex;gap:6px;flex-wrap:wrap}
+.nav a{color:var(--muted);text-decoration:none;background:transparent;border:1px solid transparent;padding:7px 12px;border-radius:8px;font-size:13px;font-weight:500}
+.nav a:hover{color:var(--text);background:var(--panel2)}
+.nav a.active{background:var(--panel2);border-color:var(--line-strong);color:var(--text);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.unit{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:10px;padding:12px}
 .unit.available{border-left-color:var(--green)}.unit.in_use{border-left-color:var(--pink)}.unit.offline{opacity:.55}
-.unit b{display:block;font-size:15px}
-.unit .st{font-size:12px;color:var(--muted);margin-top:4px}
-.ticker{background:#070c1c;border:1px solid rgba(0,212,255,.35);border-radius:10px;padding:8px 12px;margin-bottom:14px;color:#7ce7ff;font-size:13px}
-label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
-input,select,textarea{width:100%;background:#070c1c;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:10px;font:inherit}
-input:focus,select:focus{outline:none;border-color:var(--blue)}
-button{background:var(--grad);border:1px solid rgba(0,212,255,.55);color:#fff;font-weight:600;border-radius:10px;padding:10px 16px;font:inherit;cursor:pointer;margin-top:12px;width:100%;box-shadow:0 0 18px rgba(0,212,255,.22),0 0 18px rgba(255,31,179,.22)}
-button.sec{background:var(--panel2);border-color:var(--line);box-shadow:none}
-.msg{margin-top:10px;padding:12px;border-radius:10px;background:#101a35;border:1px solid rgba(0,212,255,.3);font-size:13px}
-.qris-box{background:#fff;color:#0b1124;border-radius:14px;padding:14px;text-align:center;margin-top:12px}
-.qris-box img{width:100%;max-width:260px;height:auto;border-radius:8px;display:block;margin:8px auto}
+.unit b{display:block;font-size:14.5px;font-weight:600}
+.unit .st{font-size:12px;color:var(--muted);margin-top:4px;font-family:"JetBrains Mono",monospace}
+.ticker{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:14px;color:var(--text);font-size:13px}
+label{display:block;color:var(--muted);font-size:12px;font-weight:500;margin:12px 0 5px}
+input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:10px 12px;font:inherit;min-height:42px}
+input:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(14,165,233,.16)}
+button{background:var(--blue);border:1px solid var(--blue);color:#04121d;font-weight:600;border-radius:8px;padding:10px 16px;min-height:42px;font:inherit;cursor:pointer;margin-top:14px;width:100%}
+button:hover{background:#38bdf8}
+button.sec{background:var(--panel2);border-color:var(--line-strong);color:var(--text)}
+button.sec:hover{background:#1e1e2b}
+.msg{margin-top:12px;padding:12px;border-radius:10px;background:var(--panel2);border:1px solid var(--line-strong);font-size:13px}
+.qris-box{background:#fff;color:#09090d;border-radius:12px;padding:14px;text-align:center;margin-top:12px}
+.qris-box img{width:100%;max-width:250px;height:auto;border-radius:8px;display:block;margin:8px auto}
 .match{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
 @media print{.nav,button{display:none!important}body{background:#fff;color:#000}.card{border:1px solid #000}}
 </style>
@@ -152,7 +158,7 @@ window.submitSelfOrder = async (token, isExtend) => {
   const o = res.order;
   document.getElementById("so-msg").innerHTML = res.auto_approved
     ? `<div class="msg"><b>Berhasil!</b> ${esc(o.order_code)} langsung aktif otomatis.</div>`
-    : `<div class="msg"><b>Pesanan ${esc(o.order_code)} dibuat!</b><br>Total bayar: <b style="font-size:18px;color:#00d4ff">${rp(o.total_amount)}</b>${o.unique_code ? ` (termasuk kode unik <b>${o.unique_code}</b>)` : ""}${o.pay_method === "qris_unik" ? `<div class="qris-box"><b>PREMIUM GAMING - GAME</b><br><small>Scan QRIS Dinamis (nominal otomatis ${rp(o.total_amount)})</small><img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis"><button class="sec" type="button" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'block':'none'">Lihat QRIS Standee Resmi</button><div style="display:none"><img src="/static/qris.jpg" alt="QRIS Resmi"><small>NMID: ID1026670759228</small></div></div>` : `<br><small>Silakan bayar tunai di kasir dan sebutkan kode <b>${esc(o.order_code)}</b>.</small>`}</div>`;
+    : `<div class="msg"><b>Pesanan ${esc(o.order_code)} dibuat!</b><br>Total bayar: <b style="font-size:18px;color:#38bdf8">${rp(o.total_amount)}</b>${o.unique_code ? ` (termasuk kode unik <b>${o.unique_code}</b>)` : ""}${o.pay_method === "qris_unik" ? `<div class="qris-box"><b>PREMIUM GAMING - GAME</b><br><small>Scan QRIS Dinamis (nominal otomatis ${rp(o.total_amount)})</small><img src="${API_BASE}/api/public/qris-svg?amount=${o.total_amount}" alt="QRIS Dinamis"><button class="sec" type="button" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'block':'none'">Lihat QRIS Standee Resmi</button><div style="display:none"><img src="/static/qris.jpg" alt="QRIS Resmi"><small>NMID: ID1026670759228</small></div></div>` : `<br><small>Silakan bayar tunai di kasir dan sebutkan kode <b>${esc(o.order_code)}</b>.</small>`}</div>`;
 };
 
 async function renderTurnamen(slug){
@@ -160,7 +166,7 @@ async function renderTurnamen(slug){
   const t = res.tournament;
   let html = header(`Turnamen: ${t.nama}`, "");
   html += `<div class="card"><b>${esc(t.nama)}</b> · ${esc(t.game)} (${esc(t.format)})<br><small>Hadiah: ${esc(t.hadiah||"-")} · Status: ${esc(t.status)}</small></div>`;
-  html += `<div class="card"><b>Bagan Pertandingan</b><div style="margin-top:10px">${res.matches.length ? res.matches.map(m=>`<div class="match"><span>R${m.round_no} M${m.match_no}: <b>${esc(m.player_a||"?")}</b> vs <b>${esc(m.player_b||"?")}</b></span><span>${m.score_a} - ${m.score_b} ${m.winner?`(🏆 ${esc(m.winner)})`:""}</span></div>`).join("") : "Bagan belum dibuat."}</div></div>`;
+  html += `<div class="card"><b>Bagan Pertandingan</b><div style="margin-top:10px">${res.matches.length ? res.matches.map(m=>`<div class="match"><span>R${m.round_no} M${m.match_no}: <b>${esc(m.player_a||"?")}</b> vs <b>${esc(m.player_b||"?")}</b></span><span>${m.score_a} - ${m.score_b} ${m.winner?`<span class="badge ok">Pemenang: ${esc(m.winner)}</span>`:""}</span></div>`).join("") : "Bagan belum dibuat."}</div></div>`;
   document.getElementById("root").innerHTML = html;
 }
 

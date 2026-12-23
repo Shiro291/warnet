@@ -139,8 +139,10 @@ if (-not $NoStart) {
 
 Write-Host ""
 Write-Host "=== SETUP COMPLETE ===" -ForegroundColor Magenta
+Write-Host "Portal Cloud (Online): https://premiumgaming.vercel.app"
 Write-Host "Dashboard (PC)       : http://127.0.0.1:$Port"
 Write-Host "Dashboard (HP/Tablet): http://${lanIp}:$Port"
 Write-Host "Billboard Publik     : http://${lanIp}:$Port/billboard"
 Write-Host "TV Kiosk             : http://${lanIp}:$Port/tv"
 Write-Host "Initial admin pass   : $serverDir\data\initial-admin-password.txt"
+Write-Host "Initial dev pass     : $serverDir\data\initial-dev-password.txt"
