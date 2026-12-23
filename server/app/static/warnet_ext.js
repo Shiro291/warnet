@@ -44,6 +44,7 @@ async function openHpModal() {
   d.innerHTML = `<div class="modal" style="max-width:640px" onclick="event.stopPropagation()">
     <h2>Scan QR dari HP<button class="close" id="hpclose">✕</button></h2>
     <p class="small muted">${pubBase ? "QR Pelanggan memakai URL Publik Vercel/Tunnel (bisa pakai kuota data tanpa Wi-Fi rental)." : "Arahkan kamera HP ke QR Code di bawah (pastikan HP di Wi-Fi yang sama, atau isi URL Publik Vercel di Setup):"}</p>
+    ${row("Portal Member (Daftar & Cek TV)", pubBase ? `${pubBase}/member` : `${location.origin}/member`, "Pelanggan daftar gratis via WA, lihat QR member, TV kosong & pesan F&B")}
     ${row("Dashboard Kasir / Owner", pubBase || info.dashboard_url, "Untuk pemilik/kasir pantau & mulai sesi dari HP")}
     ${row("Billboard Status Unit", custBillboard, "Tempel di dinding/meja agar pelanggan lihat TV kosong")}
     ${row("Booking & Antrean HP", custBooking, "Pelanggan scan untuk booking atau masuk antrean")}
@@ -54,13 +55,46 @@ async function openHpModal() {
   $("#hpclose").onclick = () => d.remove();
 }
 
+async function openQrisModal(amount, label) {
+  const amt = Math.max(0, Math.round(Number(amount) || 0));
+  const qrisSvg = `${apiBase()}/api/public/qris-svg?amount=${amt}`;
+  const staticImg = `${apiBase()}/static/qris.jpg`;
+  const d = document.createElement("div");
+  d.className = "back";
+  d.innerHTML = `<div class="modal" style="max-width:440px;text-align:center" onclick="event.stopPropagation()">
+    <h2><span style="display:flex;align-items:center;gap:8px"><img src="${apiBase()}/static/logo.png" style="width:28px;height:28px;border-radius:50%"> QRIS Pembayaran</span><button class="close" id="qclose">✕</button></h2>
+    <p class="small muted" style="margin:6px 0">${esc(label || "PREMIUM GAMING - GAME")} · NMID: <b>ID1026670759228</b></p>
+    ${amt > 0 ? `<div style="font-size:22px;font-weight:800;color:var(--neon-blue);margin:6px 0">${fmtMoney(amt)}</div>` : ""}
+    <div style="background:#fff;border-radius:14px;padding:12px;display:inline-block;max-width:100%">
+      <img id="qris-view-img" src="${amt > 0 ? qrisSvg : staticImg}" alt="QRIS Premium Gaming" style="width:100%;max-width:290px;display:block;border-radius:8px">
+    </div>
+    <div class="actions" style="justify-content:center;margin-top:12px">
+      ${amt > 0 ? `<button id="qtoggle">Lihat Standee Resmi</button>` : ""}
+      <button id="qprint">Cetak / Simpan</button>
+    </div>
+    <p class="small muted">${amt > 0 ? "QRIS dinamis ini sudah terisi nominal otomatis (EMVCo + CRC16)." : "Scan dengan GoPay, DANA, OVO, ShopeePay, BCA, BRI, Mandiri, BNI, dll."}</p>
+  </div>`;
+  d.onclick = e => { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  $("#qclose").onclick = () => d.remove();
+  let showingDynamic = amt > 0;
+  const qt = $("#qtoggle");
+  if (qt) qt.onclick = () => {
+    showingDynamic = !showingDynamic;
+    $("#qris-view-img").src = showingDynamic ? qrisSvg : staticImg;
+    qt.textContent = showingDynamic ? "Lihat Standee Resmi" : "Lihat QRIS Nominal Otomatis";
+  };
+  $("#qprint").onclick = () => { window.open(staticImg, "_blank"); };
+}
+window.openQrisModal = openQrisModal;
+
 function openQuickWizard() {
   const d = document.createElement("div");
   d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>Setup Cepat Rental (1 Klik)<button class="close" id="wz-close">✕</button></h2>
     <p class="small muted">Isi nama rental dan jumlah unit PS/TV Anda — semua kartu unit langsung dibuat otomatis.</p>
-    <label>Nama Rental / Warnet</label><input id="wz-cafe" value="${esc((S.meta && S.meta.cafe_name) || "Warnet & Rental PS")}">
+    <label>Nama Rental / Warnet</label><input id="wz-cafe" value="${esc((S.meta && S.meta.cafe_name) || "Premium Gaming")}">
     <div class="filters">
       <div><label>Awalan Nama</label><input id="wz-prefix" value="PS"></div>
       <div><label>Jumlah Unit</label><input id="wz-count" type="number" min="1" max="50" value="6"></div>
@@ -84,7 +118,7 @@ function openQuickWizard() {
 }
 
 setTimeout(() => {
-  if (typeof S !== "undefined" && S.user && S.pcs && S.pcs.size === 0 && !sessionStorage.getItem("wz_shown")) {
+  if (typeof S !== "undefined" && S.user && typeof isOwnerRole === "function" && isOwnerRole() && S.pcs && S.pcs.size === 0 && !sessionStorage.getItem("wz_shown")) {
     sessionStorage.setItem("wz_shown", "1");
     openQuickWizard();
   }
@@ -135,8 +169,15 @@ window.openPc = async function (id) {
       <button id="x-bonus">+ Bonus Menit</button>
       ${!s.is_open_billing ? `<button id="x-reduce">− Kurangi Menit</button><button id="x-save">💾 Simpan Sisa Waktu</button>` : ""}
       <button id="x-move">⇄ Pindah Unit</button>
+      <button id="x-qris" class="qris-btn">💳 QRIS Tambah Waktu</button>
     </div>`;
     dsession.appendChild(ext);
+    $("#x-qris").onclick = async () => {
+      const m = +($("#addmin") && $("#addmin").value) || 30;
+      let amt = 0;
+      try { const q = new URLSearchParams({ minutes: m }); if (s.tier_id) q.set("tier_id", s.tier_id); amt = (await api("/api/pricing/quote?" + q)).amount || 0; } catch (e) {}
+      openQrisModal(amt, `Tambah ${m} mnt — ${p.name}`);
+    };
     $("#x-pause").onclick = async () => {
       try { await api(`/api/sessions/${s.id}/${s.is_paused ? "resume" : "pause"}`, { method: "POST" }); toast(s.is_paused ? "Sesi dilanjutkan" : "Sesi dijeda", "ok"); closeDialog(); }
       catch (e) { toast(e.message, "err"); }
@@ -174,8 +215,19 @@ window.openPc = async function (id) {
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="newopen" style="width:auto"> Open Billing (hitung saat selesai)</label>
       <div><label>Voucher (opsional)</label><input id="newvoucher" placeholder="KODE" style="width:120px"></div>
       <div><label>Diskon Rp</label><input id="newdisc" type="number" min="0" value="0" style="width:100px"></div>
+      <button type="button" id="new-qris-btn" class="qris-btn">💳 Tampilkan QRIS</button>
+      <button type="button" id="new-mbr-scan">📷 Pakai QR Member</button>
     </div>`;
     dsession.appendChild(ext);
+    const nmbs = $("#new-mbr-scan");
+    if (nmbs) nmbs.onclick = () => { closeDialog(); openMemberQrScanModal(p.id); };
+    $("#new-qris-btn").onclick = async () => {
+      const tierId = $("#newtier").value, minutes = +$("#newmin").value || 60;
+      const disc = +($("#newdisc") || {}).value || 0;
+      let amt = 0;
+      try { const q = new URLSearchParams({ minutes }); if (tierId) q.set("tier_id", tierId); amt = Math.max(0, ((await api("/api/pricing/quote?" + q)).amount || 0) - disc); } catch (e) {}
+      openQrisModal(amt, `Sewa ${minutes} mnt — ${p.name}`);
+    };
     const dstart = $("#dstart");
     if (dstart) {
       dstart.onclick = async function () {
@@ -256,6 +308,9 @@ async function loadMembersTab() {
   };
   el.querySelectorAll("[data-topup]").forEach(b => b.onclick = async () => {
     const amt = +prompt("Nominal top-up saldo (Rp):", "50000"); if (!amt) return;
+    if (confirm("Bayar via QRIS? (OK = tampilkan QRIS dulu, Cancel = langsung Tunai)")) {
+      await openQrisModal(amt, "Top-up Saldo Member");
+    }
     await api(`/api/members/${b.dataset.topup}/topup`, { method: "POST", body: JSON.stringify({ amount: amt }) });
     toast("Saldo ditambahkan", "ok"); loadMembersTab();
   });
@@ -303,9 +358,10 @@ async function loadOpsTab() {
           <td>${esc(o.order_type)} ${o.minutes ? o.minutes+"m" : ""} (${esc(o.pay_method)})${o.notif_raw ? `<div class="small muted">Notif: ${esc(o.notif_raw)}</div>` : ""}</td>
           <td class="num"><b>${fmtMoney(o.total_amount)}</b>${o.unique_code ? `<div class="small muted">unik +${o.unique_code}</div>` : ""}</td>
           <td><span class="badge">${esc(o.status)}</span>${o.approved_by ? `<div class="small muted">${esc(o.approved_by)}</div>` : ""}</td>
-          <td>${o.status === "pending" ? `<button class="primary small" data-oacc="${o.id}">ACC</button> <button class="danger small" data-orej="${o.id}">Tolak</button>` : "—"}</td>
+          <td>${o.status === "pending" ? `<button class="qris-btn small" data-oqris="${o.total_amount}" data-ocode="${esc(o.order_code)}">QRIS</button> <button class="primary small" data-oacc="${o.id}">ACC</button> <button class="danger small" data-orej="${o.id}">Tolak</button>` : "—"}</td>
         </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada order mandiri.</td></tr>'}
       </tbody></table>`;
+    body.querySelectorAll("[data-oqris]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.oqris, `Order ${b.dataset.ocode}`));
     $("#or-save").onclick = async () => {
       await api("/api/settings", { method: "PUT", body: JSON.stringify({ qris_auto_verify_enabled: $("#or-auto").checked, qris_webhook_secret: $("#or-sec").value.trim() }) });
       toast("Mode verifikasi disimpan", "ok");
@@ -530,7 +586,7 @@ const _origLoadSetup = window.loadSetup;
 window.loadSetup = async function () {
   await _origLoadSetup();
   const el = $("#tab-setup");
-  if (!el) return;
+  if (!el || (typeof isOwnerRole === "function" && !isOwnerRole())) return;
   try {
     const [stRes, netRes, gdRes] = await Promise.all([api("/api/settings"), api("/api/network/info"), api("/api/backup/gdrive")]);
     const st = stRes.settings;
@@ -549,6 +605,12 @@ window.loadSetup = async function () {
         <div><label>Telegram Bot Token (opsional)</label><input id="st-tbt" value="${esc(st.telegram_bot_token || "")}"></div>
         <div><label>Telegram Chat ID</label><input id="st-tci" value="${esc(st.telegram_chat_id || "")}" style="width:130px"></div>
         <button class="primary" id="st-save">Simpan Pengaturan</button>
+      </div>
+      <div class="filters">
+        <div style="flex:1;min-width:220px"><label>Nama Merchant QRIS</label><input id="st-qm" value="${esc(st.qris_merchant_name || "PREMIUM GAMING - GAME")}"></div>
+        <div><label>NMID QRIS</label><input id="st-qn" value="${esc(st.qris_nmid || "ID1026670759228")}" style="width:180px"></div>
+        <div style="flex:2;min-width:260px"><label>Payload QRIS Statis (EMVCo)</label><input id="st-qp" value="${esc(st.qris_static_payload || "")}"></div>
+        <button type="button" class="qris-btn" id="st-qpreview">💳 Preview QRIS</button>
       </div>
       <div class="actions">
         <button class="primary" id="st-wz">Wizard Buat Banyak Unit</button>
@@ -583,6 +645,9 @@ window.loadSetup = async function () {
         cleaning_minutes: +$("#st-cln").value || 0,
         tax_pbjt_hiburan_pct: +$("#st-tax").value || 10,
         public_url: $("#st-pub").value.trim(),
+        qris_merchant_name: $("#st-qm").value.trim(),
+        qris_nmid: $("#st-qn").value.trim(),
+        qris_static_payload: $("#st-qp").value.trim(),
         running_text: $("#st-rt").value,
         telegram_bot_token: $("#st-tbt").value,
         telegram_chat_id: $("#st-tci").value,
@@ -590,6 +655,7 @@ window.loadSetup = async function () {
       toast("Pengaturan disimpan", "ok");
     };
     $("#st-wz").onclick = () => { openQuickWizard(); };
+    $("#st-qpreview").onclick = () => { openQrisModal(0, $("#st-qm").value.trim() || "PREMIUM GAMING - GAME"); };
     $("#st-bkp").onclick = () => { window.open(apiBase() + "/api/backup/download", "_blank"); };
     $("#st-pin").onclick = async () => {
       const pin = prompt("Masukkan PIN baru (4-12 angka):"); if (!pin) return;
@@ -621,4 +687,711 @@ window.loadSetup = async function () {
       await api("/api/backup/gdrive/disconnect", { method: "POST" }); toast("Google Drive diputus", "ok"); loadSetup();
     };
   } catch (e) {}
+};
+
+/* =====================================================================
+   MEMBER PORTAL (Vercel / Remote — No Wi-Fi, No Staff Endpoints)
+   ===================================================================== */
+let MBR_TAB = "home";
+let MBR_DATA = { me: null, live: null, liveReceivedAt: 0 };
+let MBR_CART = [];
+let MBR_ORDER_MODE = "time";
+let MBR_BRANCH = "";
+
+window.renderMemberShell = async function () {
+  stopScreen();
+  if (S.memberTimer) { clearInterval(S.memberTimer); S.memberTimer = null; }
+  const b = S.brand || {};
+  const cafeTitle = b.cafe_name || (S.meta && S.meta.cafe_name) || "Premium Gaming";
+  $("#app").innerHTML = `
+  <header class="top">
+    <div class="brand"><div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" onerror="this.src='/static/logo.png'"></div>
+      <div><h1>${esc(cafeTitle)}</h1><small>PORTAL MEMBER · ${esc((S.user && (S.user.full_name || S.user.username)) || "")}</small></div>
+    </div>
+    <span class="role-tag member">MEMBER</span>
+    <button class="ghost" id="mbr-refresh">↻ Muat ulang</button>
+    <button class="ghost" id="mbr-out">Keluar</button>
+  </header>
+  <nav>
+    <button data-mtab="home" class="${MBR_TAB === "home" ? "active" : ""}">Beranda & TV Live</button>
+    <button data-mtab="order" class="${MBR_TAB === "order" ? "active" : ""}">Pesan Waktu & F&B</button>
+    <button data-mtab="history" class="${MBR_TAB === "history" ? "active" : ""}">Riwayat & Order</button>
+  </nav>
+  <main id="mbr-main"><div class="empty">Memuat data member…</div></main>`;
+  $("#mbr-out").onclick = () => doLogout();
+  $("#mbr-refresh").onclick = () => loadMemberData(true);
+  document.querySelectorAll("[data-mtab]").forEach(btn => {
+    btn.onclick = () => {
+      MBR_TAB = btn.dataset.mtab;
+      document.querySelectorAll("[data-mtab]").forEach(x => x.classList.toggle("active", x.dataset.mtab === MBR_TAB));
+      renderMemberBody();
+    };
+  });
+  await loadMemberData(false);
+  S.memberTimer = setInterval(() => {
+    if (isMemberRole()) loadMemberData(false);
+  }, 10000);
+};
+
+async function loadMemberData(showToast) {
+  try {
+    const [me, live] = await Promise.all([api("/api/member/me"), api("/api/member/live")]);
+    MBR_DATA = { me, live, liveReceivedAt: Date.now() };
+    renderMemberBody();
+    if (showToast) toast("Data diperbarui", "ok", 2000);
+  } catch (e) {
+    if (e.message !== "unauthorized") {
+      const box = $("#mbr-main");
+      if (box) box.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+    }
+  }
+}
+
+setInterval(() => {
+  if (!isMemberRole() || !MBR_DATA.live) return;
+  document.querySelectorAll("[data-mrem]").forEach(el => {
+    const uid = +el.dataset.mrem;
+    const u = (MBR_DATA.live.units || []).find(x => x.id === uid);
+    if (!u || u.status !== "in_use") return;
+    if (u.is_open_billing) { el.textContent = "OPEN"; return; }
+    const left = (u.remaining_seconds || 0) - (u.is_paused ? 0 : (Date.now() - MBR_DATA.liveReceivedAt) / 1000);
+    el.textContent = fmtClock(left);
+    el.className = "timer " + (left <= 60 ? "low" : left <= 300 ? "warn" : "");
+  });
+}, 1000);
+
+function openMemberQrZoom(kode, nama) {
+  const qrUrl = `${apiBase()}/api/public/qr?text=${encodeURIComponent(kode)}`;
+  const d = document.createElement("div");
+  d.className = "back";
+  d.innerHTML = `<div class="modal" style="max-width:380px;text-align:center" onclick="event.stopPropagation()">
+    <h2>QR Member<button class="close" id="mqz-c">✕</button></h2>
+    <p class="small muted">Tunjukkan ke kasir untuk pakai sisa waktu / saldo Anda.</p>
+    <div style="background:#fff;padding:14px;border-radius:16px;display:inline-block;margin:8px 0">
+      <img src="${qrUrl}" alt="${esc(kode)}" style="width:240px;height:240px;display:block">
+    </div>
+    <div style="font-size:22px;font-weight:800;font-family:monospace;letter-spacing:2px;color:var(--neon-blue)">${esc(kode)}</div>
+    <div class="muted" style="margin-top:4px">${esc(nama)}</div>
+  </div>`;
+  d.onclick = e => { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  $("#mqz-c").onclick = () => d.remove();
+}
+
+function renderMemberBody() {
+  const box = $("#mbr-main");
+  if (!box || !MBR_DATA.me || !MBR_DATA.live) return;
+  const m = MBR_DATA.me.member;
+  const live = MBR_DATA.live;
+  const branches = live.branches || [];
+  const allUnits = live.units || [];
+  const units = MBR_BRANCH ? allUnits.filter(u => String(u.branch_id || "") === MBR_BRANCH) : allUnits;
+  const availCount = units.filter(u => u.status === "available" && !u.is_cleaning).length;
+  const useCount = units.filter(u => u.status === "in_use").length;
+  const cleanCount = units.filter(u => u.is_cleaning).length;
+  const qrUrl = `${apiBase()}/api/public/qr?text=${encodeURIComponent(m.kode)}`;
+
+  if (MBR_TAB === "home") {
+    box.innerHTML = `
+      <div class="member-card">
+        <div style="flex:1;min-width:220px">
+          <div class="small muted">KARTU MEMBER DIGITAL</div>
+          <h2 style="margin:4px 0 2px;font-size:24px">${esc(m.nama)} <span class="badge available">${esc(m.tier)}${m.discount_pct ? " · -" + m.discount_pct + "%" : ""}</span></h2>
+          <div class="small muted">WhatsApp: ${esc(m.hp || "-")} · Kode: <b style="color:var(--neon-blue);font-family:monospace">${esc(m.kode)}</b></div>
+          <div class="actions" style="margin-top:10px">
+            <button class="primary small" id="mc-zoom">🔍 Perbesar QR</button>
+            <button class="small" id="mc-copy">Salin Kode</button>
+            <button class="qris-btn small" id="mc-order-btn">🛒 Pesan Waktu / F&B</button>
+          </div>
+        </div>
+        <div class="member-qr-box" id="mc-qr-click" title="Klik untuk perbesar QR">
+          <img src="${qrUrl}" alt="QR ${esc(m.kode)}">
+          <div class="code">${esc(m.kode)}</div>
+          <div style="font-size:10px;color:#475569">Scan di Kasir</div>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="k">Sisa Waktu Tersimpan</div><div class="v" style="color:var(--neon-blue)">${m.saved_minutes} mnt</div><div class="small muted">${m.saved_minutes_expires_at ? "Berlaku s.d. " + localStamp(m.saved_minutes_expires_at) : "Siap dipakai main"}</div></div>
+        <div class="stat"><div class="k">Saldo Member</div><div class="v" style="color:var(--green)">${fmtMoney(m.saldo)}</div><div class="small muted">Top-up di kasir</div></div>
+        <div class="stat"><div class="k">Poin & Stamp</div><div class="v">${m.poin} pt</div><div class="small muted">${m.stamp} kali main</div></div>
+      </div>
+      ${live.running_text ? `<div class="warnbox" style="border-color:rgba(0,212,255,.45);color:#cfefff;background:rgba(0,212,255,.08)">${esc(live.running_text)}</div>` : ""}
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <h3 style="margin:0">Status TV & Unit Live (${units.length})</h3>
+        ${branches.length > 1 ? `<select id="mbr-branch" style="width:auto;min-width:160px"><option value="">Semua Cabang</option>${branches.map(br => `<option value="${br.id}" ${MBR_BRANCH === String(br.id) ? "selected" : ""}>${esc(br.nama)}</option>`).join("")}</select>` : ""}
+      </div>
+      <div class="unit-pill-row">
+        <span class="toggle-pill on">● ${availCount} Kosong</span>
+        <span class="pill" style="color:#ff85d8;border-color:rgba(255,31,179,.5)">● ${useCount} Sedang Main</span>
+        ${cleanCount ? `<span class="pill">${cleanCount} Dibersihkan</span>` : ""}
+      </div>
+      <div class="grid">
+        ${units.length ? units.map(u => {
+          const st = u.is_cleaning ? "offline" : u.status;
+          const lbl = u.is_cleaning ? "dibersihkan" : (u.status === "available" ? "kosong" : u.status === "in_use" ? "main" : "offline");
+          const rem = u.remaining_seconds || 0;
+          return `<div class="card ${esc(st)} ${esc(u.device_type)}" data-munit="${u.id}">
+            <h3>${esc(u.name)} <span class="typetag ${esc(u.device_type)}">${esc(u.device_type.toUpperCase())}</span><span class="badge ${esc(u.status)}">${esc(lbl)}</span></h3>
+            <div class="sub">${u.status === "in_use" ? (u.is_paused ? "dijeda (pause)" : (u.tier ? esc(u.tier) : "sedang dipakai")) : (u.status === "available" ? "siap langsung main" : "tidak tersedia")}</div>
+            <div class="timer ${u.status === "in_use" ? (rem <= 60 ? "low" : rem <= 300 ? "warn" : "") : ""}" ${u.status === "in_use" ? `data-mrem="${u.id}"` : ""}>${u.status === "in_use" ? (u.is_open_billing ? "OPEN" : fmtClock(rem)) : "KOSONG"}</div>
+            <div class="actions" style="margin:6px 0 0"><button class="small ${u.status === "available" ? "primary" : ""}" data-mqo="${u.id}" data-mqm="${u.status === "in_use" ? "fnb" : "time"}">${u.status === "available" ? "Pesan Unit" : "Tambah / F&B"}</button></div>
+          </div>`;
+        }).join("") : '<div class="empty">Belum ada unit terdaftar.</div>'}
+      </div>`;
+    $("#mc-zoom").onclick = $("#mc-qr-click").onclick = () => openMemberQrZoom(m.kode, m.nama);
+    $("#mc-copy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(m.kode); toast("Kode disalin: " + m.kode, "ok"); };
+    $("#mc-order-btn").onclick = () => { MBR_TAB = "order"; document.querySelectorAll("[data-mtab]").forEach(x => x.classList.toggle("active", x.dataset.mtab === "order")); renderMemberBody(); };
+    if ($("#mbr-branch")) $("#mbr-branch").onchange = e => { MBR_BRANCH = e.target.value; renderMemberBody(); };
+    box.querySelectorAll("[data-mqo]").forEach(btn => {
+      btn.onclick = () => {
+        MBR_TAB = "order";
+        MBR_ORDER_MODE = btn.dataset.mqm;
+        MBR_DATA.selectedPc = +btn.dataset.mqo;
+        document.querySelectorAll("[data-mtab]").forEach(x => x.classList.toggle("active", x.dataset.mtab === "order"));
+        renderMemberBody();
+      };
+    });
+  } else if (MBR_TAB === "order") {
+    const selPcId = MBR_DATA.selectedPc || (units[0] && units[0].id) || 0;
+    const selPc = allUnits.find(u => u.id === selPcId) || units[0];
+    const tiers = live.tiers || [];
+    const products = live.products || [];
+    const cartTotal = MBR_CART.reduce((a, l) => a + l.harga * l.qty, 0);
+    box.innerHTML = `
+      <h3 style="margin-top:0">Pesan Waktu Main atau Makanan & Minuman</h3>
+      <div class="filters">
+        <div style="flex:1;min-width:220px"><label>Pilih Unit / TV</label>
+          <select id="mo-pc">${allUnits.map(u => `<option value="${u.id}" ${selPc && selPc.id === u.id ? "selected" : ""}>${esc(u.name)} — ${u.status === "available" ? "KOSONG" : u.status === "in_use" ? "MAIN (sisa " + fmtClock(u.remaining_seconds || 0) + ")" : u.status}</option>`).join("")}</select>
+        </div>
+        <div class="subtabs" style="margin:0;border:none;padding:0;align-self:flex-end">
+          <button type="button" id="mo-mode-time" class="${MBR_ORDER_MODE === "time" ? "active" : ""}">⏱ Waktu Main</button>
+          <button type="button" id="mo-mode-fnb" class="${MBR_ORDER_MODE === "fnb" ? "active" : ""}">🍜 Makan & Minum</button>
+        </div>
+      </div>
+      ${MBR_ORDER_MODE === "time" ? `
+        <div class="filters">
+          <div><label>Paket Tarif</label><select id="mo-tier">${tiers.map(t => `<option value="${t.id}" ${selPc && selPc.default_tier_id === t.id ? "selected" : ""}>${esc(t.tier_name)} — ${fmtMoney(t.price_per_hour)}/jam</option>`).join("")}</select></div>
+          <div><label>Durasi (menit)</label><input id="mo-min" type="number" min="15" max="1440" value="60" style="width:110px"></div>
+          <div><label>Bayar Dengan</label><select id="mo-pay">
+            <option value="qris_unik">QRIS (Kode Unik Otomatis)</option>
+            <option value="saldo">Saldo Member (${fmtMoney(m.saldo)})</option>
+            <option value="saved_minutes">Sisa Waktu (${m.saved_minutes} mnt)</option>
+            <option value="tunai">Bayar di Kasir (Tunai)</option>
+          </select></div>
+        </div>
+        <div class="actions">
+          <button type="button" class="small" data-qmin="30">30 mnt</button>
+          <button type="button" class="small" data-qmin="60">1 jam</button>
+          <button type="button" class="small" data-qmin="120">2 jam</button>
+          <button type="button" class="small" data-qmin="180">3 jam</button>
+        </div>
+        <div id="mo-quote" class="warnbox" style="border-color:rgba(0,212,255,.45);color:#cfefff;background:rgba(0,212,255,.08)">Menghitung…</div>
+        <button class="primary" id="mo-submit-time">Kirim Pesanan Waktu</button>
+      ` : `
+        <div class="prodgrid">${products.length ? products.map(pr => `
+          <button type="button" class="prod ${!pr.available ? "habis" : ""}" data-mprod="${pr.id}" ${!pr.available ? "disabled" : ""}>
+            <b>${esc(pr.nama)}</b>
+            <span class="p-meta"><span>${fmtMoney(pr.harga)}</span><span>${pr.stok === null ? "" : "stok " + pr.stok}</span></span>
+          </button>`).join("") : '<div class="empty">Menu F&B belum tersedia.</div>'}
+        </div>
+        <div class="mb-cart-bar">
+          ${MBR_CART.length ? `
+            <div>${MBR_CART.map((l, i) => `<div class="cart-row"><span class="nm"><b>${esc(l.nama)}</b></span><span class="qtybox"><button type="button" data-md="${i}">−</button> <b>${l.qty}</b> <button type="button" data-mi="${i}">+</button></span><span class="num">${fmtMoney(l.harga * l.qty)}</span></div>`).join("")}</div>
+            <div class="filters" style="margin:10px 0 0;align-items:flex-end">
+              <div><label>Bayar Dengan</label><select id="mo-fpay">
+                <option value="qris_unik">QRIS (Kode Unik Otomatis)</option>
+                <option value="saldo">Saldo Member (${fmtMoney(m.saldo)})</option>
+                <option value="tunai">Bayar di Kasir (Tunai)</option>
+              </select></div>
+              <button type="button" class="primary" id="mo-submit-fnb">Pesan F&B — ${fmtMoney(cartTotal)}</button>
+            </div>
+          ` : '<div class="small muted">Ketuk menu makanan/minuman di atas untuk menambahkan ke keranjang.</div>'}
+        </div>
+      `}`;
+    $("#mo-pc").onchange = e => { MBR_DATA.selectedPc = +e.target.value; renderMemberBody(); };
+    $("#mo-mode-time").onclick = () => { MBR_ORDER_MODE = "time"; renderMemberBody(); };
+    $("#mo-mode-fnb").onclick = () => { MBR_ORDER_MODE = "fnb"; renderMemberBody(); };
+    if (MBR_ORDER_MODE === "time") {
+      const updQ = () => {
+        const pay = $("#mo-pay").value, mins = Math.max(1, +$("#mo-min").value || 60);
+        const tier = tiers.find(t => t.id === +$("#mo-tier").value);
+        if (pay === "saved_minutes") {
+          $("#mo-quote").innerHTML = `Menggunakan <b>${mins} menit</b> dari Sisa Waktu Tersimpan (sisa Anda: ${m.saved_minutes} mnt) → <b>Rp 0</b>.`;
+        } else if (tier) {
+          let raw = Math.round((tier.price_per_hour * mins) / 60 / 100) * 100;
+          if (m.discount_pct > 0) raw = Math.max(0, raw - Math.round(raw * m.discount_pct / 100));
+          $("#mo-quote").innerHTML = `Estimasi: <b>${mins} mnt</b> (${esc(tier.tier_name)}) → <b>${fmtMoney(raw)}</b>${m.discount_pct ? ` (sudah diskon member ${m.discount_pct}%)` : ""}${pay === "qris_unik" ? " + kode unik 3 digit" : ""}.`;
+        }
+      };
+      box.querySelectorAll("[data-qmin]").forEach(b => b.onclick = () => { $("#mo-min").value = b.dataset.qmin; updQ(); });
+      $("#mo-min").oninput = $("#mo-tier").onchange = $("#mo-pay").onchange = updQ;
+      updQ();
+      $("#mo-submit-time").onclick = async () => {
+        if (!selPc) return toast("Belum ada unit tersedia", "err");
+        const orderType = selPc.status === "in_use" ? "extend" : "session";
+        const body = {
+          pc_id: +$("#mo-pc").value,
+          order_type: orderType,
+          tier_id: +$("#mo-tier").value || null,
+          minutes: +$("#mo-min").value || 60,
+          pay_method: $("#mo-pay").value,
+        };
+        try {
+          const r = await api("/api/member/order", { method: "POST", body: JSON.stringify(body) });
+          if (r.auto_approved) {
+            toast(`Order ${r.order.order_code} langsung aktif!`, "ok", 6000);
+          } else if (r.order.pay_method === "qris_unik") {
+            openQrisModal(r.order.total_amount, `Order ${r.order.order_code} (incl. kode unik +${r.order.unique_code})`);
+          } else {
+            toast(`Order ${r.order.order_code} dibuat — bayar di kasir.`, "ok", 6000);
+          }
+          MBR_TAB = "history";
+          await loadMemberData(false);
+        } catch (e) { toast(e.message, "err"); }
+      };
+    } else {
+      box.querySelectorAll("[data-mprod]").forEach(btn => {
+        btn.onclick = () => {
+          const pr = products.find(x => x.id === +btn.dataset.mprod);
+          const line = MBR_CART.find(l => l.id === pr.id);
+          if (line) line.qty += 1; else MBR_CART.push({ id: pr.id, nama: pr.nama, harga: pr.harga, qty: 1 });
+          renderMemberBody();
+        };
+      });
+      box.querySelectorAll("[data-mi]").forEach(b => b.onclick = () => { MBR_CART[+b.dataset.mi].qty += 1; renderMemberBody(); });
+      box.querySelectorAll("[data-md]").forEach(b => b.onclick = () => { const i = +b.dataset.md; MBR_CART[i].qty -= 1; if (MBR_CART[i].qty <= 0) MBR_CART.splice(i, 1); renderMemberBody(); });
+      const sf = $("#mo-submit-fnb");
+      if (sf) sf.onclick = async () => {
+        try {
+          const r = await api("/api/member/order", { method: "POST", body: JSON.stringify({
+            pc_id: +$("#mo-pc").value,
+            order_type: "fnb",
+            items: MBR_CART.map(l => ({ product_id: l.id, qty: l.qty })),
+            pay_method: $("#mo-fpay").value,
+          }) });
+          MBR_CART = [];
+          if (r.auto_approved) toast(`Pesanan F&B ${r.order.order_code} lunas via saldo!`, "ok", 6000);
+          else if (r.order.pay_method === "qris_unik") openQrisModal(r.order.total_amount, `F&B ${r.order.order_code} (unik +${r.order.unique_code})`);
+          else toast(`Pesanan F&B ${r.order.order_code} dikirim ke kasir!`, "ok", 6000);
+          MBR_TAB = "history";
+          await loadMemberData(false);
+        } catch (e) { toast(e.message, "err"); }
+      };
+    }
+  } else {
+    const orders = MBR_DATA.me.orders || [];
+    const mutasi = MBR_DATA.me.mutasi || [];
+    box.innerHTML = `
+      <h3 style="margin-top:0">Pesanan Saya (${orders.length})</h3>
+      <table><thead><tr><th>Kode / Unit</th><th>Detail</th><th class="num">Total</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
+        ${orders.length ? orders.map(o => `<tr>
+          <td><b>${esc(o.order_code)}</b><div class="small muted">${esc(o.pc_name)} · ${localStamp(o.created_at)}</div></td>
+          <td>${esc(o.order_type.toUpperCase())} ${o.minutes ? o.minutes + "m" : ""} (${esc(o.pay_method)})</td>
+          <td class="num">${fmtMoney(o.total_amount)}${o.unique_code ? `<div class="small muted">unik +${o.unique_code}</div>` : ""}</td>
+          <td><span class="badge">${esc(o.status)}</span></td>
+          <td>${o.status === "pending" ? `${o.pay_method === "qris_unik" ? `<button class="qris-btn small" data-mqpay="${o.total_amount}" data-mqc="${esc(o.order_code)}">QRIS</button> ` : ""}<button class="danger small" data-mcan="${o.id}">Batal</button>` : "—"}</td>
+        </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada pesanan.</td></tr>'}
+      </tbody></table>
+      <hr><h3>Mutasi Waktu & Saldo</h3>
+      <table><thead><tr><th>Waktu</th><th>Jenis</th><th class="num">Jumlah</th><th>Keterangan</th></tr></thead><tbody>
+        ${mutasi.length ? mutasi.map(x => `<tr>
+          <td class="small muted">${localStamp(x.created_at)}</td>
+          <td><span class="badge">${esc(x.jenis)}</span></td>
+          <td class="num">${x.jenis.includes("waktu") ? x.jumlah + " mnt" : fmtMoney(x.jumlah)}</td>
+          <td class="small">${esc(x.keterangan || "")}</td>
+        </tr>`).join("") : '<tr><td colspan="4" class="muted">Belum ada mutasi.</td></tr>'}
+      </tbody></table>`;
+    box.querySelectorAll("[data-mqpay]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.mqpay, `Order ${b.dataset.mqc}`));
+    box.querySelectorAll("[data-mcan]").forEach(b => b.onclick = async () => {
+      if (!confirm("Batalkan pesanan pending ini?")) return;
+      try { await api(`/api/member/orders/${b.dataset.mcan}/cancel`, { method: "POST" }); toast("Pesanan dibatalkan", "ok"); loadMemberData(false); }
+      catch (e) { toast(e.message, "err"); }
+    });
+  }
+}
+
+/* =====================================================================
+   CASHIER QR MEMBER SCANNER & QUICK START
+   ===================================================================== */
+window.openMemberQrScanModal = function (preselectPcId) {
+  let camStream = null, scanTimer = null;
+  const stopCam = () => {
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+    if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  };
+  const d = document.createElement("div");
+  d.className = "back";
+  d.innerHTML = `<div class="modal" style="max-width:540px" onclick="event.stopPropagation()">
+    <h2>📷 Scan QR Member / Cek Waktu<button class="close" id="mq-close">✕</button></h2>
+    <p class="small muted">Scan dengan scanner USB (arahkan kursor di kotak), kamera HP/laptop, atau ketik kode <b>MBR-XXXXXX</b> / nomor WhatsApp.</p>
+    <div class="filters">
+      <div style="flex:1"><input id="mq-code" placeholder="MBR-XXXXXX atau 0812xxx" autofocus></div>
+      <button type="button" class="primary" id="mq-find">Cari</button>
+      <button type="button" id="mq-cam">📷 Kamera</button>
+    </div>
+    <video id="mq-video" class="cam-box" hidden playsinline muted></video>
+    <div id="mq-res"></div>
+  </div>`;
+  const closeAll = () => { stopCam(); d.remove(); };
+  d.onclick = e => { if (e.target === d) closeAll(); };
+  document.body.appendChild(d);
+  $("#mq-close").onclick = closeAll;
+
+  const lookup = async code => {
+    const q = (code || "").trim();
+    if (!q) return;
+    $("#mq-res").innerHTML = `<p class="muted small">Mencari…</p>`;
+    try {
+      const r = await api(`/api/members/lookup?code=${encodeURIComponent(q)}`);
+      const m = r.member;
+      const avail = Array.from(S.pcs.values()).filter(u => !u.session && u.status !== "offline");
+      const tiers = S.tiers.filter(t => t.is_active);
+      $("#mq-res").innerHTML = `
+        <div class="member-card" style="padding:14px;margin:10px 0">
+          <div>
+            <b style="font-size:17px">${esc(m.nama)}</b> <span class="badge available">${esc(m.tier)}${m.discount_pct ? " -" + m.discount_pct + "%" : ""}</span>
+            <div class="small muted">${esc(m.kode)} · ${esc(m.hp || "-")} · Poin ${m.poin}</div>
+            <div style="margin-top:6px;display:flex;gap:14px;flex-wrap:wrap">
+              <span>Sisa Waktu: <b style="color:var(--neon-blue)">${m.saved_minutes} mnt</b></span>
+              <span>Saldo: <b style="color:var(--green)">${fmtMoney(m.saldo)}</b></span>
+            </div>
+          </div>
+        </div>
+        ${avail.length ? `
+          <div class="filters">
+            <div><label>Pilih Unit</label><select id="mq-pc">${avail.map(u => `<option value="${u.id}" ${preselectPcId === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>
+            <div><label>Tarif</label><select id="mq-tier">${tiers.map(t => `<option value="${t.id}">${esc(t.tier_name)} (${fmtMoney(t.price_per_hour)}/j)</option>`).join("")}</select></div>
+            <div><label>Menit</label><input id="mq-min" type="number" min="1" value="${m.saved_minutes > 0 ? Math.min(60, m.saved_minutes) : 60}" style="width:90px"></div>
+            <div><label>Bayar</label><select id="mq-pay">
+              ${m.saved_minutes > 0 ? `<option value="saved_minutes">Sisa Waktu (${m.saved_minutes} mnt)</option>` : ""}
+              ${m.saldo > 0 ? `<option value="saldo">Saldo (${fmtMoney(m.saldo)})</option>` : ""}
+              <option value="tunai">Tunai</option>
+              <option value="qris">QRIS</option>
+            </select></div>
+          </div>
+          <button type="button" class="primary" id="mq-start" style="width:100%">Mulai Sesi Pakai Member</button>
+        ` : '<div class="warnbox">Tidak ada unit kosong yang online saat ini.</div>'}`;
+      const stBtn = $("#mq-start");
+      if (stBtn) stBtn.onclick = async () => {
+        const pcId = +$("#mq-pc").value, mins = +$("#mq-min").value || 60, pay = $("#mq-pay").value;
+        const body = pay === "saved_minutes"
+          ? { tier_id: +$("#mq-tier").value || null, minutes: 0, use_saved_minutes: mins, member_id: m.id, pay_method: "saved_minutes", note: `QR Member ${m.kode}` }
+          : { tier_id: +$("#mq-tier").value || null, minutes: mins, member_id: m.id, pay_method: pay, note: `QR Member ${m.kode}` };
+        try {
+          const sr = await api(`/api/pcs/${pcId}/sessions`, { method: "POST", body: JSON.stringify(body) });
+          toast(`Sesi member ${m.nama} dimulai! (${fmtMoney(sr.transaction.amount_paid)})`, "ok", 6000);
+          refreshToday(); loadShift(); closeAll();
+        } catch (e) { toast(e.message, "err"); }
+      };
+    } catch (e) {
+      $("#mq-res").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+    }
+  };
+  $("#mq-find").onclick = () => lookup($("#mq-code").value);
+  $("#mq-code").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); lookup($("#mq-code").value); } });
+  $("#mq-cam").onclick = async () => {
+    const video = $("#mq-video");
+    if (!("BarcodeDetector" in window)) {
+      return toast("Browser ini tidak mendukung BarcodeDetector kamera. Gunakan scanner USB atau ketik kode.", "err", 6000);
+    }
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      video.srcObject = camStream; video.hidden = false; await video.play();
+      const det = new BarcodeDetector({ formats: ["qr_code"] });
+      scanTimer = setInterval(async () => {
+        try {
+          const codes = await det.detect(video);
+          if (codes.length && codes[0].rawValue) {
+            const val = codes[0].rawValue;
+            $("#mq-code").value = val;
+            stopCam(); video.hidden = true;
+            lookup(val);
+          }
+        } catch (e) {}
+      }, 450);
+    } catch (e) {
+      toast("Kamera gagal diakses: " + e.message, "err");
+    }
+  };
+};
+
+/* =====================================================================
+   OWNER STUDIO (Laporan Per Kasir, Staf, Cabang, Brand/Logo, Fonnte WA)
+   ===================================================================== */
+let OWN_SUB = "cashiers";
+window.loadOwnerTab = async function () {
+  const el = $("#tab-owner");
+  if (!el || !isOwnerRole()) return;
+  el.innerHTML = `<div class="subtabs">
+    <button class="${OWN_SUB === "cashiers" ? "active" : ""}" data-osub="cashiers">📊 Laporan Per Kasir</button>
+    <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">👥 Kasir & Staf</button>
+    <button class="${OWN_SUB === "branches" ? "active" : ""}" data-osub="branches">🏪 Cabang</button>
+    <button class="${OWN_SUB === "brand" ? "active" : ""}" data-osub="brand">🎨 Brand, Logo & Tema</button>
+    <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">📲 WhatsApp Fonnte</button>
+  </div><div id="own-body">Memuat…</div>`;
+  el.querySelectorAll("[data-osub]").forEach(b => b.onclick = () => { OWN_SUB = b.dataset.osub; window.loadOwnerTab(); });
+  const body = $("#own-body");
+
+  if (OWN_SUB === "cashiers") {
+    const today = new Date().toISOString().slice(0, 10);
+    const load = async (f, t) => {
+      const q = new URLSearchParams();
+      if (f) q.set("from_date", f);
+      if (t) q.set("to_date", t);
+      const r = await api("/api/platform/cashier-report" + (q.toString() ? "?" + q.toString() : ""));
+      $("#cr-out").innerHTML = `
+        <div class="stats">
+          <div class="stat"><div class="k">Total Omzet Semua Kasir</div><div class="v">${fmtMoney(r.totals.grand_total)}</div></div>
+          <div class="stat"><div class="k">Total Sewa</div><div class="v">${fmtMoney(r.totals.sewa_total)}</div></div>
+          <div class="stat"><div class="k">Total F&B</div><div class="v">${fmtMoney(r.totals.fnb_total)}</div></div>
+          <div class="stat"><div class="k">Pengeluaran</div><div class="v">${fmtMoney(r.totals.pengeluaran)}</div></div>
+        </div>
+        <table><thead><tr><th>Kasir</th><th class="num">Sewa</th><th class="num">F&B</th><th class="num">Tunai</th><th class="num">QRIS</th><th class="num">Transfer/Saldo</th><th class="num">Selisih Shift</th><th class="num">Risk</th><th class="num">Total Masuk</th></tr></thead><tbody>
+          ${r.cashiers.length ? r.cashiers.map(c => `<tr>
+            <td><b>${esc(c.cashier)}</b><div class="small muted">${c.sewa_count} sesi · ${c.fnb_count} F&B · ${c.void_count} void · ${c.shift_count} shift</div></td>
+            <td class="num">${fmtMoney(c.sewa_total)}</td>
+            <td class="num">${fmtMoney(c.fnb_total)}</td>
+            <td class="num">${fmtMoney(c.tunai)}</td>
+            <td class="num">${fmtMoney(c.qris)}</td>
+            <td class="num">${fmtMoney((c.transfer || 0) + (c.saldo || 0))}</td>
+            <td class="num ${c.selisih_total < 0 ? "selisih-neg" : c.selisih_total > 0 ? "selisih-pos" : ""}">${fmtMoney(c.selisih_total)}</td>
+            <td class="num ${c.risk_score >= 50 ? "risk-high" : c.risk_score >= 20 ? "risk-med" : "risk-low"}">${c.risk_score}</td>
+            <td class="num"><b>${fmtMoney(c.grand_total)}</b></td>
+          </tr>`).join("") : '<tr><td colspan="9" class="muted">Belum ada transaksi pada rentang tanggal ini.</td></tr>'}
+        </tbody></table>`;
+    };
+    body.innerHTML = `<h3 style="margin-top:0">Laporan Pemasukan Per Kasir</h3>
+      <div class="filters">
+        <div><label>Dari Tanggal</label><input id="cr-from" type="date" value=""></div>
+        <div><label>Sampai Tanggal</label><input id="cr-to" type="date" value=""></div>
+        <button class="primary" id="cr-go">Tampilkan</button>
+        <button class="ghost" id="cr-today">Hari Ini</button>
+        <button class="ghost" id="cr-all">Semua Waktu</button>
+      </div><div id="cr-out">Memuat…</div>`;
+    $("#cr-go").onclick = () => load($("#cr-from").value, $("#cr-to").value);
+    $("#cr-today").onclick = () => { $("#cr-from").value = today; $("#cr-to").value = today; load(today, today); };
+    $("#cr-all").onclick = () => { $("#cr-from").value = ""; $("#cr-to").value = ""; load("", ""); };
+    await load("", "");
+  } else if (OWN_SUB === "staff") {
+    const [stRes, brRes] = await Promise.all([api("/api/platform/staff"), api("/api/platform/branches")]);
+    const brs = brRes.branches || [];
+    const brMap = Object.fromEntries(brs.map(b => [b.id, b.nama]));
+    body.innerHTML = `<h3 style="margin-top:0">Kelola Akun Kasir, Supervisor & Teknisi</h3>
+      <div class="filters">
+        <div><label>Username</label><input id="sf-u" placeholder="kasir1"></div>
+        <div><label>Password</label><input id="sf-p" type="password" placeholder="Min 6 kar"></div>
+        <div><label>Nama Lengkap</label><input id="sf-n" placeholder="Budi"></div>
+        <div><label>WhatsApp</label><input id="sf-w" placeholder="08xxx"></div>
+        <div><label>Peran</label><select id="sf-r"><option value="cashier">Kasir</option><option value="supervisor">Supervisor</option><option value="teknisi">Teknisi</option></select></div>
+        <div><label>Cabang</label><select id="sf-b"><option value="">Semua/Utama</option>${brs.map(b => `<option value="${b.id}">${esc(b.nama)}</option>`).join("")}</select></div>
+        <button class="primary" id="sf-add">Buat Akun</button>
+      </div>
+      <table><thead><tr><th>Akun</th><th>Peran</th><th>Cabang</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
+        ${stRes.staff.map(u => `<tr>
+          <td><b>${esc(u.username)}</b><div class="small muted">${esc(u.full_name || "-")} · ${esc(u.whatsapp || "-")}</div></td>
+          <td><span class="role-tag">${esc(u.role)}</span></td>
+          <td>${esc(u.branch_id ? (brMap[u.branch_id] || "#" + u.branch_id) : "Pusat")}</td>
+          <td><span class="toggle-pill ${u.is_active ? "on" : "off"}">${u.is_active ? "Aktif" : "Nonaktif"}</span></td>
+          <td>${u.id !== S.user.id && !["owner", "admin"].includes(u.role) ? `<button class="small" data-stog="${u.id}" data-sact="${u.is_active ? 0 : 1}">${u.is_active ? "Nonaktifkan" : "Aktifkan"}</button> <button class="small" data-spw="${u.id}">Reset PW</button>` : "—"}</td>
+        </tr>`).join("")}
+      </tbody></table>`;
+    $("#sf-add").onclick = async () => {
+      try {
+        await api("/api/platform/staff", { method: "POST", body: JSON.stringify({
+          username: $("#sf-u").value.trim(), password: $("#sf-p").value,
+          full_name: $("#sf-n").value.trim() || null, whatsapp: $("#sf-w").value.trim() || null,
+          role: $("#sf-r").value, branch_id: $("#sf-b").value ? +$("#sf-b").value : null,
+        }) });
+        toast("Akun staf berhasil dibuat", "ok"); window.loadOwnerTab();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    body.querySelectorAll("[data-stog]").forEach(b => b.onclick = async () => {
+      await api(`/api/platform/staff/${b.dataset.stog}`, { method: "PATCH", body: JSON.stringify({ is_active: b.dataset.sact === "1" }) });
+      toast("Status staf diperbarui", "ok"); window.loadOwnerTab();
+    });
+    body.querySelectorAll("[data-spw]").forEach(b => b.onclick = async () => {
+      const pw = prompt("Password baru (min. 6 karakter):"); if (!pw || pw.length < 6) return;
+      await api(`/api/platform/staff/${b.dataset.spw}`, { method: "PATCH", body: JSON.stringify({ new_password: pw }) });
+      toast("Password berhasil direset", "ok");
+    });
+  } else if (OWN_SUB === "branches") {
+    const r = await api("/api/platform/branches");
+    body.innerHTML = `<h3 style="margin-top:0">Cabang Rental (${r.branches.length})</h3>
+      <div class="filters">
+        <div><label>Kode</label><input id="br-k" placeholder="CAB2" style="width:100px"></div>
+        <div><label>Nama Cabang</label><input id="br-n" placeholder="Premium Gaming Barat"></div>
+        <div><label>Alamat</label><input id="br-a" placeholder="Jl. ..."></div>
+        <div><label>WhatsApp</label><input id="br-w" placeholder="08xxx"></div>
+        <button class="primary" id="br-add">Tambah Cabang</button>
+      </div>
+      <table><thead><tr><th>Kode / Nama</th><th>Alamat & WA</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
+        ${r.branches.map(br => `<tr>
+          <td><b>${esc(br.kode)}</b> — ${esc(br.nama)}</td>
+          <td class="small muted">${esc(br.alamat || "-")} · ${esc(br.whatsapp || "-")}</td>
+          <td><span class="toggle-pill ${br.is_active ? "on" : "off"}">${br.is_active ? "Aktif" : "Tutup"}</span></td>
+          <td><button class="small" data-btog="${br.id}" data-bact="${br.is_active ? 0 : 1}">${br.is_active ? "Tutup" : "Buka"}</button> <button class="danger small" data-bdel="${br.id}">Hapus</button></td>
+        </tr>`).join("")}
+      </tbody></table>`;
+    $("#br-add").onclick = async () => {
+      try {
+        await api("/api/platform/branches", { method: "POST", body: JSON.stringify({
+          kode: $("#br-k").value, nama: $("#br-n").value, alamat: $("#br-a").value || null, whatsapp: $("#br-w").value || null,
+        }) });
+        toast("Cabang ditambahkan", "ok"); window.loadOwnerTab();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    body.querySelectorAll("[data-btog]").forEach(b => b.onclick = async () => {
+      await api(`/api/platform/branches/${b.dataset.btog}`, { method: "PATCH", body: JSON.stringify({ is_active: b.dataset.bact === "1" }) });
+      window.loadOwnerTab();
+    });
+    body.querySelectorAll("[data-bdel]").forEach(b => b.onclick = async () => {
+      if (!confirm("Hapus cabang ini?")) return;
+      await api(`/api/platform/branches/${b.dataset.bdel}`, { method: "DELETE" });
+      window.loadOwnerTab();
+    });
+  } else if (OWN_SUB === "brand") {
+    const b = await api("/api/platform/branding");
+    body.innerHTML = `<h3 style="margin-top:0">Custom Nama Brand, Logo & Warna Tema</h3>
+      <div style="display:flex;gap:16px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
+        <img id="br-logo-prev" class="logo-prev" src="${esc(brandLogoSrc(b.logo_url))}" onerror="this.src='/static/logo.png'">
+        <div>
+          <label style="margin-top:0">Upload Logo Baru (PNG/JPG/WebP, maks 2 MB)</label>
+          <input id="br-logo-file" type="file" accept="image/png,image/jpeg,image/webp">
+        </div>
+      </div>
+      <div class="filters">
+        <div><label>Nama Rental</label><input id="bd-name" value="${esc(b.cafe_name)}"></div>
+        <div><label>Tagline</label><input id="bd-tag" value="${esc(b.tagline)}"></div>
+        <div><label>Warna Utama (Neon)</label><input id="bd-c1" type="color" value="${esc(b.primary_color || "#00d4ff")}" style="width:70px;height:38px;padding:2px"></div>
+        <div><label>Warna Aksen (Neon)</label><input id="bd-c2" type="color" value="${esc(b.accent_color || "#ff1fb3")}" style="width:70px;height:38px;padding:2px"></div>
+      </div>
+      <div class="filters">
+        <div style="flex:1;min-width:200px"><label>Alamat Toko</label><input id="bd-addr" value="${esc(b.cafe_address || "")}" style="width:100%"></div>
+        <div style="min-width:160px"><label>No. WA / Telp Toko</label><input id="bd-tel" value="${esc(b.cafe_phone || "")}" style="width:100%"></div>
+        <div style="flex:1;min-width:220px"><label>URL Publik Vercel / Tunnel</label><input id="bd-pub" value="${esc(b.public_url || "")}" placeholder="https://..." style="width:100%"></div>
+        <button class="primary" id="bd-save">Simpan Brand & Tema</button>
+      </div>`;
+    $("#br-logo-file").onchange = e => {
+      const f = e.target.files[0]; if (!f) return;
+      const fr = new FileReader();
+      fr.onload = async () => {
+        try {
+          const r = await api("/api/platform/logo", { method: "POST", body: JSON.stringify({ data_url: fr.result }) });
+          $("#br-logo-prev").src = brandLogoSrc(r.logo_url);
+          await loadPublicBranding();
+          toast("Logo baru tersimpan!", "ok");
+        } catch (err) { toast(err.message, "err"); }
+      };
+      fr.readAsDataURL(f);
+    };
+    $("#bd-save").onclick = async () => {
+      try {
+        const res = await api("/api/platform/branding", { method: "PUT", body: JSON.stringify({
+          cafe_name: $("#bd-name").value.trim(), tagline: $("#bd-tag").value.trim(),
+          primary_color: $("#bd-c1").value, accent_color: $("#bd-c2").value,
+          cafe_address: $("#bd-addr").value, cafe_phone: $("#bd-tel").value,
+          public_url: $("#bd-pub").value.trim(),
+        }) });
+        applyBrand(res); toast("Brand & tema disimpan! Muat ulang untuk semua header.", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+  } else {
+    const [fs, stRes] = await Promise.all([api("/api/platform/fonnte/status"), api("/api/settings")]);
+    const st = stRes.settings || {};
+    body.innerHTML = `<h3 style="margin-top:0">Integrasi WhatsApp Fonnte (Struk & Welcome Member)</h3>
+      <p class="small muted">Status: <b>${fs.configured ? (fs.enabled ? "Aktif & Terkonfigurasi" : "Terkonfigurasi (Nonaktif)") : "Belum diisi Token"}</b>. Token disimpan rahasia di server dan disamarkan untuk staf non-owner.</p>
+      <div class="filters">
+        <label style="display:flex;gap:8px;align-items:center;margin:0"><input id="fn-en" type="checkbox" style="width:auto" ${st.fonnte_enabled ? "checked" : ""}> Aktifkan Pengiriman Otomatis WA (Fonnte)</label>
+        <div style="flex:1;min-width:220px"><label>Fonnte API Token</label><input id="fn-tok" type="password" value="${esc(st.fonnte_token || "")}" placeholder="Masukkan token dari fonnte.com"></div>
+        <button class="primary" id="fn-save">Simpan Konfigurasi</button>
+      </div>
+      <hr><h4>Tes Kirim Pesan WhatsApp</h4>
+      <div class="filters">
+        <div><label>Nomor WA Tujuan</label><input id="fn-to" placeholder="081234567890"></div>
+        <div style="flex:1"><label>Pesan (opsional)</label><input id="fn-msg" placeholder="Test koneksi Fonnte!"></div>
+        <button class="primary" id="fn-test">Kirim Tes WA</button>
+      </div>`;
+    $("#fn-save").onclick = async () => {
+      await api("/api/platform/branding", { method: "PUT", body: JSON.stringify({
+        fonnte_enabled: $("#fn-en").checked,
+        fonnte_token: $("#fn-tok").value.trim(),
+      }) });
+      toast("Pengaturan Fonnte disimpan", "ok"); window.loadOwnerTab();
+    };
+    $("#fn-test").onclick = async () => {
+      try {
+        const r = await api("/api/platform/fonnte/test", { method: "POST", body: JSON.stringify({ whatsapp: $("#fn-to").value.trim(), message: $("#fn-msg").value.trim() || null }) });
+        toast(r.ok ? "Pesan WA terkirim via Fonnte!" : "Gagal: " + (r.reason || r.detail || "cek token"), r.ok ? "ok" : "err", 7000);
+      } catch (e) { toast(e.message, "err"); }
+    };
+  }
+};
+
+/* =====================================================================
+   MASTER DEVELOPER PANEL (Buka/Tutup Akses Owner & Buat Owner Baru)
+   ===================================================================== */
+window.loadDevTab = async function () {
+  const el = $("#tab-dev");
+  if (!el || !isDevRole()) return;
+  const [sys, ow] = await Promise.all([api("/api/developer/system"), api("/api/developer/owners")]);
+  el.innerHTML = `<h2 style="margin-top:0">🛠 Panel Master Developer</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Total Owner</div><div class="v">${sys.owners}</div></div>
+      <div class="stat"><div class="k">Kasir / Staf</div><div class="v">${sys.staff}</div></div>
+      <div class="stat"><div class="k">Member Terdaftar</div><div class="v">${sys.members}</div></div>
+      <div class="stat"><div class="k">Cabang / Unit</div><div class="v">${sys.branches} / ${sys.units}</div></div>
+      <div class="stat"><div class="k">Order Pending</div><div class="v">${sys.pending_orders}</div></div>
+      <div class="stat"><div class="k">Fonnte WA</div><div class="v">${sys.fonnte_configured ? "SIAP" : "OFF"}</div></div>
+    </div>
+    <h3>Buat Akun Owner / Klien Baru (White-Label)</h3>
+    <div class="filters">
+      <div><label>Username Owner</label><input id="dv-u" placeholder="owner_klien"></div>
+      <div><label>Password</label><input id="dv-p" type="password" placeholder="Min 6 kar"></div>
+      <div><label>Nama Pemilik</label><input id="dv-n" placeholder="Pak Andi"></div>
+      <div><label>Custom Nama Brand</label><input id="dv-b" placeholder="Nama Rental Klien"></div>
+      <div><label>WhatsApp</label><input id="dv-w" placeholder="08xxx"></div>
+      <div><label>URL Logo Custom</label><input id="dv-l" placeholder="https://... (opsional)"></div>
+      <button class="primary" id="dv-add">Buka Owner Baru</button>
+    </div>
+    <hr><h3>Daftar Owner & Kontrol Akses</h3>
+    <p class="small muted">Menutup akses owner akan langsung mengunci login owner tersebut <b>beserta seluruh akun kasir di bawahnya</b>.</p>
+    <table><thead><tr><th>Owner</th><th>Custom Brand</th><th>Kasir / Cabang</th><th>Status Akses</th><th>Aksi</th></tr></thead><tbody>
+      ${ow.owners.map(o => `<tr>
+        <td><b>${esc(o.username)}</b> <span class="role-tag">${esc(o.role)}</span><div class="small muted">${esc(o.full_name || "-")} · ${esc(o.whatsapp || "-")}</div></td>
+        <td>${o.brand_logo_url ? `<img src="${esc(brandLogoSrc(o.brand_logo_url))}" style="width:24px;height:24px;border-radius:50%;vertical-align:middle;margin-right:6px">` : ""}${esc(o.brand_name || "Default")}</td>
+        <td>${o.cashier_count} kasir · ${o.branch_count} cabang</td>
+        <td><span class="toggle-pill ${o.is_active ? "on" : "off"}">${o.is_active ? "Akses TERBUKA" : "Akses DITUTUP"}</span></td>
+        <td>
+          <button class="${o.is_active ? "danger" : "primary"} small" data-dtog="${o.id}" data-dact="${o.is_active ? 0 : 1}">${o.is_active ? "Tutup Akses" : "Buka Akses"}</button>
+          <button class="small" data-dbrand="${o.id}" data-dbn="${esc(o.brand_name || "")}">Set Brand</button>
+          <button class="small" data-dpw="${o.id}">Reset PW</button>
+        </td>
+      </tr>`).join("")}
+    </tbody></table>`;
+  $("#dv-add").onclick = async () => {
+    try {
+      await api("/api/developer/owners", { method: "POST", body: JSON.stringify({
+        username: $("#dv-u").value.trim(), password: $("#dv-p").value,
+        full_name: $("#dv-n").value.trim() || null, brand_name: $("#dv-b").value.trim() || null,
+        whatsapp: $("#dv-w").value.trim() || null, brand_logo_url: $("#dv-l").value.trim() || null,
+      }) });
+      toast("Owner baru berhasil dibuat!", "ok"); window.loadDevTab();
+    } catch (e) { toast(e.message, "err"); }
+  };
+  el.querySelectorAll("[data-dtog]").forEach(b => b.onclick = async () => {
+    const act = b.dataset.dact === "1";
+    await api(`/api/developer/owners/${b.dataset.dtog}`, { method: "PATCH", body: JSON.stringify({ is_active: act }) });
+    toast(act ? "Akses owner DIBUKA" : "Akses owner DITUTUP (beserta kasirnya)", "ok"); window.loadDevTab();
+  });
+  el.querySelectorAll("[data-dbrand]").forEach(b => b.onclick = async () => {
+    const bn = prompt("Custom nama brand owner:", b.dataset.dbn || "");
+    if (bn === null) return;
+    await api(`/api/developer/owners/${b.dataset.dbrand}`, { method: "PATCH", body: JSON.stringify({ brand_name: bn.trim() }) });
+    toast("Brand owner diperbarui", "ok"); window.loadDevTab();
+  });
+  el.querySelectorAll("[data-dpw]").forEach(b => b.onclick = async () => {
+    const pw = prompt("Password baru owner (min. 6 kar):"); if (!pw || pw.length < 6) return;
+    await api(`/api/developer/owners/${b.dataset.dpw}`, { method: "PATCH", body: JSON.stringify({ new_password: pw }) });
+    toast("Password owner direset", "ok");
+  });
 };

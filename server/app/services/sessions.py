@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..errors import AppError
 from ..models import (
     PAY_SALDO,
+    PAY_SAVED_MINUTES,
     PAY_TUNAI,
     SESSION_ACTIVE,
     SESSION_ENDED,
@@ -99,14 +100,14 @@ def _finish(session: Session, pc: PC, now: datetime, reason: str, ended_at: date
 
 
 async def _verify_supervisor_pin(db: AsyncSession, pin: str | None, user: User) -> bool:
-    if user.role in ("admin", "supervisor"):
+    if user.role in ("developer", "owner", "admin", "supervisor"):
         return True
     if not pin:
         return False
     supervisors = (
         await db.scalars(select(User).where(User.is_active.is_(True), User.pin_hash.is_not(None)))
     ).all()
-    return any(s.role in ("admin", "supervisor") and s.pin_hash and verify_password(pin, s.pin_hash) for s in supervisors)
+    return any(s.role in ("developer", "owner", "admin", "supervisor") and s.pin_hash and verify_password(pin, s.pin_hash) for s in supervisors)
 
 
 async def start_session(
@@ -132,7 +133,7 @@ async def start_session(
     split_saldo: int = 0,
 ) -> dict:
     """Sell `minutes` (or start open billing) on a unit, unlock it and write the ledger row."""
-    if not is_open_billing:
+    if not is_open_billing and not (use_saved_minutes > 0 and minutes == 0):
         minutes = pricing.validate_minutes(minutes)
     now = utcnow()
     pc = await pc_service.load_pc(db, pc_id)
@@ -146,7 +147,7 @@ async def start_session(
     tier = await pricing.get_tier(db, tier_id) if tier_id is not None else None
     tier_name = tier.tier_name if tier else "Free"
     price_per_hour = tier.price_per_hour if tier else 0
-    kind = "open" if is_open_billing else ("sale" if tier else "free")
+    kind = "open" if is_open_billing else ("saved_minutes" if (minutes == 0 and use_saved_minutes > 0) else ("sale" if tier else "free"))
 
     member: Member | None = None
     if member_id is not None:
@@ -156,7 +157,7 @@ async def start_session(
 
     bonus_mins = 0
     total_discount = max(0, int(discount_amount or 0))
-    gross_amount = 0 if is_open_billing else pricing.compute_price(price_per_hour, minutes)
+    gross_amount = 0 if (is_open_billing or minutes == 0) else pricing.compute_price(price_per_hour, minutes)
 
     # Saved minutes from member (Rp0 for those minutes)
     if use_saved_minutes > 0:
@@ -334,14 +335,15 @@ async def extend_session(
     )
     tier_name = tier.tier_name if tier else (session.tier_name or "Free")
     price_per_hour = tier.price_per_hour if tier else 0
-    amount = pricing.compute_price(price_per_hour, minutes)
+    amount = 0 if pay_method == PAY_SAVED_MINUTES else pricing.compute_price(price_per_hour, minutes)
     old_expiry = session.expires_at
     session.expires_at = old_expiry + timedelta(minutes=minutes)
     session.minutes_added += minutes
     session.total_paid += amount
     shift = await shift_service.get_active_shift(db)
     transaction = _new_transaction(
-        session=session, pc=pc, kind="add_time", tier_name=tier_name, price_per_hour=price_per_hour,
+        session=session, pc=pc, kind="saved_minutes" if pay_method == PAY_SAVED_MINUTES else "add_time",
+        tier_name=tier_name, price_per_hour=price_per_hour,
         start_time=old_expiry, end_time=session.expires_at, minutes=minutes, amount=amount, note=note, user=user,
         shift_id=shift.id if shift else None, pay_method=pay_method,
     )

@@ -1,7 +1,7 @@
 // Vercel build: copies the single-file dashboard and bakes in the optional
 // WARNET_API_BASE default (the server address can still be changed at runtime
 // on the sign-in page, so this is only a convenience).
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const source = new URL("../server/app/static/index.html", import.meta.url);
@@ -25,8 +25,10 @@ if (pubHtml.includes(marker)) {
   pubHtml = pubHtml.replace(marker, `const BUILD_API_BASE = ${JSON.stringify(base)};`);
 }
 await writeFile(new URL("../dist/public.html", import.meta.url), pubHtml);
-await writeFile(
-  new URL("../dist/static/warnet_ext.js", import.meta.url),
-  await readFile(new URL("../server/app/static/warnet_ext.js", import.meta.url), "utf8"),
-);
+for (const asset of ["warnet_ext.js", "logo.png", "logo.jpg", "favicon.png", "qris.jpg"]) {
+  await copyFile(
+    new URL(`../server/app/static/${asset}`, import.meta.url),
+    new URL(`../dist/static/${asset}`, import.meta.url),
+  );
+}
 console.log(`dashboard built -> ${fileURLToPath(outDir)}index.html (API default: ${base || "same origin"})`);

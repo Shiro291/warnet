@@ -37,7 +37,7 @@ class MainActivity : Activity() {
             hint = if (savedHash == null) "Buat PIN Keamanan (4-8 angka)" else "Masukkan PIN Keamanan"
         }
         AlertDialog.Builder(this)
-            .setTitle("Warnet Owner")
+            .setTitle("Premium Gaming Owner")
             .setView(input)
             .setCancelable(false)
             .setPositiveButton("Masuk") { _, _ ->
@@ -64,24 +64,24 @@ class MainActivity : Activity() {
     private fun buildMainUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0b1220"))
+            setBackgroundColor(Color.parseColor("#050812"))
         }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(24, 16, 24, 16)
-            setBackgroundColor(Color.parseColor("#101a2c"))
+            setBackgroundColor(Color.parseColor("#0b1124"))
         }
         val title = TextView(this).apply {
-            text = "WARNET OWNER"
-            setTextColor(Color.WHITE)
+            text = "PREMIUM GAMING"
+            setTextColor(Color.parseColor("#00d4ff"))
             textSize = 15f
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         }
         val toggle = Switch(this).apply {
             text = "Auto QRIS "
-            setTextColor(Color.LTGRAY)
+            setTextColor(Color.parseColor("#ff85d8"))
             isChecked = prefs.getBoolean("notif_enabled", false)
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean("notif_enabled", checked).apply()

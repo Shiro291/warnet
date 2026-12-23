@@ -3,32 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Warnet TV</title>
+<title>Premium Gaming TV</title>
+<link rel="icon" type="image/png" href="/static/favicon.png">
 <style>
-  /* Kiosk page for a TV: 10-foot UI, no scrolling, readable from the couch. */
+  /* Kiosk page for a TV: 10-foot UI, Premium Gaming Neon Blue & Pink theme. */
   *{box-sizing:border-box}html,body{margin:0;padding:0;height:100%}
-  body{background:#060a13;color:#e5e7eb;font-family:'Segoe UI',system-ui,Arial,sans-serif;
-       display:flex;align-items:center;justify-content:center;overflow:hidden}
-  #app{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vh;padding:4vh 5vw;text-align:center}
-  .cafe{position:absolute;top:4vh;left:5vw;font-size:clamp(16px,2.2vw,30px);letter-spacing:2px;color:#64748b;font-weight:700}
-  .unit{position:absolute;top:4vh;right:5vw;font-size:clamp(14px,1.8vw,24px);color:#94a3b8}
-  .clock{font-size:clamp(18px,2.4vw,34px);color:#64748b;font-variant-numeric:tabular-nums}
-  .state{font-size:clamp(22px,3.4vw,48px);font-weight:800;letter-spacing:1px;margin:0}
-  .timer{font-size:clamp(72px,17vw,240px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
-  .timer.hijau{color:#22c55e}.timer.kuning{color:#fbbf24}.timer.merah{color:#ef4444}
-  .sub{font-size:clamp(16px,2.4vw,34px);color:#94a3b8}
-  .kode{font-size:clamp(80px,16vw,220px);font-weight:800;letter-spacing:.18em;color:#22c55e;font-variant-numeric:tabular-nums}
-  .btn{background:#1c7a41;border:2px solid #22c55e;color:#fff;border-radius:16px;
-       font-size:clamp(18px,2.6vw,36px);font-weight:700;padding:2vh 5vw;cursor:pointer}
+  body{
+    background:radial-gradient(circle at 12% 15%,rgba(0,212,255,.16),transparent 42%),
+               radial-gradient(circle at 88% 85%,rgba(255,31,179,.16),transparent 42%),
+               #050812;
+    color:#f0f6ff;font-family:'Segoe UI',system-ui,Arial,sans-serif;
+    display:flex;align-items:center;justify-content:center;overflow:hidden
+  }
+  #app{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.2vh;padding:4vh 5vw 9vh;text-align:center}
+  .cafe{position:absolute;top:3.5vh;left:4vw;display:flex;align-items:center;gap:12px;font-size:clamp(16px,2.2vw,30px);letter-spacing:2px;font-weight:800;
+        background:linear-gradient(90deg,#00d4ff,#fff 55%,#ff1fb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+  .tvlogo{width:clamp(42px,5vw,66px);height:clamp(42px,5vw,66px);border-radius:50%;border:2px solid #00d4ff;box-shadow:0 0 18px rgba(0,212,255,.45),0 0 18px rgba(255,31,179,.35)}
+  .unit{position:absolute;top:4vh;right:4vw;font-size:clamp(14px,1.8vw,24px);color:#7ce7ff;font-weight:700}
+  .clock{font-size:clamp(18px,2.4vw,34px);color:#8fa4cc;font-variant-numeric:tabular-nums}
+  .state{font-size:clamp(22px,3.2vw,46px);font-weight:800;letter-spacing:1.5px;margin:0}
+  .timer{font-size:clamp(72px,16vw,230px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;text-shadow:0 0 28px rgba(0,212,255,.45)}
+  .timer.hijau{color:#00d4ff}.timer.kuning{color:#fbbf24;text-shadow:0 0 22px rgba(251,191,36,.4)}.timer.merah{color:#ff1fb3;text-shadow:0 0 28px rgba(255,31,179,.55)}
+  .sub{font-size:clamp(15px,2vw,28px);color:#a5b8db}
+  .kode{font-size:clamp(78px,15vw,210px);font-weight:800;letter-spacing:.18em;color:#00d4ff;text-shadow:0 0 28px rgba(0,212,255,.55);font-variant-numeric:tabular-nums}
+  .idle-row{display:flex;align-items:center;justify-content:center;gap:4vw;flex-wrap:wrap}
+  .hero-logo{width:clamp(120px,18vw,240px);height:clamp(120px,18vw,240px);border-radius:50%;border:3px solid #ff1fb3;box-shadow:0 0 36px rgba(0,212,255,.45),0 0 36px rgba(255,31,179,.45)}
+  .qris-card{background:#fff;color:#0b1124;border-radius:16px;padding:12px 14px;box-shadow:0 0 28px rgba(255,31,179,.35),0 0 28px rgba(0,212,255,.35);display:inline-flex;flex-direction:column;align-items:center;gap:6px}
+  .qris-card img{width:clamp(130px,19vw,230px);height:auto;border-radius:8px;display:block}
+  .qris-card small{font-weight:700;font-size:clamp(10px,1vw,14px);letter-spacing:.5px}
+  .btn{background:linear-gradient(135deg,#00d4ff 0%,#6c3cff 50%,#ff1fb3 100%);border:2px solid rgba(255,255,255,.35);color:#fff;border-radius:16px;
+       font-size:clamp(16px,2.2vw,30px);font-weight:700;padding:1.6vh 4vw;cursor:pointer;box-shadow:0 0 24px rgba(0,212,255,.35),0 0 24px rgba(255,31,179,.35)}
   .btn:active{transform:scale(.98)}
   .btn[disabled]{opacity:.5}
   .merah{animation:flash 1.1s infinite}
-  @keyframes flash{0%,100%{background:#7f1d1d}50%{background:#450a0a}}
+  @keyframes flash{0%,100%{background:#6e0f3d}50%{background:#36061e}}
   body.habis{animation:flash 1.1s infinite}
-  .offline{position:absolute;bottom:4vh;left:5vw;color:#64748b;font-size:clamp(12px,1.6vw,22px)}
-  .ticker{position:absolute;bottom:0;left:0;right:0;background:rgba(15,23,42,.92);border-top:1px solid #1e293b;color:#fcd34d;padding:1.2vh 3vw;font-size:clamp(14px,1.8vw,24px);white-space:nowrap;overflow:hidden}
-  .adimg{max-width:78vw;max-height:40vh;border-radius:14px;border:2px solid #1e293b;object-fit:cover}
-  .pinbtn{position:absolute;bottom:4vh;right:5vw;background:#0f172a;border:1px solid #334155;color:#94a3b8;border-radius:10px;padding:8px 14px;font-size:14px;cursor:pointer}
+  .offline{position:absolute;bottom:7.5vh;left:4vw;color:#8fa4cc;font-size:clamp(12px,1.5vw,20px)}
+  .ticker{position:absolute;bottom:0;left:0;right:0;background:rgba(7,12,28,.95);border-top:2px solid rgba(0,212,255,.45);color:#7ce7ff;padding:1.1vh 3vw;font-size:clamp(13px,1.6vw,22px);white-space:nowrap;overflow:hidden}
+  .adimg{max-width:52vw;max-height:38vh;border-radius:14px;border:2px solid rgba(0,212,255,.5);object-fit:cover;box-shadow:0 0 24px rgba(0,212,255,.25)}
+  .pinbtn{position:absolute;bottom:7.5vh;right:4vw;background:#0b1124;border:1px solid rgba(0,212,255,.45);color:#7ce7ff;border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer}
   .spin{display:inline-block;animation:sp 1.2s linear infinite}
   @keyframes sp{to{transform:rotate(360deg)}}
 </style>
@@ -95,9 +108,9 @@ async function pair() {
   catch (e) { $("#isi").innerHTML = `<div class="state" style="color:#ef4444">Server tidak terjangkau</div>
     <div class="sub">pastikan TV dan kasir satu jaringan, lalu buka ulang halaman ini<br>(tunggu 10 dtk…)</div>`;
     setTimeout(pair, 10000); return; }
-  $("#cafe").textContent = "WARNET";
+  $("#cafe").innerHTML = `<img class="tvlogo" src="/static/logo.png" alt=""><span>PREMIUM GAMING</span>`;
   $("#isi").innerHTML = `
-    <div class="state">KODE TV</div>
+    <div class="state">KODE PAIRING TV</div>
     <div class="kode">${esc(data.kode)}</div>
     <div class="sub">sebutkan / tunjukkan kode ini ke kasir<br>menunggu persetujuan… <span class="spin">◌</span></div>`;
   const kode = data.kode;
@@ -129,15 +142,20 @@ function render() {
   if (habis) {
     $("#isi").innerHTML = `
       <div class="clock">${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
-      <div class="state" style="color:#ef4444">WAKTU HABIS</div>
-      <div class="timer merah">00:00</div>
-      <div class="sub">silakan bayar / perpanjang di kasir</div>
+      <div class="state" style="color:#ff85d8">WAKTU HABIS</div>
+      <div class="idle-row">
+        <div>
+          <div class="timer merah">00:00</div>
+          <div class="sub">silakan bayar / perpanjang via QRIS atau kasir</div>
+        </div>
+        <div class="qris-card"><img src="/static/qris.jpg" alt="QRIS Premium Gaming"><small>SCAN QRIS · NMID ID1026670759228</small></div>
+      </div>
       ${callButton()}`;
     beepTimer = setInterval(beep, 10000); beep();
   } else if (ST.layar === "dibersihkan") {
     $("#isi").innerHTML = `
-      <div class="clock">${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
-      <div class="state" style="color:#38bdf8">SEDANG DIBERSIHKAN</div>
+      <img class="hero-logo" src="/static/logo.png" alt="Premium Gaming">
+      <div class="state" style="color:#00d4ff">SEDANG DIBERSIHKAN</div>
       <div class="sub">unit sedang disiapkan oleh staf — sebentar lagi siap</div>
       ${callButton()}`;
   } else if (ST.layar === "berjalan") {
@@ -151,23 +169,24 @@ function render() {
       $("#isi").innerHTML = `
         <div class="sub">OPEN BILLING · ${esc(ST.sesi && ST.sesi.tier ? ST.sesi.tier : "")}</div>
         <div class="timer hijau">${fmtClock(elapsed)}</div>
-        <div class="sub">waktu dihitung berjalan — bayar di kasir saat selesai</div>
+        <div class="sub">waktu dihitung berjalan — bayar via QRIS / kasir saat selesai</div>
         ${callButton()}`;
     } else {
       const cls = left <= 60 ? "merah" : left <= warn ? "kuning" : "hijau";
       $("#isi").innerHTML = `
         <div class="sub">waktu berjalan · ${esc(ST.sesi && ST.sesi.tier ? ST.sesi.tier : "")}</div>
         <div class="timer ${cls}">${fmtClock(left)}</div>
-        <div class="sub">${left <= warn ? "sebentar lagi habis — siapkan uang / perpanjang di kasir" : "selamat menonton / bermain"}</div>
+        <div class="sub">${left <= warn ? "sebentar lagi habis — siapkan pembayaran / perpanjang" : "selamat bermain di Premium Gaming"}</div>
         ${callButton()}`;
     }
   } else {
     const ad = ST.slides && ST.slides.length ? ST.slides[ST.slideIdx % ST.slides.length] : null;
     $("#isi").innerHTML = `
-      <div class="clock">${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
-      <div class="state" style="color:#22c55e">${esc(ST.cafe || "WARNET")}</div>
-      ${ad ? `<img class="adimg" src="${esc(ad.image_url)}" alt="${esc(ad.title)}">` : ""}
-      <div class="sub">pesan waktu bermain di kasir · HP: <b>${location.origin}/main/${esc(ST.token)}</b></div>
+      <div class="idle-row">
+        ${ad ? `<img class="adimg" src="${esc(ad.image_url)}" alt="${esc(ad.title)}">` : `<img class="hero-logo" src="/static/logo.png" alt="Premium Gaming">`}
+        <div class="qris-card"><img src="/static/qris.jpg" alt="QRIS Premium Gaming"><small>SCAN QRIS · PREMIUM GAMING - GAME</small></div>
+      </div>
+      <div class="sub">Order mandiri via HP: <b style="color:#00d4ff">${location.origin}/main/${esc(ST.token)}</b></div>
       ${callButton()}`;
   }
   const tk = $("#ticker");
@@ -201,7 +220,7 @@ async function poll() {
     ST.slides = d.slides || []; ST.runningText = d.running_text || "";
     ST.cafe = d.cafe_name; ST.unit = d.unit;
     if (d.layar === "berjalan") ST.latchedHabis = false;
-    $("#cafe").textContent = d.cafe_name || "WARNET";
+    $("#cafe").innerHTML = `<img class="tvlogo" src="/static/logo.png" alt=""><span>${esc((d.cafe_name || "PREMIUM GAMING").toUpperCase())}</span>`;
     $("#unit").textContent = (d.unit || "") + (d.hdmi_label ? " · " + d.hdmi_label : "");
     render();
   } catch (e) {

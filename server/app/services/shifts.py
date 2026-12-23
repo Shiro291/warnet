@@ -74,15 +74,17 @@ async def shift_breakdown(db: AsyncSession, shift: Shift) -> dict[str, Any]:
             )
         )
     ).all()
-    sewa_tunai = sewa_qris = sewa_minutes = 0
+    sewa_tunai = sewa_qris = sewa_non_tunai = sewa_minutes = 0
     sewa_count = 0
     for pay, amount, minutes in rows:
         sewa_count += 1
         sewa_minutes += minutes or 0
         if pay == PAY_QRIS:
             sewa_qris += amount
-        else:
+        elif pay == PAY_TUNAI:
             sewa_tunai += amount
+        else:
+            sewa_non_tunai += amount
 
     pos = (
         await db.execute(
@@ -91,13 +93,15 @@ async def shift_breakdown(db: AsyncSession, shift: Shift) -> dict[str, Any]:
             ).group_by(PosSale.pay_method)
         )
     ).all()
-    fnb_tunai = fnb_qris = fnb_count = 0
+    fnb_tunai = fnb_qris = fnb_non_tunai = fnb_count = 0
     for pay, count, total in pos:
         fnb_count += count
         if pay == PAY_QRIS:
             fnb_qris += total or 0
-        else:
+        elif pay == PAY_TUNAI:
             fnb_tunai += total or 0
+        else:
+            fnb_non_tunai += total or 0
 
     expenses = (
         await db.scalars(
@@ -110,10 +114,12 @@ async def shift_breakdown(db: AsyncSession, shift: Shift) -> dict[str, Any]:
     return {
         "sewa_tunai": sewa_tunai,
         "sewa_qris": sewa_qris,
+        "sewa_non_tunai": sewa_non_tunai,
         "sewa_count": sewa_count,
         "sewa_minutes": sewa_minutes,
         "fnb_tunai": fnb_tunai,
         "fnb_qris": fnb_qris,
+        "fnb_non_tunai": fnb_non_tunai,
         "fnb_count": fnb_count,
         "pengeluaran_laci": pengeluaran_laci,
         "pengeluaran_rekening": pengeluaran_rekening,
@@ -174,7 +180,10 @@ def _local(value: datetime) -> datetime:
 async def shift_report(db: AsyncSession, shift: Shift) -> dict[str, Any]:
     """The full tutup kas report (works for an open shift too: live numbers)."""
     breakdown = await shift_breakdown(db, shift)
-    omzet = breakdown["sewa_tunai"] + breakdown["sewa_qris"] + breakdown["fnb_tunai"] + breakdown["fnb_qris"]
+    omzet = (
+        breakdown["sewa_tunai"] + breakdown["sewa_qris"] + breakdown["sewa_non_tunai"]
+        + breakdown["fnb_tunai"] + breakdown["fnb_qris"] + breakdown["fnb_non_tunai"]
+    )
     opened_local, closed_local = _local(shift.opened_at), _local(shift.closed_at or utcnow())
     lintas_hari = opened_local.date() != closed_local.date()
     durasi_jam = round((closed_local - opened_local).total_seconds() / 3600, 1)
@@ -243,9 +252,9 @@ async def list_shifts(db: AsyncSession, limit: int = 20) -> list[dict[str, Any]]
         out.append(
             {
                 **shift_to_dict(shift, openers.get(shift.id)),
-                "omzet": breakdown["sewa_tunai"] + breakdown["sewa_qris"] + breakdown["fnb_tunai"] + breakdown["fnb_qris"],
-                "sewa": breakdown["sewa_tunai"] + breakdown["sewa_qris"],
-                "fnb": breakdown["fnb_tunai"] + breakdown["fnb_qris"],
+                "omzet": breakdown["sewa_tunai"] + breakdown["sewa_qris"] + breakdown["sewa_non_tunai"] + breakdown["fnb_tunai"] + breakdown["fnb_qris"] + breakdown["fnb_non_tunai"],
+                "sewa": breakdown["sewa_tunai"] + breakdown["sewa_qris"] + breakdown["sewa_non_tunai"],
+                "fnb": breakdown["fnb_tunai"] + breakdown["fnb_qris"] + breakdown["fnb_non_tunai"],
                 "pengeluaran": breakdown["pengeluaran_laci"] + breakdown["pengeluaran_rekening"],
             }
         )

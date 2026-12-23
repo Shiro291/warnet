@@ -25,5 +25,12 @@ agent/WarnetAgent.exe
 dist/
 .vercel/
 
+# Android Gradle build outputs
+mobile-admin/.gradle/
+mobile-admin/app/build/
+tv-agent/.gradle/
+tv-agent/app/build/
+
 # working clone made by sync-to-github.sh / SYNC-TO-GITHUB.bat
 .github-sync/
+.vercel

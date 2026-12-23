@@ -71,7 +71,7 @@ class TvAgentService : Service() {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
         }
         val notif = Notification.Builder(this, chId)
-            .setContentTitle("Warnet TV Agent")
+            .setContentTitle("Premium Gaming TV")
             .setContentText("Memantau status sesi & timer overlay")
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .build()
@@ -124,7 +124,7 @@ class TvAgentService : Service() {
                 setTextColor(Color.WHITE)
                 textSize = 18f
                 setPadding(22, 10, 22, 10)
-                setBackgroundColor(Color.argb(190, 15, 23, 42))
+                setBackgroundColor(Color.argb(210, 5, 8, 18))
             }
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -147,9 +147,9 @@ class TvAgentService : Service() {
             text = txt
             setTextColor(
                 when {
-                    remainingSec <= 60 -> Color.RED
-                    remainingSec <= 300 -> Color.YELLOW
-                    else -> Color.GREEN
+                    remainingSec <= 60 -> Color.parseColor("#ff1fb3")
+                    remainingSec <= 300 -> Color.parseColor("#fbbf24")
+                    else -> Color.parseColor("#00d4ff")
                 }
             )
         }

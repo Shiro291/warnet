@@ -2,8 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "node tools/vercel-build.mjs",
   "outputDirectory": "dist",
-  "cleanUrls": true,
+  "cleanUrls": false,
   "rewrites": [
+    { "source": "/member", "destination": "/index.html" },
+    { "source": "/member/", "destination": "/index.html" },
     { "source": "/billboard", "destination": "/public.html" },
     { "source": "/booking", "destination": "/public.html" },
     { "source": "/main/:token", "destination": "/public.html" },

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..models import User
 from ..schemas import (
     BonusTimeRequest,
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 async def extend_session(
     session_id: int,
     payload: ExtendSessionRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Add time: charges `minutes` at the session's rate and pushes the new expiry to the agent."""
@@ -38,7 +38,7 @@ async def extend_session(
 async def end_session(
     session_id: int,
     payload: EndSessionRequest | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """End the session now (and bill open-billing if applicable) and lock the PC."""
@@ -57,7 +57,7 @@ async def end_session(
 @router.post("/{session_id}/pause")
 async def pause_session(
     session_id: int,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.pause_session(db, session_id, user)
@@ -66,7 +66,7 @@ async def pause_session(
 @router.post("/{session_id}/resume")
 async def resume_session(
     session_id: int,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.resume_session(db, session_id, user)
@@ -76,7 +76,7 @@ async def resume_session(
 async def reduce_time(
     session_id: int,
     payload: ReduceTimeRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.reduce_time(db, session_id, payload.minutes, payload.reason, user)
@@ -86,7 +86,7 @@ async def reduce_time(
 async def bonus_time(
     session_id: int,
     payload: BonusTimeRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.bonus_time(db, session_id, payload.minutes, payload.reason, user)
@@ -96,7 +96,7 @@ async def bonus_time(
 async def save_time(
     session_id: int,
     payload: SaveTimeRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.save_remaining_time(
@@ -108,7 +108,7 @@ async def save_time(
 async def move_unit(
     session_id: int,
     payload: MoveUnitRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.move_unit(db, session_id, payload.target_pc_id, user)
@@ -118,7 +118,7 @@ async def move_unit(
 async def add_accessory(
     session_id: int,
     payload: SessionAccessoryRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.add_session_accessory(

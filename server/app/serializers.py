@@ -155,6 +155,12 @@ def user_to_dict(user: User) -> dict[str, Any]:
         "username": user.username,
         "full_name": user.full_name,
         "role": user.role,
+        "whatsapp": user.whatsapp,
+        "owner_id": user.owner_id,
+        "branch_id": user.branch_id,
+        "member_id": user.member_id,
+        "brand_name": user.brand_name,
+        "brand_logo_url": user.brand_logo_url,
         "is_active": user.is_active,
         "last_login_at": iso(user.last_login_at),
     }

@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..deps import get_current_user, require_admin
+from ..deps import require_admin, require_staff
 from ..errors import AppError
 from ..models import Pricing, Session, User
 from ..schemas import PricingCreateRequest, PricingUpdateRequest
@@ -29,7 +29,7 @@ async def _unique_name(db: AsyncSession, name: str, exclude_id: int | None = Non
 @router.get("")
 async def list_pricing(
     active_only: bool = True,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     tiers = await pricing.list_tiers(db, active_only=active_only)
@@ -40,7 +40,7 @@ async def list_pricing(
 async def quote(
     minutes: int = 1,
     tier_id: int | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Price for a duration - the only place the rounding rule lives, so UI and ledger agree."""

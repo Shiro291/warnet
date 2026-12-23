@@ -67,7 +67,7 @@ if not exist "server\.env" (
     for /f "delims=" %%S in ('server\.venv\Scripts\python.exe -c "import secrets;print(secrets.token_hex(24))"') do set "SECRET=%%S"
     > server\.env (
         echo WARNET_AGENT_ENROLL_SECRET=!SECRET!
-        echo WARNET_CAFE_NAME=Warnet
+        echo WARNET_CAFE_NAME=Premium Gaming
         echo WARNET_TIMEZONE=Asia/Jakarta
     )
     echo [ok] server\.env created - enrollment secret ^(the dashboard's Setup tab turns it into ready-made agent setups^): !SECRET!
@@ -77,7 +77,7 @@ if not exist "server\.env" (
 )
 
 rem --- firewall, best effort ^(needs admin; the LAN still works without it^) --
-netsh advfirewall firewall add rule name="Warnet Server" dir=in action=allow protocol=TCP localport=%PORT% >nul 2>nul
+netsh advfirewall firewall add rule name="Premium Gaming Server" dir=in action=allow protocol=TCP localport=%PORT% >nul 2>nul
 
 rem --- start the server ------------------------------------------------------
 echo Starting the Warnet server ^(minimised window - do not close it^)...

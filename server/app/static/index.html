@@ -3,115 +3,164 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Warnet Dashboard</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b1220'/%3E%3Ccircle cx='8' cy='8' r='5.4' stroke='%2322c55e' stroke-width='2' fill='none'/%3E%3Cpath d='M8 8V4.6M8 8h2.6' stroke='%23e5e7eb' stroke-width='1.6'/%3E%3C/svg%3E">
+<title>Premium Gaming — PS Rental Dashboard</title>
+<link rel="icon" type="image/png" href="/static/favicon.png">
 <style>
-:root{--bg:#0b1220;--panel:#101a2c;--panel2:#16233a;--line:#22304a;--text:#e5e7eb;--muted:#8fa1bb;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--blue:#3b82f6}
+:root{
+  --bg:#050812;--panel:#0b1124;--panel2:#101a35;--line:#1f2e57;
+  --text:#f0f6ff;--muted:#8fa4cc;
+  --neon-blue:#00d4ff;--neon-pink:#ff1fb3;--neon-purple:#7c3aed;
+  --green:#00e676;--amber:#fbbf24;--red:#ff4757;--blue:#00d4ff;
+  --grad:linear-gradient(135deg,#00d4ff 0%,#6c3cff 50%,#ff1fb3 100%);
+  --glow-b:0 0 18px rgba(0,212,255,.28);--glow-p:0 0 18px rgba(255,31,179,.28);
+}
 *{box-sizing:border-box}html,body{margin:0;padding:0}
-body{background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
-button{font:inherit;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}
-button:hover{border-color:#33507a}button:disabled{opacity:.45;cursor:not-allowed}
-button.primary{background:#166534;border-color:#1c7a41}button.primary:hover{background:#15803d}
-button.danger{background:#7f1d1d;border-color:#991b1b}button.danger:hover{background:#991b1b}
-button.ghost{background:transparent}
-input,select,textarea{font:inherit;background:#0d1729;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 10px;width:100%}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue)}
+body{
+  background:radial-gradient(circle at 12% 10%,rgba(0,212,255,.11),transparent 38%),
+             radial-gradient(circle at 88% 8%,rgba(255,31,179,.11),transparent 40%),
+             radial-gradient(circle at 50% 100%,rgba(108,60,255,.08),transparent 42%),
+             var(--bg);
+  background-attachment:fixed;
+  color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+  min-height:100vh;
+}
+button{font:inherit;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:7px 14px;cursor:pointer;transition:all .12s}
+button:hover{border-color:var(--neon-blue);box-shadow:0 0 10px rgba(0,212,255,.22)}button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+button.primary{background:var(--grad);border-color:rgba(0,212,255,.55);color:#fff;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+button.primary:hover{filter:brightness(1.1);box-shadow:var(--glow-b),var(--glow-p)}
+button.danger{background:linear-gradient(135deg,#9b114d,#ff1fb3);border-color:#ff47a3;color:#fff;font-weight:600}
+button.danger:hover{filter:brightness(1.08);box-shadow:var(--glow-p)}
+button.ghost{background:rgba(16,26,53,.45)}
+input,select,textarea{font:inherit;background:#070c1c;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:7px 10px;width:100%}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--neon-blue);box-shadow:0 0 0 2px rgba(0,212,255,.18)}
 label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
-a{color:#7dd3fc;text-decoration:none}a:hover{text-decoration:underline}
-#app{max-width:1280px;margin:0 auto;padding:16px}
-header.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:14px}
-.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
-.brand .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#0b1220,#1c7a41);display:flex;align-items:center;justify-content:center;border:1px solid #1c7a41}
-.brand h1{font-size:17px;margin:0;letter-spacing:.4px}
+a{color:var(--neon-blue);text-decoration:none}a:hover{text-decoration:underline;color:#7de6ff}
+#app{max-width:1300px;margin:0 auto;padding:16px}
+header.top{
+  display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px;
+  background:linear-gradient(180deg,rgba(13,20,44,.94),rgba(9,14,32,.96));
+  border:1px solid rgba(0,212,255,.28);border-radius:16px;margin-bottom:14px;
+  box-shadow:0 8px 28px rgba(0,0,0,.45),0 0 1px rgba(255,31,179,.45);
+}
+.brand{display:flex;align-items:center;gap:11px;margin-right:auto}
+.brand .logo{width:42px;height:42px;border-radius:50%;overflow:hidden;border:2px solid transparent;background:linear-gradient(#050812,#050812) padding-box,var(--grad) border-box;box-shadow:var(--glow-b),var(--glow-p);flex-shrink:0}
+.brand .logo img{width:100%;height:100%;object-fit:cover;display:block}
+.brand h1{font-size:17px;margin:0;letter-spacing:.6px;background:linear-gradient(90deg,#fff 20%,#7ce7ff 65%,#ff85d8 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
 .brand small{display:block;color:var(--muted);font-size:11px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--red);display:inline-block;margin-right:5px}
-.dot.ok{background:var(--green)}.dot.warn{background:var(--amber)}
+.dot.ok{background:var(--green);box-shadow:0 0 8px rgba(0,230,118,.7)}.dot.warn{background:var(--amber)}
 .pill{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:12px;color:var(--muted)}
 .pill b{color:var(--text)}
 nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
 nav button{border-radius:10px}
-nav button.active{background:#1c7a41;border-color:#22c55e;color:#fff}
-main{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;min-height:400px}
-#login{max-width:380px;margin:8vh auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px}
-#login h1{margin:0 0 4px;font-size:22px;letter-spacing:.5px}
+nav button.active{background:var(--grad);border-color:rgba(255,31,179,.5);color:#fff;font-weight:600;box-shadow:var(--glow-b),var(--glow-p)}
+main{background:rgba(11,17,36,.92);border:1px solid var(--line);border-radius:16px;padding:16px;min-height:400px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+#login{
+  max-width:400px;margin:7vh auto;background:rgba(11,17,36,.96);
+  border:1px solid rgba(0,212,255,.35);border-radius:20px;padding:28px;
+  box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 36px rgba(0,212,255,.15),0 0 36px rgba(255,31,179,.12);
+}
+#login .login-logo{display:block;width:116px;height:116px;border-radius:50%;margin:0 auto 12px;border:3px solid transparent;background:linear-gradient(#050812,#050812) padding-box,var(--grad) border-box;box-shadow:var(--glow-b),var(--glow-p)}
+#login h1{margin:0 0 2px;font-size:23px;letter-spacing:1px;text-align:center;background:linear-gradient(90deg,var(--neon-blue),#fff 50%,var(--neon-pink));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+#login .login-sub{text-align:center;color:var(--muted);margin:0 0 16px;font-size:12px;letter-spacing:2px;text-transform:uppercase}
 #login p{color:var(--muted);margin:0 0 14px;font-size:13px}
 .err{color:var(--red);font-size:13px;min-height:18px;margin-top:10px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
-.card{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:12px;padding:12px 14px;cursor:pointer;transition:transform .06s}
-.card:hover{transform:translateY(-2px);border-color:#33507a}
-.card.in_use{border-left-color:var(--blue)}.card.available{border-left-color:var(--green)}.card.offline{opacity:.6;border-left-color:#64748b}
+.card{background:linear-gradient(160deg,#101a38,#0c142c);border:1px solid var(--line);border-left:4px solid var(--neon-blue);border-radius:14px;padding:12px 14px;cursor:pointer;transition:transform .08s,box-shadow .12s,border-color .12s}
+.card:hover{transform:translateY(-2px);border-color:var(--neon-blue);box-shadow:0 0 18px rgba(0,212,255,.22)}
+.card.in_use{border-left-color:var(--neon-pink);box-shadow:inset 0 0 0 1px rgba(255,31,179,.16)}.card.available{border-left-color:var(--green)}.card.offline{opacity:.6;border-left-color:#4b5c80}
 .card h3{margin:0 0 2px;font-size:16px;display:flex;justify-content:space-between;align-items:center}
 .card .sub{color:var(--muted);font-size:12px;min-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.card .timer{font-size:26px;font-variant-numeric:tabular-nums;margin:6px 0 2px}
-.timer.warn{color:var(--amber)}.timer.low{color:var(--red)}
+.card .timer{font-size:26px;font-variant-numeric:tabular-nums;margin:6px 0 2px;color:#fff;text-shadow:0 0 12px rgba(0,212,255,.35)}
+.timer.warn{color:var(--amber);text-shadow:none}.timer.low{color:var(--red);text-shadow:0 0 12px rgba(255,71,87,.45)}
 .badge{font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
-.badge.in_use{color:#93c5fd;border-color:#1d4ed8}.badge.available{color:#86efac;border-color:#166534}.badge.offline{color:#94a3b8}
+.badge.in_use{color:#ff85d8;border-color:rgba(255,31,179,.6);background:rgba(255,31,179,.1)}.badge.available{color:#69f0ae;border-color:rgba(0,230,118,.5);background:rgba(0,230,118,.08)}.badge.offline{color:#94a3b8}
 .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:11px}
 .empty{color:var(--muted);text-align:center;padding:40px 10px;line-height:1.8}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th{color:var(--muted);text-align:left;font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
-td{padding:8px 10px;border-bottom:1px solid #182742;vertical-align:top}
-tr:hover td{background:#131f33}
+th{color:var(--neon-blue);text-align:left;font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid #162244;vertical-align:top}
+tr:hover td{background:rgba(0,212,255,.05)}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
 .filters>div{min-width:140px}
 .filters input,.filters select{width:auto;min-width:140px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
-.stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.stat{background:linear-gradient(160deg,#111d3f,#0c142c);border:1px solid var(--line);border-top:2px solid var(--neon-blue);border-radius:12px;padding:12px 16px}
+.stat:nth-child(even){border-top-color:var(--neon-pink)}
 .stat .v{font-size:22px;font-variant-numeric:tabular-nums}
 .stat .k{color:var(--muted);font-size:12px}
 .bars{display:flex;align-items:flex-end;gap:4px;height:110px;padding:6px 2px 0}
-.bars .bar{flex:1;background:linear-gradient(180deg,#3b82f6,#1d4ed8);border-radius:4px 4px 0 0;min-height:2px;position:relative}
-.bars .bar.today{background:linear-gradient(180deg,#22c55e,#166534)}
+.bars .bar{flex:1;background:linear-gradient(180deg,var(--neon-blue),#1b4bd6);border-radius:4px 4px 0 0;min-height:2px;position:relative}
+.bars .bar.today{background:linear-gradient(180deg,var(--neon-pink),#7c3aed)}
 .bars .bar span{position:absolute;bottom:-18px;left:50%;transform:translateX(-50%);color:var(--muted);font-size:9px;white-space:nowrap}
 .bars-wrap{overflow-x:auto;padding-bottom:22px}
 .bars-title{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:6px}
-.back{position:fixed;inset:0;background:rgba(4,8,15,.72);display:flex;align-items:flex-start;justify-content:center;padding:5vh 12px;z-index:20;overflow:auto}
-.modal{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;width:100%;max-width:560px}
+.back{position:fixed;inset:0;background:rgba(3,5,14,.78);backdrop-filter:blur(4px);display:flex;align-items:flex-start;justify-content:center;padding:5vh 12px;z-index:20;overflow:auto}
+.modal{background:var(--panel);border:1px solid rgba(0,212,255,.35);border-radius:18px;padding:20px;width:100%;max-width:560px;box-shadow:0 20px 60px rgba(0,0,0,.65),0 0 28px rgba(0,212,255,.12),0 0 28px rgba(255,31,179,.08)}
 .modal h2{margin:0;font-size:18px;display:flex;justify-content:space-between;align-items:center}
 .modal .close{background:transparent;border:none;font-size:20px;color:var(--muted)}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:12px 0;font-size:13px}
 .kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-word}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
 hr{border:none;border-top:1px solid var(--line);margin:14px 0}
-.screen-box{background:#000;border-radius:10px;overflow:hidden;position:relative}
+.screen-box{background:#000;border-radius:10px;overflow:hidden;position:relative;border:1px solid var(--line)}
 .screen-box img{display:block;width:100%;min-height:200px}
 .screen-cap{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin:8px 0 0}
-.warnbox{background:#3a2b0a;border:1px solid #7c5a10;color:#fcd34d;border-radius:8px;padding:8px 12px;font-size:12px;margin:10px 0}
+.warnbox{background:rgba(255,31,179,.1);border:1px solid rgba(255,31,179,.45);color:#ffd2ee;border-radius:10px;padding:9px 12px;font-size:12px;margin:10px 0}
 #toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:340px}
-.toast{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,.4)}
-.toast.ok{border-left-color:var(--green)}.toast.err{border-left-color:var(--red)}
-#alarmbar{position:fixed;top:0;left:0;right:0;z-index:60;background:#7f1d1d;border-bottom:2px solid var(--red);color:#fff;padding:10px 16px;display:none;align-items:center;gap:12px;font-weight:600;animation:pulse 1s infinite}
-@keyframes pulse{0%,100%{background:#7f1d1d}50%{background:#991b1b}}
+.toast{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--neon-blue);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+.toast.ok{border-left-color:var(--green)}.toast.err{border-left-color:var(--neon-pink)}
+#alarmbar{position:fixed;top:0;left:0;right:0;z-index:60;background:linear-gradient(90deg,#9b114d,#ff1fb3);border-bottom:2px solid #fff;color:#fff;padding:10px 16px;display:none;align-items:center;gap:12px;font-weight:600;animation:pulse 1s infinite}
+@keyframes pulse{0%,100%{filter:brightness(1)}50%{filter:brightness(1.2)}}
 #alarmbar .ab-list{flex:1;font-weight:400}
-#alarmbar button{background:#fff;color:#7f1d1d;font-weight:700}
-.card.ps{border-left-color:var(--amber)}.card.tv{border-left-color:#a78bfa}
-.card.in_use.expired{border-color:var(--red);animation:blinkcard 1s infinite}
-@keyframes blinkcard{50%{border-color:var(--amber)}}
+#alarmbar button{background:#fff;color:#9b114d;font-weight:700;border:none}
+.card.ps{border-left-color:var(--neon-blue)}.card.tv{border-left-color:var(--neon-pink)}
+.card.in_use.expired{border-color:var(--neon-pink);animation:blinkcard 1s infinite}
+@keyframes blinkcard{50%{border-color:var(--neon-blue)}}
 .typetag{font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin-left:6px;letter-spacing:.5px}
-.typetag.ps{color:#fbbf24;border-color:#92600a}.typetag.tv{color:#c4b5fd;border-color:#5b4595}
-.tier-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #182742}
+.typetag.ps{color:var(--neon-blue);border-color:rgba(0,212,255,.5);background:rgba(0,212,255,.08)}.typetag.tv{color:#ff85d8;border-color:rgba(255,31,179,.5);background:rgba(255,31,179,.08)}
+.tier-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #162244}
 .tier-row .tag{font-size:11px;color:var(--muted)}
 .muted{color:var(--muted)}.small{font-size:12px}
 .prodgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 .prod{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;cursor:pointer;text-align:left}
-.prod:hover{border-color:#33507a}
+.prod:hover{border-color:var(--neon-pink);box-shadow:0 0 12px rgba(255,31,179,.18)}
 .prod b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prod .p-meta{color:var(--muted);font-size:11px;display:flex;justify-content:space-between;margin-top:3px}
 .prod.habis{opacity:.4;cursor:not-allowed}
-.cart-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #182742}
+.cart-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #162244}
 .cart-row .nm{flex:1}
 .cart-row .qtybox button{width:30px;padding:4px 0;text-align:center}
 .selisih-neg{color:var(--red)}.selisih-pos{color:var(--green)}
-#shift-pill{cursor:pointer}#shift-pill:hover{border-color:#33507a}
+#shift-pill{cursor:pointer}#shift-pill:hover{border-color:var(--neon-blue)}
 .blur-money{filter:blur(6px);user-select:none}
 .risk-high{color:var(--red);font-weight:700}.risk-med{color:var(--amber);font-weight:700}.risk-low{color:var(--green)}
 .subtabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--line);padding-bottom:10px}
 .subtabs button{padding:5px 11px;font-size:12px}
-.subtabs button.active{background:var(--blue);border-color:#60a5fa;color:#fff}
+.subtabs button.active{background:var(--grad);border-color:rgba(0,212,255,.55);color:#fff;font-weight:600}
 .gamepad-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:10px}
 .gp-btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;text-align:center;font-size:12px}
-.gp-btn.pressed{background:#166534;border-color:#22c55e;color:#fff}
+.gp-btn.pressed{background:var(--grad);border-color:var(--neon-blue);color:#fff}
+.qris-btn{border-color:rgba(255,31,179,.55);background:rgba(255,31,179,.1);color:#ffd2ee}
+.qris-btn:hover{border-color:var(--neon-pink);box-shadow:var(--glow-p)}
+.login-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 14px;background:#070c1c;padding:4px;border-radius:11px;border:1px solid var(--line)}
+.login-tabs button{border:none;background:transparent;color:var(--muted);padding:7px 8px;border-radius:8px;font-weight:600;font-size:13px}
+.login-tabs button.active{background:var(--grad);color:#fff;box-shadow:var(--glow-b)}
+.member-card{background:linear-gradient(135deg,rgba(0,212,255,.16),rgba(108,60,255,.18) 52%,rgba(255,31,179,.2));border:1px solid rgba(0,212,255,.45);border-radius:18px;padding:18px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:16px;box-shadow:var(--glow-b),var(--glow-p)}
+.member-qr-box{background:#fff;padding:10px;border-radius:14px;text-align:center;color:#050812;cursor:pointer;flex-shrink:0}
+.member-qr-box img{width:128px;height:128px;display:block}
+.member-qr-box .code{font-family:monospace;font-weight:800;font-size:13px;letter-spacing:1px;margin-top:4px}
+.unit-pill-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.role-tag{font-size:10px;text-transform:uppercase;letter-spacing:.6px;padding:2px 8px;border-radius:999px;background:rgba(0,212,255,.15);border:1px solid rgba(0,212,255,.45);color:#7ce7ff;font-weight:700}
+.role-tag.developer{background:rgba(255,31,179,.2);border-color:var(--neon-pink);color:#ffd2ee}
+.role-tag.member{background:rgba(0,230,118,.14);border-color:var(--green);color:#69f0ae}
+.toggle-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600}
+.toggle-pill.on{background:rgba(0,230,118,.12);border:1px solid rgba(0,230,118,.45);color:#69f0ae}
+.toggle-pill.off{background:rgba(255,71,87,.14);border:1px solid rgba(255,71,87,.5);color:#ff8a95}
+.cam-box{width:100%;max-height:240px;border-radius:12px;border:1px solid var(--neon-blue);background:#000;object-fit:cover;margin:8px 0}
+.logo-prev{width:76px;height:76px;border-radius:50%;object-fit:cover;border:2px solid var(--neon-blue);background:#050812}
+.mb-cart-bar{position:sticky;bottom:8px;background:rgba(11,17,36,.96);border:1px solid rgba(0,212,255,.45);border-radius:14px;padding:12px;margin-top:12px;box-shadow:0 8px 28px rgba(0,0,0,.6)}
 @media(max-width:768px){
   #app{padding:8px}
   header.top{padding:8px 10px;gap:8px}
@@ -154,10 +203,32 @@ function serverHost() {
 
 const S = {
   token: localStorage.getItem("warnet_token") || "",
-  user: null, meta: null, pcs: new Map(), tiers: [], today: null,
+  user: null, meta: null, brand: null, pcs: new Map(), tiers: [], today: null,
   ws: null, wsOk: false, tab: "grid", screenTimer: null,
-  alarms: new Map(), beeped: new Map(), audioCtx: null,
+  alarms: new Map(), beeped: new Map(), audioCtx: null, memberTimer: null,
 };
+const isOwnerRole = () => !!(S.user && ["developer", "owner", "admin"].includes(S.user.role));
+const isDevRole = () => !!(S.user && S.user.role === "developer");
+const isMemberRole = () => !!(S.user && S.user.role === "member");
+function brandLogoSrc(u) {
+  const src = u || (S.brand && S.brand.logo_url) || "/static/logo.png";
+  return src.startsWith("/api/") ? apiBase() + src : src;
+}
+function applyBrand(b) {
+  if (!b) return;
+  S.brand = b;
+  const r = document.documentElement.style;
+  if (b.primary_color && /^#[0-9a-fA-F]{6}$/.test(b.primary_color)) r.setProperty("--neon-blue", b.primary_color);
+  if (b.accent_color && /^#[0-9a-fA-F]{6}$/.test(b.accent_color)) r.setProperty("--neon-pink", b.accent_color);
+  if (b.primary_color && b.accent_color) r.setProperty("--grad", `linear-gradient(135deg,${b.primary_color} 0%,#6c3cff 50%,${b.accent_color} 100%)`);
+  document.title = `${b.cafe_name || "Premium Gaming"} — ${b.tagline || "PS Rental"}`;
+}
+async function loadPublicBranding() {
+  try {
+    const res = await fetch(apiBase() + "/api/platform/branding");
+    if (res.ok) applyBrand(await res.json());
+  } catch (e) {}
+}
 
 /* ---------- alarm (time up on ps/tv units) ---------- */
 function ensureAudio() {
@@ -231,10 +302,18 @@ async function boot() {
     localStorage.setItem("warnet_server", q.get("server").replace(/\/+$/, ""));
     history.replaceState(null, "", location.pathname);
   }
+  await loadPublicBranding();
   if (!S.token) return renderLogin();
   try {
     const me = await api("/api/meta");
     S.user = me.user; S.meta = me;
+    if (S.memberTimer) { clearInterval(S.memberTimer); S.memberTimer = null; }
+    if (isMemberRole()) {
+      try { if (S.ws) S.ws.close(); } catch (e) {}
+      S.ws = null; S.wsOk = false;
+      if (typeof window.renderMemberShell === "function") return window.renderMemberShell();
+      return renderLogin("Portal member belum termuat. Muat ulang halaman.");
+    }
     ingestPcs(await api("/api/pcs"));
     renderShell();
     initAlarmBar();
@@ -245,32 +324,81 @@ async function boot() {
 function doLogout(msg) {
   if (msg) toast(msg, "err");
   try { if (S.ws) S.ws.close(); } catch (e) {}
-  S.token = ""; S.user = null; S.pcs.clear();
+  if (S.memberTimer) { clearInterval(S.memberTimer); S.memberTimer = null; }
+  S.token = ""; S.user = null; S.pcs.clear(); S.ws = null; S.wsOk = false;
   localStorage.removeItem("warnet_token");
   stopScreen(); renderLogin();
 }
 
-/* ---------- login ---------- */
-function renderLogin(message) {
+/* ---------- unified login & free member registration ---------- */
+function renderLogin(message, startMode) {
   stopScreen();
+  const b = S.brand || {};
+  const cafeName = (b.cafe_name || "PREMIUM GAMING").toUpperCase();
+  const tagline = b.tagline || "PS Rental & Member Portal";
+  const branches = b.branches || [];
+  let mode = startMode === "register" ? "register" : (location.pathname === "/member" && message === "__reg__" ? "register" : "login");
+  const showServerOpen = !!message || (location.protocol === "https:" && !apiBase() && !BUILD_API_BASE);
   $("#app").innerHTML = `
-  <form id="login">
-    <h1>WARNET</h1>
-    <p>Sign in to the management dashboard</p>
-    <label>Server address</label>
-    <input id="ls" autocomplete="url" placeholder="http://192.168.1.10:8000" value="${esc(apiBase())}">
-    <p class="small muted" style="margin:4px 0 0">Leave empty when this page is opened from the warnet server itself. On the hosted dashboard enter the server's https:// address (real-time updates); http://localhost:8000 also works when the browser runs on the server PC.</p>
-    <label>Username</label><input id="lu" autocomplete="username" autofocus>
-    <label>Password</label><input id="lp" type="password" autocomplete="current-password">
-    <div class="err" id="lerr">${esc(message || "")}</div>
-    <button class="primary" type="submit" style="width:100%;margin-top:6px">Sign in</button>
-  </form>`;
-  $("#login").addEventListener("submit", async function (ev) {
+  <div id="login">
+    <img class="login-logo" src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeName)}" onerror="this.src='/static/logo.png'">
+    <h1>${esc(cafeName)}</h1>
+    <div class="login-sub">${esc(tagline)}</div>
+    <div class="login-tabs">
+      <button type="button" id="lt-login" class="${mode === "login" ? "active" : ""}">Masuk</button>
+      <button type="button" id="lt-reg" class="${mode === "register" ? "active" : ""}">Daftar Member Gratis</button>
+    </div>
+    <form id="f-login" ${mode === "login" ? "" : "hidden"}>
+      <label>Username / No. WhatsApp / Kode Member</label>
+      <input id="lu" autocomplete="username" placeholder="kasir, owner, 0812xxx, atau MBR-XXXXXX">
+      <label>Password</label>
+      <input id="lp" type="password" autocomplete="current-password" placeholder="••••••••">
+      <div class="err" id="lerr">${esc(message || "")}</div>
+      <button class="primary" type="submit" style="width:100%;margin-top:6px">Masuk</button>
+      <p class="small muted" style="text-align:center;margin:10px 0 0">Satu pintu untuk <b>Member</b>, <b>Kasir</b>, <b>Pemilik</b>, dan <b>Developer</b>. Hak akses ditentukan otomatis oleh server.</p>
+    </form>
+    <form id="f-reg" ${mode === "register" ? "" : "hidden"}>
+      <label>Nama Lengkap</label>
+      <input id="rg-nama" placeholder="Nama Anda" required>
+      <label>Nomor WhatsApp Aktif</label>
+      <input id="rg-wa" type="tel" placeholder="081234567890" required>
+      <label>Password (min. 6 karakter)</label>
+      <input id="rg-pw" type="password" autocomplete="new-password" placeholder="Minimal 6 karakter" required>
+      <label>Email (opsional)</label>
+      <input id="rg-em" type="email" placeholder="nama@email.com">
+      ${branches.length > 1 ? `<label>Cabang Favorit</label><select id="rg-br">${branches.map(br => `<option value="${br.id}">${esc(br.nama)} (${esc(br.kode)})</option>`).join("")}</select>` : ""}
+      <div class="err" id="rerr"></div>
+      <button class="primary" type="submit" style="width:100%;margin-top:6px">Daftar Member Gratis</button>
+      <p class="small muted" style="text-align:center;margin:10px 0 0">Gratis! Cek TV kosong, sisa waktu, pesan makan/minum & QR Member langsung dari HP tanpa masuk Wi-Fi.</p>
+    </form>
+    <details style="margin-top:14px" ${showServerOpen ? "open" : ""}>
+      <summary class="small muted" style="cursor:pointer">Pengaturan alamat server</summary>
+      <label>Server address</label>
+      <input id="ls" autocomplete="url" placeholder="https://server-rental.kamu.com" value="${esc(apiBase())}">
+      <p class="small muted" style="margin:4px 0 0">Kosongkan bila dibuka dari komputer server lokal. Di Vercel, isi alamat https:// backend (Cloudflare Tunnel / VPS) atau tambahkan <code>?server=https://...</code> di URL.</p>
+    </details>
+  </div>`;
+  const setMode = m => {
+    mode = m;
+    $("#lt-login").classList.toggle("active", m === "login");
+    $("#lt-reg").classList.toggle("active", m === "register");
+    $("#f-login").hidden = m !== "login";
+    $("#f-reg").hidden = m !== "register";
+    if (m === "login") $("#lu").focus(); else $("#rg-nama").focus();
+  };
+  $("#lt-login").onclick = () => setMode("login");
+  $("#lt-reg").onclick = () => setMode("register");
+  const readBase = () => {
+    const base = ($("#ls").value || "").trim().replace(/\/+$/, "");
+    if (base && !/^https?:\/\//i.test(base)) throw new Error("Server address must start with http:// or https://");
+    localStorage.setItem("warnet_server", base);
+    return base;
+  };
+  $("#f-login").addEventListener("submit", async function (ev) {
     ev.preventDefault();
     $("#lerr").textContent = "";
-    const base = ($("#ls").value || "").trim().replace(/\/+$/, "");
-    if (base && !/^https?:\/\//i.test(base)) return $("#lerr").textContent = "Server address must start with http:// or https://";
-    localStorage.setItem("warnet_server", base);
+    let base = "";
+    try { base = readBase(); } catch (e) { return $("#lerr").textContent = e.message; }
     try {
       const r = await fetch(apiBase() + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: $("#lu").value.trim(), password: $("#lp").value }) });
@@ -280,7 +408,28 @@ function renderLogin(message) {
       boot();
     } catch (e) { $("#lerr").textContent = reachProblem(base, e); }
   });
-  $("#lu").focus();
+  $("#f-reg").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    $("#rerr").textContent = "";
+    let base = "";
+    try { base = readBase(); } catch (e) { return $("#rerr").textContent = e.message; }
+    const body = {
+      nama: $("#rg-nama").value.trim(),
+      whatsapp: $("#rg-wa").value.trim(),
+      password: $("#rg-pw").value,
+      email: ($("#rg-em").value || "").trim() || null,
+      branch_id: $("#rg-br") ? +$("#rg-br").value : null,
+    };
+    try {
+      const r = await fetch(apiBase() + "/api/auth/register-member", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(data.detail || "Pendaftaran gagal");
+      S.token = data.access_token; localStorage.setItem("warnet_token", S.token);
+      toast(`Selamat datang! Kode Member Anda: ${data.member.kode}`, "ok", 7000);
+      boot();
+    } catch (e) { $("#rerr").textContent = reachProblem(base, e); }
+  });
+  if (mode === "login") $("#lu").focus();
 }
 
 /* Why a sign-in request never reached the server. The browser decides what an https
@@ -302,16 +451,22 @@ function reachProblem(base, e) {
 /* ---------- shell ---------- */
 function renderShell() {
   stopScreen();
+  const b = S.brand || {};
+  const cafeTitle = b.cafe_name || S.meta.cafe_name || "Premium Gaming";
+  const tagline = (b.tagline || "PS RENTAL").toUpperCase();
+  const owner = isOwnerRole(), dev = isDevRole();
   $("#app").innerHTML = `
   <header class="top">
-    <div class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.4" stroke="#22c55e" stroke-width="2" fill="none"/><path d="M8 8V4.6M8 8h2.6" stroke="#e5e7eb" stroke-width="1.6"/></svg></div>
-      <div><h1>${esc(S.meta.cafe_name || "WARNET")}</h1><small>${new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${esc(S.meta.timezone || "")}</small></div>
+    <div class="brand"><div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" onerror="this.src='/static/logo.png'"></div>
+      <div><h1>${esc(cafeTitle)}</h1><small>${esc(tagline)} · ${new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</small></div>
     </div>
     <span class="pill"><span class="dot" id="conn-dot"></span><span id="conn-txt">connecting</span></span>
     <span class="pill">Server <b>${esc(serverHost())}</b></span>
-    <span class="pill">Today <b id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</b> · <span id="today-tx">0</span> sales</span>
+    <span class="pill">Today <b id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</b> · <span id="today-tx">${S.today ? S.today.transaction_count : 0}</span> sales</span>
     <span class="pill" id="shift-pill" title="Klik untuk buka/tutup kas">shift…</span>
-    <span class="pill">${esc(S.user.username)} · ${esc(S.user.role)}</span>
+    <span class="pill">${esc(S.user.username)} <span class="role-tag ${esc(S.user.role)}">${esc(S.user.role)}</span></span>
+    <button class="primary" id="btn-scan-mbr" title="Scan QR Member / Cek Sisa Waktu">📷 Scan QR Member</button>
+    <button class="qris-btn" id="btn-qris" title="Tampilkan QRIS Pembayaran">💳 QRIS</button>
     <button class="ghost" id="btn-eye" title="Sembunyikan / Tampilkan Nominal">👁</button>
     <button class="ghost" id="btn-bell" title="Notifikasi">🔔 <span id="bell-count">0</span></button>
     <button class="ghost" id="btn-hp" title="Buka di HP (LAN)">📱 HP</button>
@@ -326,6 +481,8 @@ function renderShell() {
     <button data-tab="pricing">Pricing</button>
     <button data-tab="ledger">Ledger</button>
     <button data-tab="reports">Reports</button>
+    ${owner ? `<button data-tab="owner">👑 Owner Studio</button>` : ""}
+    ${dev ? `<button data-tab="dev">🛠 Developer</button>` : ""}
     <button data-tab="setup">Setup</button>
   </nav>
   <main id="tab-grid"><div class="grid" id="grid"></div></main>
@@ -336,8 +493,12 @@ function renderShell() {
   <main id="tab-pricing" hidden></main>
   <main id="tab-ledger" hidden></main>
   <main id="tab-reports" hidden></main>
+  <main id="tab-owner" hidden></main>
+  <main id="tab-dev" hidden></main>
   <main id="tab-setup" hidden></main>`;
   $("#signout").onclick = function () { doLogout(); };
+  $("#btn-scan-mbr").onclick = function () { if (window.openMemberQrScanModal) window.openMemberQrScanModal(); };
+  $("#btn-qris").onclick = function () { if (window.openQrisModal) window.openQrisModal(0, "QRIS Statis"); };
   $("#btn-eye").onclick = function () { window.HIDE_MONEY = !window.HIDE_MONEY; $("#today-income").textContent = fmtMoney(S.today ? S.today.total_amount : 0); switchTab(S.tab); };
   $("#btn-bell").onclick = function () { openBellModal(); };
   $("#btn-hp").onclick = function () { openHpModal(); };
@@ -350,7 +511,7 @@ function renderShell() {
 function switchTab(tab) {
   S.tab = tab;
   document.querySelectorAll("nav button").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
-  ["grid", "kasir", "members", "ops", "analytics", "pricing", "ledger", "reports", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
+  ["grid", "kasir", "members", "ops", "analytics", "pricing", "ledger", "reports", "owner", "dev", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
   if (tab === "kasir") loadKasir();
   if (tab === "members") loadMembersTab();
   if (tab === "ops") loadOpsTab();
@@ -358,6 +519,8 @@ function switchTab(tab) {
   if (tab === "pricing") loadPricing();
   if (tab === "ledger") loadLedger();
   if (tab === "reports") loadReports();
+  if (tab === "owner" && window.loadOwnerTab) window.loadOwnerTab();
+  if (tab === "dev" && window.loadDevTab) window.loadDevTab();
   if (tab === "setup") loadSetup();
 }
 
@@ -488,7 +651,7 @@ function openPc(id) {
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>${esc(p.name)} ${isConsole ? `<span class="typetag ${kind}">${kind.toUpperCase()}</span>` : ""} <span class="badge ${st}">${st === "in_use" ? "in use" : esc(st)}</span><button class="close" id="dclose">✕</button></h2>
     ${p.desynced && !isConsole ? `<div class="warnbox">The agent's lock state disagrees with the server (a command may still be pending). It resolves on the next heartbeat.</div>` : ""}
-    ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()} tanpa agent: waktu dihitung server, alarm bunyi saat habis${pc.plug_url ? " — colokan pintar otomatis memutus daya saat habis" : " — colokan pintar (opsional, di bawah) bisa memutus daya otomatis"}. Timer di TV: buka <b>/tv</b> di browser TV, lalu pasangkan kodenya di bawah.</div>` : ""}
+    ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()} tanpa agent: waktu dihitung server, alarm bunyi saat habis${p.plug_url ? " — colokan pintar otomatis memutus daya saat habis" : " — colokan pintar (opsional, di bawah) bisa memutus daya otomatis"}. Timer di TV: buka <b>/tv</b> di browser TV, lalu pasangkan kodenya di bawah.</div>` : ""}
     <dl class="kv">
       <dt>Identity</dt><dd>${esc(p.identity)}</dd>
       ${isConsole ? "" : `<dt>Address</dt><dd>${esc(p.ip_address || "—")}${p.hostname ? " · " + esc(p.hostname) : ""}</dd>
@@ -762,7 +925,7 @@ async function grabScreen(p) {
 /* ---------- pricing ---------- */
 async function loadPricing() {
   const el = $("#tab-pricing"); if (!el) return;
-  const admin = S.user && S.user.role === "admin";
+  const admin = isOwnerRole();
   let tiers = [];
   try { tiers = (await api("/api/pricing?active_only=false")).tiers; } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   el.innerHTML = `<h2 style="margin-top:0">Pricing tiers</h2>
@@ -941,7 +1104,7 @@ async function loadSetupAgent() {
   let info;
   try { info = await api("/api/agent-setup"); }
   catch (e) {
-    const hint = (S.user && S.user.role !== "admin")
+    const hint = (!isOwnerRole())
       ? " The ready-made setup contains the enrollment secret, so this step needs the administrator account."
       : "";
     target.innerHTML = `<div class="warnbox">${esc(e.message)}.${hint}</div>`;
@@ -1113,7 +1276,7 @@ async function loadKasir() {
   el.innerHTML = `<h2 style="margin-top:0">Kasir</h2><div class="empty">Loading…</div>`;
   await loadShift();
   let products = [], sales = [], expenses = [];
-  const admin = S.user && S.user.role === "admin";
+  const admin = isOwnerRole();
   try {
     products = (await api("/api/products")).products;
     sales = (await api("/api/pos/sales?limit=8")).sales;
@@ -1221,8 +1384,10 @@ function renderCart() {
   <div class="filters" style="margin-top:10px;align-items:flex-end">
     <div><label>Bayar</label><select id="cpay" style="width:110px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
     <div style="flex:1;min-width:150px"><label>Untuk unit (opsional)</label><input id="cseat" placeholder="mis. PS 03"></div>
+    <button class="qris-btn" type="button" id="cqris">💳 QRIS</button>
     <button class="primary" id="cgo" style="font-size:15px">Jual — ${fmtMoney(total)}</button>
   </div>`;
+  const cq = $("#cqris"); if (cq) cq.onclick = function () { if (window.openQrisModal) window.openQrisModal(total, "Bayar F&B POS"); };
   box.querySelectorAll("[data-inc]").forEach(function (b) { b.onclick = function () { CART[+b.dataset.inc].qty += 1; renderCart(); }; });
   box.querySelectorAll("[data-dec]").forEach(function (b) {
     b.onclick = function () { const i = +b.dataset.dec; CART[i].qty -= 1; if (CART[i].qty <= 0) CART.splice(i, 1); renderCart(); };
@@ -1240,7 +1405,7 @@ function renderCart() {
 
 function renderXlist(expenses) {
   const box = $("#xlist"); if (!box) return;
-  const admin = S.user && S.user.role === "admin";
+  const admin = isOwnerRole();
   box.innerHTML = expenses.length ? `<table><tbody>${expenses.map(function (x) {
     return `<tr ${x.status === "batal" ? 'style="opacity:.5"' : ""}>
       <td>${esc(x.kategori_label)}${x.sumber === "rekening" ? ' <span class="badge offline">transfer</span>' : ""}<div class="muted small">${esc(x.keterangan || "")}${x.alasan_batal ? " · batal: " + esc(x.alasan_batal) : ""}</div></td>
@@ -1301,7 +1466,7 @@ function renderNpList(products) {
   });
 }
 
-boot();
+window.addEventListener("DOMContentLoaded", boot);
 </script>
 <script src="/static/warnet_ext.js"></script>
 </body>

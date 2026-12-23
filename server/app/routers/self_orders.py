@@ -13,10 +13,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..errors import AppError
 from ..models import (
     Member,
+    MemberMutasi,
     PC,
     Pricing,
     Product,
@@ -26,6 +27,7 @@ from ..models import (
 )
 from ..serializers import iso
 from ..services import audit as audit_service
+from ..services import fonnte as fonnte_service
 from ..services import pcs as pc_service
 from ..services import pos as pos_service
 from ..services import pricing as pricing_service
@@ -64,26 +66,73 @@ async def _fulfill_order(db: AsyncSession, o: SelfOrder, actor_user: User | None
     now = utcnow()
     pc = await pc_service.load_pc(db, o.pc_id)
     if actor_user is None:
-        actor_user = (await db.scalars(select(User).where(User.is_active.is_(True), User.role == "admin").limit(1))).first()
+        actor_user = (
+            await db.scalars(
+                select(User).where(User.is_active.is_(True), User.role.in_(("owner", "admin", "developer"))).limit(1)
+            )
+        ).first()
     if actor_user is None:
-        raise AppError(500, "no_admin", "Tidak ada akun admin aktif untuk memproses pesanan.")
+        raise AppError(500, "no_admin", "Tidak ada akun owner/admin aktif untuk memproses pesanan.")
 
     pay = "qris" if o.pay_method == "qris_unik" else o.pay_method
     if o.order_type in ("session", "extend"):
         active = pc_service.effective_session(pc, now)
+        use_saved = o.minutes if o.pay_method == "saved_minutes" else 0
         if active is not None:
-            await session_service.extend_session(
-                db, active.id, o.minutes, o.tier_id, f"Self-order {o.order_code}", actor_user, pay_method=pay
-            )
+            if o.pay_method == "saved_minutes" and o.member_id:
+                m = await db.get(Member, o.member_id)
+                if m is None or m.saved_minutes < o.minutes:
+                    raise AppError(409, "saved_minutes_insufficient", "Sisa waktu tersimpan member tidak cukup.")
+                m.saved_minutes -= o.minutes
+                db.add(MemberMutasi(
+                    member_id=m.id, jenis="pakai_waktu", jumlah=-o.minutes,
+                    saldo_akhir=m.saldo, keterangan=f"Pakai {o.minutes}m di {pc.name} ({o.order_code})",
+                    created_by=approved_by,
+                ))
+                await session_service.extend_session(
+                    db, active.id, o.minutes, o.tier_id, f"Sisa waktu member {o.order_code}", actor_user, pay_method="saved_minutes"
+                )
+            elif o.pay_method == "saldo" and o.member_id:
+                m = await db.get(Member, o.member_id)
+                if m is None or m.saldo < o.base_amount:
+                    raise AppError(409, "saldo_insufficient", "Saldo member tidak cukup untuk tambah waktu.")
+                m.saldo -= o.base_amount
+                db.add(MemberMutasi(
+                    member_id=m.id, jenis="pakai_saldo", jumlah=-o.base_amount,
+                    saldo_akhir=m.saldo, keterangan=f"Tambah {o.minutes}m di {pc.name} ({o.order_code})",
+                    created_by=approved_by,
+                ))
+                await session_service.extend_session(
+                    db, active.id, o.minutes, o.tier_id, f"Self-order {o.order_code}", actor_user, pay_method="saldo"
+                )
+            else:
+                await session_service.extend_session(
+                    db, active.id, o.minutes, o.tier_id, f"Self-order {o.order_code}", actor_user, pay_method=pay
+                )
         else:
             await session_service.start_session(
-                db, pc.id, o.tier_id, o.minutes, f"Self-order {o.order_code}", actor_user,
-                pay_method=pay, member_id=o.member_id,
+                db, pc.id, o.tier_id, 0 if use_saved > 0 else o.minutes,
+                f"Self-order {o.order_code}", actor_user,
+                pay_method="saved_minutes" if use_saved > 0 else pay,
+                member_id=o.member_id,
+                use_saved_minutes=use_saved,
             )
     elif o.order_type == "fnb":
         items = json.loads(o.items_json or "[]")
         pairs = [(int(i["product_id"]), int(i["qty"])) for i in items]
-        await pos_service.sell(db, actor_user, pairs, pay, pc.name, f"Self-order {o.order_code}")
+        if o.pay_method == "saldo" and o.member_id:
+            m = await db.get(Member, o.member_id)
+            if m is None or m.saldo < o.base_amount:
+                raise AppError(409, "saldo_insufficient", "Saldo member tidak cukup untuk pesanan F&B.")
+            m.saldo -= o.base_amount
+            db.add(MemberMutasi(
+                member_id=m.id, jenis="pakai_saldo", jumlah=-o.base_amount,
+                saldo_akhir=m.saldo, keterangan=f"Pesan F&B {o.order_code} ({pc.name})",
+                created_by=approved_by,
+            ))
+            await pos_service.sell(db, actor_user, pairs, "saldo", pc.name, f"Self-order {o.order_code}")
+        else:
+            await pos_service.sell(db, actor_user, pairs, pay, pc.name, f"Self-order {o.order_code}")
 
     o.status = "approved"
     o.approved_by = approved_by
@@ -93,6 +142,21 @@ async def _fulfill_order(db: AsyncSession, o: SelfOrder, actor_user: User | None
         detail=f"Rp{o.total_amount:,} ({o.order_type})",
     )
     await db.commit()
+
+    # Send WhatsApp receipt via Fonnte when member has a valid WA number
+    if o.member_id:
+        m = await db.get(Member, o.member_id)
+        if m and m.hp:
+            await fonnte_service.send_whatsapp(
+                db,
+                m.hp,
+                f"*Struk Order {o.order_code}* ✅\n"
+                f"Unit: {o.pc_name}\n"
+                f"Jenis: {o.order_type.upper()} {f'({o.minutes} mnt)' if o.minutes else ''}\n"
+                f"Total: Rp{o.total_amount:,} ({o.pay_method})\n"
+                f"Sisa Waktu Tersimpan: {m.saved_minutes} mnt\n"
+                f"Sisa Saldo: Rp{m.saldo:,}",
+            )
     return _order_dict(o)
 
 
@@ -202,14 +266,14 @@ async def create_self_order(payload: SelfOrderCreate, db: AsyncSession = Depends
 
 
 @router.get("/self-orders")
-async def list_self_orders(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_self_orders(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(SelfOrder).order_by(SelfOrder.created_at.desc()).limit(100))).all()
     return {"orders": [_order_dict(r) for r in rows]}
 
 
 @router.post("/self-orders/{order_id}/approve")
 async def approve_self_order(
-    order_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    order_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     o = await db.get(SelfOrder, order_id)
     if o is None or o.status != "pending":
@@ -220,7 +284,7 @@ async def approve_self_order(
 
 @router.post("/self-orders/{order_id}/reject")
 async def reject_self_order(
-    order_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    order_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     o = await db.get(SelfOrder, order_id)
     if o is None or o.status != "pending":

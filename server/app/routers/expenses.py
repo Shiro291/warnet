@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..deps import get_current_user, require_admin
+from ..deps import require_admin, require_staff
 from ..errors import AppError
 from ..models import Expense, User
 from ..schemas import ExpenseCreateRequest, ExpenseVoidRequest
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/expenses", tags=["expenses"])
 @router.post("", status_code=201)
 async def create_expense(
     payload: ExpenseCreateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Record an expense; it lowers kas_seharusnya of the running shift when sumber=laci."""
@@ -45,7 +45,7 @@ async def create_expense(
 async def list_expenses(
     shift_id: int | None = None,
     limit: int = Query(default=50, ge=1, le=200),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     query = select(Expense).order_by(Expense.id.desc()).limit(limit)

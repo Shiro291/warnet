@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from ..config import settings
 from ..database import get_db
@@ -19,6 +20,7 @@ from ..models import Booking, LoungeQueue, PC, Pricing, TVAdSlide, Tournament, T
 from ..serializers import iso, pc_to_dict, pricing_to_dict
 from ..services import audit as audit_service
 from ..services import pcs as pc_service
+from ..services.qris_dynamic import DEFAULT_QRIS_MERCHANT, DEFAULT_QRIS_NMID, DEFAULT_QRIS_STATIC, build_dynamic_qris
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -32,6 +34,34 @@ async def public_qr(text: str = Query(min_length=1, max_length=512)) -> Response
     return Response(content=buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@router.get("/qris-payload")
+async def public_qris_payload(amount: int = Query(default=0, ge=0, le=100_000_000), db: AsyncSession = Depends(get_db)) -> dict:
+    """Build static or dynamic EMVCo QRIS payload (with exact nominal & recalculated CRC16)."""
+    static_raw = str(await audit_service.get_setting(db, "qris_static_payload", DEFAULT_QRIS_STATIC) or DEFAULT_QRIS_STATIC)
+    merchant = str(await audit_service.get_setting(db, "qris_merchant_name", DEFAULT_QRIS_MERCHANT) or DEFAULT_QRIS_MERCHANT)
+    nmid = str(await audit_service.get_setting(db, "qris_nmid", DEFAULT_QRIS_NMID) or DEFAULT_QRIS_NMID)
+    payload = build_dynamic_qris(static_raw, amount if amount > 0 else None)
+    return {
+        "merchant_name": merchant,
+        "nmid": nmid,
+        "amount": amount,
+        "is_dynamic": amount > 0,
+        "payload": payload,
+        "static_image_url": "/static/qris.jpg",
+    }
+
+
+@router.get("/qris-svg")
+async def public_qris_svg(amount: int = Query(default=0, ge=0, le=100_000_000), db: AsyncSession = Depends(get_db)) -> Response:
+    """Render scannable SVG QRIS code (dynamic with exact IDR amount when amount > 0)."""
+    static_raw = str(await audit_service.get_setting(db, "qris_static_payload", DEFAULT_QRIS_STATIC) or DEFAULT_QRIS_STATIC)
+    payload = build_dynamic_qris(static_raw, amount if amount > 0 else None)
+    img = qrcode.make(payload, image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=2)
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(content=buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/billboard")
 async def public_billboard(db: AsyncSession = Depends(get_db)) -> dict:
     now = utcnow()
@@ -43,6 +73,10 @@ async def public_billboard(db: AsyncSession = Depends(get_db)) -> dict:
     return {
         "cafe_name": await audit_service.get_setting(db, "cafe_name", settings.cafe_name),
         "running_text": await audit_service.get_setting(db, "running_text", ""),
+        "logo_url": "/static/logo.png",
+        "qris_merchant_name": await audit_service.get_setting(db, "qris_merchant_name", DEFAULT_QRIS_MERCHANT),
+        "qris_nmid": await audit_service.get_setting(db, "qris_nmid", DEFAULT_QRIS_NMID),
+        "qris_image_url": "/static/qris.jpg",
         "pcs": [
             {
                 "id": p.id, "name": p.name, "device_type": p.device_type, "status": p.status,
@@ -114,7 +148,7 @@ async def public_join_queue(payload: PublicQueueRequest, db: AsyncSession = Depe
 @router.get("/main/{tv_token}")
 async def public_self_pay_info(tv_token: str, db: AsyncSession = Depends(get_db)) -> dict:
     now = utcnow()
-    pc = (await db.scalars(select(PC).where(PC.tv_token == tv_token))).first()
+    pc = (await db.scalars(select(PC).where(PC.tv_token == tv_token).options(selectinload(PC.current_session)))).first()
     if pc is None or pc.is_hidden:
         raise AppError(404, "not_found", "Unit TV tidak ditemukan.")
     tiers = (await db.scalars(select(Pricing).where(Pricing.is_active.is_(True)).order_by(Pricing.sort_order))).all()
@@ -122,8 +156,11 @@ async def public_self_pay_info(tv_token: str, db: AsyncSession = Depends(get_db)
         "unit": pc.name,
         "device_type": pc.device_type,
         "cafe_name": await audit_service.get_setting(db, "cafe_name", settings.cafe_name),
-        "qris_static_payload": await audit_service.get_setting(db, "qris_static_payload", ""),
-        "qris_merchant_name": await audit_service.get_setting(db, "qris_merchant_name", settings.cafe_name),
+        "logo_url": "/static/logo.png",
+        "qris_static_payload": await audit_service.get_setting(db, "qris_static_payload", DEFAULT_QRIS_STATIC),
+        "qris_merchant_name": await audit_service.get_setting(db, "qris_merchant_name", DEFAULT_QRIS_MERCHANT),
+        "qris_nmid": await audit_service.get_setting(db, "qris_nmid", DEFAULT_QRIS_NMID),
+        "qris_image_url": "/static/qris.jpg",
         "tiers": [pricing_to_dict(t) for t in tiers],
         "status": pc_to_dict(pc, now),
     }

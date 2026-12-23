@@ -37,12 +37,24 @@ SESSION_ENDED = "ended"
 SHIFT_OPEN = "buka"
 SHIFT_CLOSED = "tutup"
 
-# Payment methods: only tunai enters the drawer (kas laci); QRIS/transfer/saldo do not.
+# Payment methods: only tunai enters the drawer (kas laci); QRIS/transfer/saldo/saved_minutes do not.
 PAY_TUNAI = "tunai"
 PAY_QRIS = "qris"
 PAY_TRANSFER = "transfer"
 PAY_SALDO = "saldo"
-PAY_METHODS = (PAY_TUNAI, PAY_QRIS, PAY_TRANSFER, PAY_SALDO)
+PAY_SAVED_MINUTES = "saved_minutes"
+PAY_METHODS = (PAY_TUNAI, PAY_QRIS, PAY_TRANSFER, PAY_SALDO, PAY_SAVED_MINUTES)
+
+# Role hierarchy
+ROLE_DEVELOPER = "developer"
+ROLE_OWNER = "owner"
+ROLE_ADMIN = "admin"  # legacy alias equivalent to owner
+ROLE_SUPERVISOR = "supervisor"
+ROLE_CASHIER = "cashier"
+ROLE_TEKNISI = "teknisi"
+ROLE_MEMBER = "member"
+OWNER_ROLES = (ROLE_DEVELOPER, ROLE_OWNER, ROLE_ADMIN)
+STAFF_ROLES = (ROLE_DEVELOPER, ROLE_OWNER, ROLE_ADMIN, ROLE_SUPERVISOR, ROLE_CASHIER, ROLE_TEKNISI)
 
 # Pengeluaran (expenses) — same categories the Delta Billing HuB cash-closing uses.
 EXPENSE_CATEGORIES = ("fnb", "operasional", "sparepart", "utilitas", "gaji", "lainnya")
@@ -89,8 +101,14 @@ class User(TimestampMixin, Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str | None] = mapped_column(String(128))
-    role: Mapped[str] = mapped_column(String(16), default="admin", nullable=False)  # admin | supervisor | cashier | teknisi
+    role: Mapped[str] = mapped_column(String(16), default="admin", nullable=False)  # developer | owner | admin | supervisor | cashier | teknisi | member
     pin_hash: Mapped[str | None] = mapped_column(String(255))
+    whatsapp: Mapped[str | None] = mapped_column(String(32), index=True)
+    owner_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    branch_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    member_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    brand_name: Mapped[str | None] = mapped_column(String(128))
+    brand_logo_url: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
 
@@ -235,6 +253,7 @@ class PC(TimestampMixin, Base):
     active_hdmi: Mapped[str | None] = mapped_column(String(64))
     mac_address: Mapped[str | None] = mapped_column(String(32))
     kategori: Mapped[str | None] = mapped_column(String(32))
+    branch_id: Mapped[int | None] = mapped_column(Integer, index=True)
 
     current_session: Mapped["Session | None"] = relationship(
         foreign_keys=[current_session_id], post_update=True, lazy="raise"
@@ -793,3 +812,15 @@ class SelfOrder(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Branch(TimestampMixin, Base):
+    __tablename__ = "branches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    kode: Mapped[str] = mapped_column(String(24), unique=True, index=True, nullable=False)
+    nama: Mapped[str] = mapped_column(String(128), nullable=False)
+    alamat: Mapped[str | None] = mapped_column(String(255))
+    whatsapp: Mapped[str | None] = mapped_column(String(32))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

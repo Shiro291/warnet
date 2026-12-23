@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..formatting import display_settings
 from ..models import User
 from ..services import reports
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 @router.get("/daily")
 async def daily(
     date: str | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Income of one day (default: today, server time zone) with tier / PC / hour breakdowns."""
@@ -29,7 +29,7 @@ async def daily(
 async def series(
     days: int = Query(default=reports.CHART_DAYS_DEFAULT, ge=1, le=reports.CHART_DAYS_MAX),
     end: str | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Per-day totals of the last `days` days ending at `end` (default today), oldest first."""

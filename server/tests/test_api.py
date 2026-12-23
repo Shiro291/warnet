@@ -359,7 +359,7 @@ def test_pc_history_protects_the_ledger(client, headers, agent):
 
 def test_meta_and_change_password(client, headers):
     meta = client.get("/api/meta", headers=headers).json()
-    assert meta["cafe_name"] == "WARNET" and meta["timezone"] == "Asia/Jakarta" and meta["currency_symbol"] == "Rp"
+    assert meta["cafe_name"] == "Premium Gaming" and meta["timezone"] == "Asia/Jakarta" and meta["currency_symbol"] == "Rp"
     assert client.post("/api/auth/change-password", json={"current_password": "nope", "new_password": "whatever1"}, headers=headers).status_code == 400
     assert client.post("/api/auth/change-password", json={"current_password": ADMIN_PASSWORD, "new_password": "brand-new-pw"}, headers=headers).status_code == 200
     assert client.post("/api/auth/login", json={"username": "admin", "password": "brand-new-pw"}).status_code == 200

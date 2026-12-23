@@ -39,7 +39,7 @@ fn main() -> ExitCode {
         }
     };
     let server = root.join("server");
-    println!("=== Warnet first-time setup ===");
+    println!("=== Premium Gaming first-time setup ===");
 
     // --- Python -----------------------------------------------------------------
     let mut python = find_python();
@@ -95,7 +95,7 @@ fn main() -> ExitCode {
             .trim()
             .to_string();
         let text = format!(
-            "WARNET_AGENT_ENROLL_SECRET={}\nWARNET_CAFE_NAME=Warnet\nWARNET_TIMEZONE=Asia/Jakarta\n",
+            "WARNET_AGENT_ENROLL_SECRET={}\nWARNET_CAFE_NAME=Premium Gaming\nWARNET_TIMEZONE=Asia/Jakarta\n",
             secret
         );
         if secret.is_empty() || write_text(&env_file, &text).is_err() {
@@ -269,7 +269,7 @@ fn open_firewall_port(port: u16) -> bool {
     run(
         "netsh",
         &[],
-        &["advfirewall", "firewall", "add", "rule", "name=Warnet Server", "dir=in",
+        &["advfirewall", "firewall", "add", "rule", "name=Premium Gaming Server", "dir=in",
           "action=allow", "protocol=TCP", &local_port],
         None,
     )

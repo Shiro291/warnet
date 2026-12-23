@@ -23,7 +23,9 @@ class CreateUserRequest(BaseModel):
     username: str = Field(min_length=3, max_length=32, pattern=USERNAME_PATTERN)
     password: str = Field(min_length=6, max_length=128)
     full_name: str | None = Field(default=None, max_length=128)
-    role: Literal["admin", "cashier"] = "cashier"
+    role: Literal["owner", "admin", "supervisor", "cashier", "teknisi"] = "cashier"
+    whatsapp: str | None = Field(default=None, max_length=32)
+    branch_id: int | None = None
 
 
 class SetPasswordRequest(BaseModel):

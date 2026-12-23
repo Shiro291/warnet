@@ -10,11 +10,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import AppSetting, AuditLog, Notification, utcnow
+from .qris_dynamic import DEFAULT_QRIS_MERCHANT, DEFAULT_QRIS_NMID, DEFAULT_QRIS_STATIC
 
 log = logging.getLogger("warnet.audit")
 
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "cafe_name": "WARNET & RENTAL PS",
+    "cafe_name": "Premium Gaming",
+    "tagline": "PS Rental",
+    "cafe_address": "",
+    "cafe_phone": "",
+    "logo_url": "/static/logo.png",
+    "primary_color": "#00d4ff",
+    "accent_color": "#ff1fb3",
     "public_url": "",
     "open_billing_block_minutes": 15,
     "open_billing_min_minutes": 30,
@@ -28,15 +35,25 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "tax_pbjt_fnb_pct": 10,
     "tax_pph_umkm_pct": 0.5,
     "tax_harga_termasuk": True,
-    "running_text": "Selamat datang! Scan QR di TV untuk cek sisa waktu atau pesan waktu main.",
-    "qris_merchant_name": "WARNET RENTAL",
-    "qris_static_payload": "",
+    "running_text": "Selamat datang di Premium Gaming — PS Rental! Scan QRIS di TV atau kasir untuk mulai/tambah waktu.",
+    "qris_merchant_name": DEFAULT_QRIS_MERCHANT,
+    "qris_nmid": DEFAULT_QRIS_NMID,
+    "qris_static_payload": DEFAULT_QRIS_STATIC,
     "self_order_enabled": True,
     "qris_auto_verify_enabled": False,
     "qris_webhook_secret": "warnet-qris-secret-change-me",
+    "fonnte_enabled": False,
+    "fonnte_token": "",
     "telegram_bot_token": "",
     "telegram_chat_id": "",
 }
+
+SENSITIVE_SETTING_KEYS = frozenset({
+    "qris_webhook_secret",
+    "fonnte_token",
+    "telegram_bot_token",
+    "telegram_chat_id",
+})
 
 
 async def get_all_settings(db: AsyncSession) -> dict[str, Any]:

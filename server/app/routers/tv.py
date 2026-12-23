@@ -26,7 +26,7 @@ from sqlalchemy.orm import selectinload
 
 from ..config import settings
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..errors import AppError
 from ..models import PC, Session, TVAdSlide, TVPairing, User, utcnow
 from ..schemas import TVPairingApproveRequest, TVPairingStartRequest
@@ -143,7 +143,12 @@ async def tv_status(tv_token: str, db: AsyncSession = Depends(get_db)) -> dict:
         if (s.expires_at is None or s.expires_at > now)
     ]
     payload["running_text"] = await audit_service.get_setting(db, "running_text", "")
+    payload["cafe_name"] = await audit_service.get_setting(db, "cafe_name", settings.cafe_name)
     payload["qris_static_payload"] = await audit_service.get_setting(db, "qris_static_payload", "")
+    payload["qris_merchant_name"] = await audit_service.get_setting(db, "qris_merchant_name", "PREMIUM GAMING - GAME")
+    payload["qris_nmid"] = await audit_service.get_setting(db, "qris_nmid", "ID1026670759228")
+    payload["qris_image_url"] = "/static/qris.jpg"
+    payload["logo_url"] = "/static/logo.png"
     await db.commit()
     return payload
 
@@ -216,7 +221,7 @@ async def check_pairing(kode: str = Query(min_length=6, max_length=6), db: Async
 
 # --- pairing (dashboard side: what the cashier does) -------------------------
 @router.get("/pairing/daftar")
-async def list_pairings(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_pairings(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     """Active codes, so the cashier can match the number on the TV screen."""
     now = utcnow()
     rows = (await db.scalars(select(TVPairing).where(TVPairing.expires_at > now).order_by(TVPairing.created_at))).all()
@@ -231,7 +236,7 @@ async def list_pairings(user: User = Depends(get_current_user), db: AsyncSession
 @router.post("/pairing/approve")
 async def approve_pairing(
     payload: TVPairingApproveRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Type the code shown on the TV + pick the unit it hangs on. The TV gets
@@ -253,7 +258,7 @@ async def approve_pairing(
 @router.post("/pairing/batal")
 async def cancel_pairing(
     payload: TVPairingApproveRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Withdraw a code (typed the wrong number, TV walked away, ...)."""
@@ -284,7 +289,7 @@ async def verify_tv_pin(tv_token: str, payload: TVPinVerifyRequest, db: AsyncSes
 
 @router.get("/{pc_id}/emergency-code")
 async def get_emergency_code(
-    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     pc = await pc_service.load_pc(db, pc_id)
     if not pc.tv_token:
@@ -299,7 +304,7 @@ class TVRemoteRequest(BaseModel):
 
 @router.post("/{pc_id}/remote")
 async def send_tv_remote(
-    pc_id: int, payload: TVRemoteRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, payload: TVRemoteRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     pc = await pc_service.load_pc(db, pc_id)
     if payload.action == "running_text":

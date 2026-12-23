@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_owner, require_staff
 from ..errors import AppError
 from ..models import (
     Asset,
@@ -77,7 +77,7 @@ class OpnameRequest(BaseModel):
 
 
 @router.get("/suppliers")
-async def list_suppliers(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_suppliers(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     sups = (await db.scalars(select(Supplier).order_by(Supplier.nama))).all()
     purchases = (await db.scalars(select(Purchase).order_by(Purchase.purchased_at.desc()).limit(100))).all()
     mutations = (await db.scalars(select(StockMutation).order_by(StockMutation.created_at.desc()).limit(100))).all()
@@ -89,7 +89,7 @@ async def list_suppliers(user: User = Depends(get_current_user), db: AsyncSessio
 
 
 @router.post("/suppliers", status_code=201)
-async def create_supplier(payload: SupplierCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_supplier(payload: SupplierCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     s = Supplier(**payload.model_dump())
     db.add(s)
     await db.commit()
@@ -97,7 +97,7 @@ async def create_supplier(payload: SupplierCreate, user: User = Depends(get_curr
 
 
 @router.post("/purchases", status_code=201)
-async def create_purchase(payload: PurchaseCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_purchase(payload: PurchaseCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     prod = await db.get(Product, payload.product_id)
     if prod is None:
         raise AppError(404, "not_found", "Produk tidak ditemukan.")
@@ -134,7 +134,7 @@ async def create_purchase(payload: PurchaseCreate, user: User = Depends(get_curr
 
 
 @router.post("/stock/opname")
-async def stock_opname(payload: OpnameRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def stock_opname(payload: OpnameRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     prod = await db.get(Product, payload.product_id)
     if prod is None:
         raise AppError(404, "not_found", "Produk tidak ditemukan.")
@@ -170,7 +170,7 @@ class CorrectPayRequest(BaseModel):
 
 
 @router.post("/shifts/handover")
-async def shift_handover(payload: HandoverRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def shift_handover(payload: HandoverRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     shift = await shift_service.get_active_shift(db)
     if shift is None:
         raise AppError(409, "no_open_shift", "Tidak ada shift aktif.")
@@ -186,7 +186,7 @@ async def shift_handover(payload: HandoverRequest, user: User = Depends(get_curr
 
 
 @router.post("/transactions/{tx_id}/void")
-async def void_transaction(tx_id: int, payload: VoidTxRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def void_transaction(tx_id: int, payload: VoidTxRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     tx = await db.get(Transaction, tx_id)
     if tx is None:
         raise AppError(404, "not_found", "Transaksi tidak ditemukan.")
@@ -206,7 +206,7 @@ async def void_transaction(tx_id: int, payload: VoidTxRequest, user: User = Depe
 
 
 @router.post("/transactions/{tx_id}/correct-payment")
-async def correct_payment(tx_id: int, payload: CorrectPayRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def correct_payment(tx_id: int, payload: CorrectPayRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     tx = await db.get(Transaction, tx_id)
     if tx is None:
         raise AppError(404, "not_found", "Transaksi tidak ditemukan.")
@@ -281,7 +281,7 @@ async def _compute_tax(db: AsyncSession, year: int, month: int) -> dict[str, Any
 async def tax_summary(
     year: int = Query(default_factory=lambda: utcnow().year),
     month: int = Query(default_factory=lambda: utcnow().month),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await _compute_tax(db, year, month)
@@ -291,7 +291,7 @@ async def tax_summary(
 async def tax_csv(
     year: int = Query(default_factory=lambda: utcnow().year),
     month: int = Query(default_factory=lambda: utcnow().month),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     data = await _compute_tax(db, year, month)
@@ -309,7 +309,7 @@ async def tax_csv(
 
 # ---------- Finance: Neraca, F&B Profit, Monthly ----------
 @router.get("/finance/summary")
-async def finance_summary(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def finance_summary(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     now = utcnow()
     month_start = datetime(now.year, now.month, 1)
 
@@ -362,7 +362,7 @@ async def finance_summary(user: User = Depends(get_current_user), db: AsyncSessi
 
 # ---------- Analisa Pintar (100% offline rules, zero external AI) ----------
 @router.get("/analytics/smart")
-async def smart_analytics(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def smart_analytics(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     now = utcnow()
     since_30d = now - timedelta(days=30)
     audits = (await db.scalars(select(AuditLog).where(AuditLog.created_at >= since_30d))).all()
@@ -416,20 +416,20 @@ async def smart_analytics(user: User = Depends(get_current_user), db: AsyncSessi
 
 # ---------- Audit Log & Notification Bell ----------
 @router.get("/audit")
-async def list_audit(limit: int = Query(default=100, ge=1, le=500), user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_audit(limit: int = Query(default=100, ge=1, le=500), user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit))).all()
     return {"logs": [_row_dict(r) for r in rows]}
 
 
 @router.get("/notifications")
-async def list_notifications(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_notifications(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(Notification).order_by(Notification.created_at.desc()).limit(100))).all()
     unread = sum(1 for r in rows if not r.is_read)
     return {"notifications": [_row_dict(r) for r in rows], "unread": unread}
 
 
 @router.post("/notifications/read-all")
-async def mark_notifications_read(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def mark_notifications_read(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(Notification).where(Notification.is_read.is_(False)))).all()
     for r in rows:
         r.is_read = True
@@ -439,19 +439,25 @@ async def mark_notifications_read(user: User = Depends(get_current_user), db: As
 
 # ---------- Settings, Backup ZIP & Mobile LAN Info ----------
 @router.get("/settings")
-async def get_settings(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
-    return {"settings": await audit_service.get_all_settings(db)}
+async def get_settings(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
+    data = await audit_service.get_all_settings(db)
+    if user.role not in ("developer", "owner", "admin"):
+        for k in audit_service.SENSITIVE_SETTING_KEYS:
+            val = data.get(k)
+            data[k] = "********" if val else ""
+    return {"settings": data}
 
 
 @router.put("/settings")
-async def update_settings(payload: dict[str, Any], user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
-    updated = await audit_service.set_settings(db, payload)
+async def update_settings(payload: dict[str, Any], user: User = Depends(require_owner), db: AsyncSession = Depends(get_db)) -> dict:
+    clean = {k: v for k, v in payload.items() if not (k in audit_service.SENSITIVE_SETTING_KEYS and v == "********")}
+    updated = await audit_service.set_settings(db, clean)
     await db.commit()
     return {"settings": updated}
 
 
 @router.get("/backup/download")
-async def download_backup(user: User = Depends(get_current_user)) -> Response:
+async def download_backup(user: User = Depends(require_staff)) -> Response:
     """Download a ZIP containing the SQLite database snapshot."""
     fname, zip_bytes = gdrive_service.build_backup_zip_bytes()
     return Response(
@@ -468,12 +474,12 @@ class GDriveClientRequest(BaseModel):
 
 
 @router.get("/backup/gdrive")
-async def gdrive_status(user: User = Depends(get_current_user)) -> dict:
+async def gdrive_status(user: User = Depends(require_staff)) -> dict:
     return gdrive_service.status_summary()
 
 
 @router.post("/backup/gdrive/client")
-async def gdrive_save_client(payload: GDriveClientRequest, user: User = Depends(get_current_user)) -> dict:
+async def gdrive_save_client(payload: GDriveClientRequest, user: User = Depends(require_staff)) -> dict:
     gdrive_service.save_state({
         "client_id": payload.client_id.strip(),
         "client_secret": payload.client_secret.strip(),
@@ -483,7 +489,7 @@ async def gdrive_save_client(payload: GDriveClientRequest, user: User = Depends(
 
 
 @router.post("/backup/gdrive/connect")
-async def gdrive_connect(user: User = Depends(get_current_user)) -> dict:
+async def gdrive_connect(user: User = Depends(require_staff)) -> dict:
     try:
         return gdrive_service.start_device_flow()
     except (ValueError, RuntimeError) as exc:
@@ -491,7 +497,7 @@ async def gdrive_connect(user: User = Depends(get_current_user)) -> dict:
 
 
 @router.post("/backup/gdrive/poll")
-async def gdrive_poll(user: User = Depends(get_current_user)) -> dict:
+async def gdrive_poll(user: User = Depends(require_staff)) -> dict:
     try:
         return gdrive_service.poll_device_token()
     except (ValueError, RuntimeError) as exc:
@@ -499,7 +505,7 @@ async def gdrive_poll(user: User = Depends(get_current_user)) -> dict:
 
 
 @router.post("/backup/gdrive/upload")
-async def gdrive_upload(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def gdrive_upload(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     cafe = str(await audit_service.get_setting(db, "cafe_name", settings.cafe_name) or settings.cafe_name)
     try:
         return gdrive_service.upload_backup(cafe)
@@ -508,12 +514,12 @@ async def gdrive_upload(user: User = Depends(get_current_user), db: AsyncSession
 
 
 @router.post("/backup/gdrive/disconnect")
-async def gdrive_disconnect(user: User = Depends(get_current_user)) -> dict:
+async def gdrive_disconnect(user: User = Depends(require_staff)) -> dict:
     return gdrive_service.disconnect()
 
 
 @router.get("/network/info")
-async def network_info(user: User = Depends(get_current_user)) -> dict:
+async def network_info(user: User = Depends(require_staff)) -> dict:
     """Return local LAN IP & mobile-friendly URLs so owner/kasir can open on HP via QR."""
     ips: list[str] = []
     try:

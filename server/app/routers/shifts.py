@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import SERVER_DIR, settings
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..errors import AppError
 from ..models import Shift, User
 from ..schemas import ShiftCloseRequest, ShiftOpenRequest
@@ -22,7 +22,7 @@ templates = Jinja2Templates(directory=str(SERVER_DIR / "app" / "templates"))
 @router.post("", status_code=201)
 async def open_shift(
     payload: ShiftOpenRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Start a cashier shift with `kas_awal` money in the drawer."""
@@ -31,7 +31,7 @@ async def open_shift(
 
 @router.get("/active")
 async def active_shift(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """The open shift + its live kas_seharusnya, or shift: null when none is open."""
@@ -46,7 +46,7 @@ async def active_shift(
 async def close_shift(
     shift_id: int,
     payload: ShiftCloseRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Close the shift with the counted cash; a non-zero selisih needs a catatan."""
@@ -58,7 +58,7 @@ async def close_shift(
 @router.get("")
 async def list_shifts(
     limit: int = Query(default=20, ge=1, le=100),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Shift history with each shift's omzet / pengeluaran / selisih."""
@@ -68,7 +68,7 @@ async def list_shifts(
 @router.get("/{shift_id}/laporan")
 async def shift_report(
     shift_id: int,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Full tutup kas report incl. the WhatsApp-ready text."""

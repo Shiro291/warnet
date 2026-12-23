@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..errors import AppError
 from ..formatting import display_settings
 from ..models import PC, Transaction, User, utcnow
@@ -34,7 +34,7 @@ log = logging.getLogger("warnet.pcs")
 @router.get("")
 async def list_pcs(
     include_hidden: bool = False,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Everything the dashboard grid needs in one call (also used when the WebSocket is down)."""
@@ -58,7 +58,7 @@ class BulkPCCreateRequest(PCCreateRequest):
 @router.post("/bulk", status_code=status.HTTP_201_CREATED)
 async def bulk_create_pcs(
     payload: BulkPCCreateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create N PlayStation/TV seats in one click (e.g., PS 01 .. PS 10)."""
@@ -92,7 +92,7 @@ async def bulk_create_pcs(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_pc(
     payload: PCCreateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create a PlayStation/TV seat by hand (Setup tab). No agent ever connects to these —
@@ -131,7 +131,7 @@ async def create_pc(
 
 
 @router.get("/{pc_id}")
-async def get_pc(pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def get_pc(pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     pc = await pc_service.load_pc(db, pc_id)
     return {"pc": pc_to_dict(pc)}
 
@@ -140,7 +140,7 @@ async def get_pc(pc_id: int, user: User = Depends(get_current_user), db: AsyncSe
 async def update_pc(
     pc_id: int,
     payload: PCUpdateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     pc = await pc_service.load_pc(db, pc_id)
@@ -185,7 +185,7 @@ async def update_pc(
 
 @router.delete("/{pc_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_pc(
-    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> Response:
     """Only PCs without history can be deleted; use PATCH is_hidden=true to retire one."""
     pc = await pc_service.load_pc(db, pc_id)
@@ -204,7 +204,7 @@ async def delete_pc(
 @router.post("/{pc_id}/tv-token")
 async def issue_tv_token(
     pc_id: int,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Issue (or replace) the token of a TV kiosk page. Regenerating invalidates
@@ -223,7 +223,7 @@ async def issue_tv_token(
 async def control_plug(
     pc_id: int,
     payload: PlugActionRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Manually switch the unit's smart plug (also the "does it work?" test)."""
@@ -241,7 +241,7 @@ async def control_plug(
 async def pc_events(
     pc_id: int,
     limit: int = Query(default=30, ge=1, le=200),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     await pc_service.load_pc(db, pc_id)  # 404 when unknown
@@ -256,7 +256,7 @@ async def pc_events(
 
 @router.post("/{pc_id}/wake")
 async def wake_pc(
-    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     """Send a Wake-on-LAN magic packet to the unit's MAC address."""
     pc = await pc_service.load_pc(db, pc_id)
@@ -271,7 +271,7 @@ async def wake_pc(
 
 @router.post("/{pc_id}/clear-cleaning")
 async def clear_cleaning(
-    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     """Mark a unit as clean / ready again."""
     pc = await pc_service.load_pc(db, pc_id)
@@ -285,7 +285,7 @@ async def clear_cleaning(
 async def start_session(
     pc_id: int,
     payload: SessionStartRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await session_service.start_session(
@@ -313,7 +313,7 @@ async def start_session(
 
 @router.post("/{pc_id}/lock")
 async def lock_pc(
-    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     """Force lock now: ends the active session (if any) and locks the agent."""
     return await session_service.force_lock(db, pc_id, user)
@@ -323,7 +323,7 @@ async def lock_pc(
 async def shutdown_pc(
     pc_id: int,
     payload: ShutdownRequest | None = None,  # body optional: a bare POST shuts the PC down now
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     payload = payload or ShutdownRequest()
@@ -332,7 +332,7 @@ async def shutdown_pc(
 
 @router.post("/{pc_id}/ping")
 async def ping_pc(
-    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     pc = await pc_service.load_pc(db, pc_id)
     started = time.monotonic()
@@ -347,7 +347,7 @@ async def ping_pc(
 
 @router.get("/{pc_id}/screen")
 async def remote_screen(
-    pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> Response:
     """Ask the agent for one live frame (the dashboard polls this every 5 s)."""
     pc = await pc_service.load_pc(db, pc_id)

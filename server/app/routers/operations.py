@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..errors import AppError
 from ..models import (
     Accessory,
@@ -60,7 +60,7 @@ class SetPinRequest(BaseModel):
 
 @router.post("/auth/pin")
 async def set_my_pin(
-    payload: SetPinRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    payload: SetPinRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     user.pin_hash = hash_password(payload.pin)
     await db.commit()
@@ -82,13 +82,13 @@ class MemberTopup(BaseModel):
 
 
 @router.get("/members")
-async def list_members(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_members(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(Member).order_by(Member.nama))).all()
     return {"members": [_row_dict(r) for r in rows]}
 
 
 @router.post("/members", status_code=status.HTTP_201_CREATED)
-async def create_member(payload: MemberCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_member(payload: MemberCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     m = Member(
         kode=f"MBR-{secrets.token_hex(3).upper()}",
         nama=payload.nama.strip(),
@@ -104,7 +104,7 @@ async def create_member(payload: MemberCreate, user: User = Depends(get_current_
 
 @router.post("/members/{member_id}/topup")
 async def topup_member(
-    member_id: int, payload: MemberTopup, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    member_id: int, payload: MemberTopup, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     m = await db.get(Member, member_id)
     if m is None:
@@ -120,7 +120,7 @@ async def topup_member(
 
 
 @router.get("/members/{member_id}/mutasi")
-async def member_mutasi(member_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def member_mutasi(member_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(MemberMutasi).where(MemberMutasi.member_id == member_id).order_by(MemberMutasi.created_at.desc()).limit(100))).all()
     return {"mutasi": [_row_dict(r) for r in rows]}
 
@@ -137,13 +137,13 @@ class VoucherCreate(BaseModel):
 
 
 @router.get("/vouchers")
-async def list_vouchers(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_vouchers(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(Voucher).order_by(Voucher.id.desc()))).all()
     return {"vouchers": [_row_dict(r) for r in rows]}
 
 
 @router.post("/vouchers", status_code=status.HTTP_201_CREATED)
-async def create_voucher(payload: VoucherCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_voucher(payload: VoucherCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     v = Voucher(
         kode=payload.kode.strip().upper(),
         nama=payload.nama.strip(),
@@ -159,7 +159,7 @@ async def create_voucher(payload: VoucherCreate, user: User = Depends(get_curren
 
 
 @router.delete("/vouchers/{voucher_id}", status_code=204)
-async def delete_voucher(voucher_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> None:
+async def delete_voucher(voucher_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> None:
     v = await db.get(Voucher, voucher_id)
     if v:
         await db.delete(v)
@@ -174,13 +174,13 @@ class AccessoryCreate(BaseModel):
 
 
 @router.get("/accessories")
-async def list_accessories(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_accessories(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(Accessory).where(Accessory.is_active.is_(True)).order_by(Accessory.nama))).all()
     return {"accessories": [_row_dict(r) for r in rows]}
 
 
 @router.post("/accessories", status_code=201)
-async def create_accessory(payload: AccessoryCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_accessory(payload: AccessoryCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     a = Accessory(nama=payload.nama.strip(), harga=payload.harga, stok=payload.stok)
     db.add(a)
     await db.commit()
@@ -200,13 +200,13 @@ class BookingCreate(BaseModel):
 
 
 @router.get("/bookings")
-async def list_bookings(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_bookings(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(Booking).order_by(Booking.start_at.desc()).limit(100))).all()
     return {"bookings": [_row_dict(r) for r in rows]}
 
 
 @router.post("/bookings", status_code=201)
-async def create_booking(payload: BookingCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_booking(payload: BookingCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     b = Booking(
         kode=f"BK-{secrets.token_hex(3).upper()}",
         pc_id=payload.pc_id,
@@ -226,7 +226,7 @@ async def create_booking(payload: BookingCreate, user: User = Depends(get_curren
 
 @router.post("/bookings/{booking_id}/status")
 async def update_booking_status(
-    booking_id: int, status_val: str = Query(..., alias="status"), user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    booking_id: int, status_val: str = Query(..., alias="status"), user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     b = await db.get(Booking, booking_id)
     if b is None:
@@ -243,13 +243,13 @@ class QueueCreate(BaseModel):
 
 
 @router.get("/queue")
-async def list_queue(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_queue(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(LoungeQueue).where(LoungeQueue.status.in_(["antre", "ditahan"])).order_by(LoungeQueue.created_at))).all()
     return {"queue": [_row_dict(r) for r in rows]}
 
 
 @router.post("/queue", status_code=201)
-async def add_queue(payload: QueueCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def add_queue(payload: QueueCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     q = LoungeQueue(customer_name=payload.customer_name.strip(), customer_hp=payload.customer_hp, device_type=payload.device_type)
     db.add(q)
     await db.commit()
@@ -257,7 +257,7 @@ async def add_queue(payload: QueueCreate, user: User = Depends(get_current_user)
 
 
 @router.post("/queue/{queue_id}/hold")
-async def hold_queue(queue_id: int, pc_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def hold_queue(queue_id: int, pc_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     q = await db.get(LoungeQueue, queue_id)
     if q is None:
         raise AppError(404, "not_found", "Antrean tidak ditemukan.")
@@ -269,7 +269,7 @@ async def hold_queue(queue_id: int, pc_id: int, user: User = Depends(get_current
 
 
 @router.post("/queue/{queue_id}/done")
-async def done_queue(queue_id: int, status_val: str = "masuk", user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def done_queue(queue_id: int, status_val: str = "masuk", user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     q = await db.get(LoungeQueue, queue_id)
     if q is None:
         raise AppError(404, "not_found", "Antrean tidak ditemukan.")
@@ -305,14 +305,14 @@ class PlayboxRentRequest(BaseModel):
 
 
 @router.get("/playbox")
-async def list_playbox(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_playbox(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     units = (await db.scalars(select(PlayboxUnit).order_by(PlayboxUnit.kode))).all()
     rentals = (await db.scalars(select(PlayboxRental).order_by(PlayboxRental.started_at.desc()).limit(100))).all()
     return {"units": [_row_dict(u) for u in units], "rentals": [_row_dict(r) for r in rentals]}
 
 
 @router.post("/playbox/units", status_code=201)
-async def create_playbox_unit(payload: PlayboxUnitCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_playbox_unit(payload: PlayboxUnitCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     u = PlayboxUnit(**payload.model_dump())
     db.add(u)
     await db.commit()
@@ -320,7 +320,7 @@ async def create_playbox_unit(payload: PlayboxUnitCreate, user: User = Depends(g
 
 
 @router.post("/playbox/rentals", status_code=201)
-async def rent_playbox(payload: PlayboxRentRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def rent_playbox(payload: PlayboxRentRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     unit = await db.get(PlayboxUnit, payload.playbox_id)
     if unit is None or unit.status != "tersedia":
         raise AppError(409, "playbox_unavailable", "Unit Playbox tidak tersedia.")
@@ -350,7 +350,7 @@ async def rent_playbox(payload: PlayboxRentRequest, user: User = Depends(get_cur
 
 @router.post("/playbox/rentals/{rental_id}/return")
 async def return_playbox(
-    rental_id: int, denda: int = 0, catatan: str | None = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    rental_id: int, denda: int = 0, catatan: str | None = None, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     r = await db.get(PlayboxRental, rental_id)
     if r is None or r.status != "berjalan":
@@ -390,13 +390,13 @@ class MatchUpdate(BaseModel):
 
 
 @router.get("/tournaments")
-async def list_tournaments(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_tournaments(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(Tournament).order_by(Tournament.id.desc()))).all()
     return {"tournaments": [_row_dict(r) for r in rows]}
 
 
 @router.post("/tournaments", status_code=201)
-async def create_tournament(payload: TournamentCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_tournament(payload: TournamentCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     slug = f"{payload.nama.lower().replace(' ', '-')[:32]}-{secrets.token_hex(2)}"
     t = Tournament(slug=slug, **payload.model_dump())
     db.add(t)
@@ -405,7 +405,7 @@ async def create_tournament(payload: TournamentCreate, user: User = Depends(get_
 
 
 @router.get("/tournaments/{t_id}")
-async def get_tournament(t_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def get_tournament(t_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     t = await db.get(Tournament, t_id)
     if t is None:
         raise AppError(404, "not_found", "Turnamen tidak ditemukan.")
@@ -415,7 +415,7 @@ async def get_tournament(t_id: int, user: User = Depends(get_current_user), db: 
 
 
 @router.post("/tournaments/{t_id}/participants", status_code=201)
-async def add_participant(t_id: int, payload: ParticipantCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def add_participant(t_id: int, payload: ParticipantCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     p = TournamentParticipant(tournament_id=t_id, nama=payload.nama.strip(), hp=payload.hp, paid=payload.paid)
     db.add(p)
     await db.commit()
@@ -423,7 +423,7 @@ async def add_participant(t_id: int, payload: ParticipantCreate, user: User = De
 
 
 @router.post("/tournaments/{t_id}/generate-bracket")
-async def generate_bracket(t_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def generate_bracket(t_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     t = await db.get(Tournament, t_id)
     if t is None:
         raise AppError(404, "not_found", "Turnamen tidak ditemukan.")
@@ -449,7 +449,7 @@ async def generate_bracket(t_id: int, user: User = Depends(get_current_user), db
 
 
 @router.post("/tournaments/matches/{match_id}")
-async def update_match(match_id: int, payload: MatchUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def update_match(match_id: int, payload: MatchUpdate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     m = await db.get(TournamentMatch, match_id)
     if m is None:
         raise AppError(404, "not_found", "Match tidak ditemukan.")
@@ -491,7 +491,7 @@ class PayrollCreate(BaseModel):
 
 
 @router.get("/employees")
-async def list_employees(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_employees(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     emps = (await db.scalars(select(Employee).where(Employee.is_active.is_(True)).order_by(Employee.nama))).all()
     att = (await db.scalars(select(Attendance).order_by(Attendance.clock_in.desc()).limit(50))).all()
     kasbons = (await db.scalars(select(Kasbon).order_by(Kasbon.created_at.desc()).limit(50))).all()
@@ -505,7 +505,7 @@ async def list_employees(user: User = Depends(get_current_user), db: AsyncSessio
 
 
 @router.post("/employees", status_code=201)
-async def create_employee(payload: EmployeeCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_employee(payload: EmployeeCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     e = Employee(**payload.model_dump())
     db.add(e)
     await db.commit()
@@ -513,7 +513,7 @@ async def create_employee(payload: EmployeeCreate, user: User = Depends(get_curr
 
 
 @router.post("/employees/absen")
-async def clock_in_out(payload: AttendanceRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def clock_in_out(payload: AttendanceRequest, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     e = await db.get(Employee, payload.employee_id)
     if e is None or e.pin_code != payload.pin_code:
         raise AppError(403, "invalid_pin", "PIN karyawan salah.")
@@ -530,7 +530,7 @@ async def clock_in_out(payload: AttendanceRequest, user: User = Depends(get_curr
 
 
 @router.post("/employees/kasbon", status_code=201)
-async def create_kasbon(payload: KasbonCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_kasbon(payload: KasbonCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     k = Kasbon(
         employee_id=payload.employee_id, jumlah=payload.jumlah, sisa=payload.jumlah,
         cicilan_per_bulan=payload.cicilan_per_bulan or payload.jumlah, keterangan=payload.keterangan,
@@ -541,7 +541,7 @@ async def create_kasbon(payload: KasbonCreate, user: User = Depends(get_current_
 
 
 @router.post("/employees/payroll", status_code=201)
-async def run_payroll(payload: PayrollCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def run_payroll(payload: PayrollCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     e = await db.get(Employee, payload.employee_id)
     if e is None:
         raise AppError(404, "not_found", "Karyawan tidak ditemukan.")
@@ -587,7 +587,7 @@ class PartnerCreate(BaseModel):
 
 
 @router.get("/assets")
-async def list_assets(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_assets(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     assets = (await db.scalars(select(Asset).order_by(Asset.id.desc()))).all()
     maint = (await db.scalars(select(MaintenanceLog).order_by(MaintenanceLog.created_at.desc()).limit(50))).all()
     partners = (await db.scalars(select(Partner).order_by(Partner.id))).all()
@@ -599,7 +599,7 @@ async def list_assets(user: User = Depends(get_current_user), db: AsyncSession =
 
 
 @router.post("/assets", status_code=201)
-async def create_asset(payload: AssetCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_asset(payload: AssetCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     a = Asset(**payload.model_dump())
     db.add(a)
     await db.commit()
@@ -607,7 +607,7 @@ async def create_asset(payload: AssetCreate, user: User = Depends(get_current_us
 
 
 @router.post("/maintenance", status_code=201)
-async def create_maintenance(payload: MaintenanceCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_maintenance(payload: MaintenanceCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     m = MaintenanceLog(**payload.model_dump(), created_by=user.username)
     db.add(m)
     await db.commit()
@@ -615,7 +615,7 @@ async def create_maintenance(payload: MaintenanceCreate, user: User = Depends(ge
 
 
 @router.post("/maintenance/{m_id}/resolve")
-async def resolve_maintenance(m_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def resolve_maintenance(m_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     m = await db.get(MaintenanceLog, m_id)
     if m is None:
         raise AppError(404, "not_found", "Log maintenance tidak ditemukan.")
@@ -626,7 +626,7 @@ async def resolve_maintenance(m_id: int, user: User = Depends(get_current_user),
 
 
 @router.post("/partners", status_code=201)
-async def create_partner(payload: PartnerCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_partner(payload: PartnerCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     p = Partner(**payload.model_dump())
     db.add(p)
     await db.commit()
@@ -648,13 +648,13 @@ class AdSlideCreate(BaseModel):
 
 
 @router.get("/games")
-async def list_games(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_games(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(PCGame).order_by(PCGame.nama))).all()
     return {"games": [_row_dict(r) for r in rows]}
 
 
 @router.post("/games", status_code=201)
-async def create_game(payload: GameCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_game(payload: GameCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     g = PCGame(**payload.model_dump())
     db.add(g)
     await db.commit()
@@ -662,13 +662,13 @@ async def create_game(payload: GameCreate, user: User = Depends(get_current_user
 
 
 @router.get("/ads")
-async def list_ads(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def list_ads(user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     rows = (await db.scalars(select(TVAdSlide).order_by(TVAdSlide.sort_order, TVAdSlide.id))).all()
     return {"ads": [_row_dict(r) for r in rows]}
 
 
 @router.post("/ads", status_code=201)
-async def create_ad(payload: AdSlideCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def create_ad(payload: AdSlideCreate, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> dict:
     ad = TVAdSlide(
         title=payload.title.strip(),
         image_url=payload.image_url.strip(),
@@ -682,7 +682,7 @@ async def create_ad(payload: AdSlideCreate, user: User = Depends(get_current_use
 
 
 @router.delete("/ads/{ad_id}", status_code=204)
-async def delete_ad(ad_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> None:
+async def delete_ad(ad_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)) -> None:
     ad = await db.get(TVAdSlide, ad_id)
     if ad:
         await db.delete(ad)

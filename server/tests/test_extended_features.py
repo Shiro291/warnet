@@ -135,6 +135,7 @@ def test_self_order_and_qris_notif_manual_vs_auto(client: TestClient, headers: d
     tok = client.post(f"/api/pcs/{pc['id']}/tv-token", headers=hdr).json()["tv_token"]
 
     # Create self-order with qris_unik
+    assert client.get(f"/api/public/main/{tok}").status_code == 200
     o1 = client.post("/api/public/self-order", json={"tv_token": tok, "order_type": "session", "tier_id": 1, "minutes": 60, "pay_method": "qris_unik"}).json()["order"]
     assert o1["status"] == "pending" and 100 <= o1["unique_code"] <= 999
     amt1 = o1["total_amount"]
@@ -172,6 +173,33 @@ def test_self_order_and_qris_notif_manual_vs_auto(client: TestClient, headers: d
     o3 = client.post("/api/public/self-order", json={"tv_token": tok, "order_type": "extend", "tier_id": 1, "minutes": 30, "pay_method": "tunai"}).json()["order"]
     rej = client.post(f"/api/self-orders/{o3['id']}/reject", headers=hdr).json()["order"]
     assert rej["status"] == "rejected"
+
+
+def test_dynamic_qris_emvco_and_branding(client: TestClient, headers: dict[str, str]) -> None:
+    from app.services.qris_dynamic import DEFAULT_QRIS_STATIC, build_dynamic_qris, crc16_ccitt
+
+    # Static payload CRC matches exact decoded standee QRIS
+    assert crc16_ccitt(DEFAULT_QRIS_STATIC[:-4]) == DEFAULT_QRIS_STATIC[-4:]
+    # Dynamic payload flips 010211 -> 010212, inserts tag 54 with exact amount, valid CRC
+    dyn = build_dynamic_qris(DEFAULT_QRIS_STATIC, 15123)
+    assert "010212" in dyn
+    assert "540515123" in dyn
+    assert crc16_ccitt(dyn[:-4]) == dyn[-4:]
+
+    # Public QRIS endpoints & static branding assets
+    qp = client.get("/api/public/qris-payload?amount=15123")
+    assert qp.status_code == 200
+    assert qp.json()["is_dynamic"] is True
+    assert qp.json()["merchant_name"] == "PREMIUM GAMING - GAME"
+    assert qp.json()["nmid"] == "ID1026670759228"
+    assert "540515123" in qp.json()["payload"]
+
+    qsvg = client.get("/api/public/qris-svg?amount=15123")
+    assert qsvg.status_code == 200 and "svg" in qsvg.text
+
+    assert client.get("/static/qris.jpg").status_code == 200
+    assert client.get("/static/logo.png").status_code == 200
+    assert client.get("/favicon.ico").status_code == 200
 
 
 def test_google_drive_oauth_device_flow_and_upload(client: TestClient, headers: dict[str, str], monkeypatch) -> None:

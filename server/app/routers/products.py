@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..deps import get_current_user, require_admin
+from ..deps import require_admin, require_staff
 from ..models import User
 from ..schemas import PosSaleRequest, ProductCreateRequest, ProductUpdateRequest
 from ..serializers import product_to_dict
@@ -18,7 +18,7 @@ router = APIRouter(tags=["pos"])
 @router.get("/products")
 async def list_products(
     active_only: bool = True,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """The cashier menu (active items only); admins pass active_only=false to see all."""
@@ -66,7 +66,7 @@ async def deactivate_product(
 @router.post("/pos/sale", status_code=201)
 async def pos_sale(
     payload: PosSaleRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Sell items at the counter (paid now); tracked stock is guarded and decremented."""
@@ -80,7 +80,7 @@ async def pos_sale(
 @router.get("/pos/sales")
 async def recent_sales(
     limit: int = Query(default=10, ge=1, le=50),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """The newest counter sales with their item lines (for the Kasir tab)."""

@@ -44,7 +44,10 @@ class Settings(BaseSettings):
     # --- admin account / auth ---------------------------------------------
     admin_username: str = "admin"
     admin_password: str | None = None
-    """Password of the admin account created on first start. None = generate a random one."""
+    """Password of the admin/owner account created on first start. None = generate a random one."""
+    dev_username: str = "developer"
+    dev_password: str | None = None
+    """Password of the master developer account created on first start. None = generate a random one."""
     jwt_secret: str | None = None
     """Token signing key. None = load/create data/secret.key."""
     access_token_minutes: int = Field(default=720, ge=1, le=24 * 60 * 30)
@@ -80,12 +83,12 @@ class Settings(BaseSettings):
     """Computed prices are rounded to the nearest multiple of this unit (1 = no rounding)."""
     timezone: str = "Asia/Jakarta"
     """Time zone used for daily reports and receipts."""
-    cafe_name: str = "WARNET"
+    cafe_name: str = "Premium Gaming"
     cafe_address: str = ""
     cafe_phone: str = ""
     currency_symbol: str = "Rp"
     currency_thousands_sep: str = "."
-    receipt_footer: str = "Thank you for using our service."
+    receipt_footer: str = "Terima kasih telah bermain di Premium Gaming!"
 
     @field_validator("timezone")
     @classmethod

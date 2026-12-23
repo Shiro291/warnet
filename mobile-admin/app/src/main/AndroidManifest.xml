@@ -4,7 +4,8 @@
 
     <application
         android:allowBackup="false"
-        android:label="Warnet Owner"
+        android:icon="@drawable/ic_logo"
+        android:label="Premium Gaming Owner"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -20,7 +21,7 @@
 
         <service
             android:name=".QrisNotifListener"
-            android:label="Warnet QRIS Listener"
+            android:label="Premium Gaming QRIS Listener"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>

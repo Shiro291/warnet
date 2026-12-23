@@ -31,7 +31,9 @@
   <div id="toolbar"><button type="button" onclick="window.print()">Print receipt</button></div>
 
   <div class="center">
+    <img src="/static/logo.png" alt="Premium Gaming" style="width:48px;height:48px;border-radius:50%;margin-bottom:4px">
     <h1>{{ cafe_name }}</h1>
+    <div class="muted" style="letter-spacing:1px">PS RENTAL</div>
     {% if cafe_address %}<div class="muted">{{ cafe_address }}</div>{% endif %}
     {% if cafe_phone %}<div class="muted">{{ cafe_phone }}</div>{% endif %}
     <div>OFFICIAL RECEIPT</div>
@@ -53,7 +55,9 @@
   <div class="rule"></div>
 
   <div class="row big"><span>TOTAL</span><span>{{ amount }}</span></div>
-  <div class="row"><span>Payment</span><span>Cash</span></div>
+  <div class="row"><span>Payment</span><span>{{ pay_label }}</span></div>
+  <div class="rule"></div>
+  <div class="center muted">QRIS: PREMIUM GAMING - GAME<br>NMID: ID1026670759228</div>
   <div class="rule"></div>
 
   <div class="center muted">{{ footer }}</div>

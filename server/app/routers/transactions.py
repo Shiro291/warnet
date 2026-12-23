@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import SERVER_DIR, settings
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_staff
 from ..errors import AppError
 from ..formatting import format_money
 from ..models import Transaction, User
@@ -91,7 +91,7 @@ async def list_transactions(
     kind: str | None = None,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     clauses = _filters(date, from_date, to_date, pc_id, kind)
@@ -162,7 +162,7 @@ async def export_csv(
 
 @router.get("/{tx_id}")
 async def get_transaction(
-    tx_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    tx_id: int, user: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> dict:
     tx = await db.get(Transaction, tx_id)
     if tx is None:
@@ -202,6 +202,8 @@ async def receipt(
             "duration": duration_label(tx.duration_minutes),
             "price_per_hour": format_money(tx.price_per_hour),
             "amount": format_money(tx.amount_paid),
+            "pay_method": (tx.pay_method or "tunai").upper(),
+            "pay_label": {"tunai": "Tunai (Cash)", "qris": "QRIS — PREMIUM GAMING - GAME (NMID ID1026670759228)", "transfer": "Transfer", "saldo": "Saldo Member"}.get((tx.pay_method or "tunai").lower(), (tx.pay_method or "tunai").upper()),
             "cashier": tx.cashier or "-",
             "footer": settings.receipt_footer,
             "auto_print": bool(auto),

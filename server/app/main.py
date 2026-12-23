@@ -138,6 +138,11 @@ def create_app() -> FastAPI:
         """The TV-side kiosk page (pairing when opened at /tv, running at /tv/{token})."""
         return FileResponse(STATIC_DIR / "tv.html", media_type="text/html")
 
+    @app.get("/member", include_in_schema=False)
+    async def member_portal_page() -> FileResponse:
+        """Unified login/dashboard entry (auto-routes members to Member Portal)."""
+        return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+
     @app.get("/billboard", include_in_schema=False)
     @app.get("/booking", include_in_schema=False)
     @app.get("/main/{tv_token}", include_in_schema=False)
@@ -147,8 +152,11 @@ def create_app() -> FastAPI:
         return FileResponse(STATIC_DIR / "public.html", media_type="text/html")
 
     @app.get("/favicon.ico", include_in_schema=False)
-    async def favicon() -> HTMLResponse:
-        return HTMLResponse(status_code=404)
+    async def favicon() -> FileResponse:
+        fav = STATIC_DIR / "favicon.png"
+        if fav.exists():
+            return FileResponse(fav, media_type="image/png")
+        return FileResponse(STATIC_DIR / "logo.jpg", media_type="image/jpeg")
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

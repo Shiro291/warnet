@@ -83,6 +83,13 @@ async def init_db() -> str | None:
                     sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
 
             _ensure("users", "pin_hash", "VARCHAR(255)")
+            _ensure("users", "whatsapp", "VARCHAR(32)")
+            _ensure("users", "owner_id", "INTEGER")
+            _ensure("users", "branch_id", "INTEGER")
+            _ensure("users", "member_id", "INTEGER")
+            _ensure("users", "brand_name", "VARCHAR(128)")
+            _ensure("users", "brand_logo_url", "TEXT")
+            _ensure("pcs", "branch_id", "INTEGER")
             _ensure("pcs", "device_type", "VARCHAR(8) NOT NULL DEFAULT 'pc'")
             _ensure("pcs", "tv_token", "VARCHAR(64)")
             _ensure("pcs", "plug_url", "VARCHAR(255)")
@@ -131,6 +138,39 @@ async def init_db() -> str | None:
         if (await db.scalars(select(Pricing).limit(1))).first() is None:
             for order, (name, price) in enumerate(DEFAULT_TIERS):
                 db.add(Pricing(tier_name=name, price_per_hour=price, sort_order=order))
+
+        # Seed master developer account if missing (separate from admin/owner)
+        dev = (
+            await db.scalars(select(User).where(User.username == settings.dev_username).limit(1))
+        ).first()
+        if dev is None:
+            dev_pw = settings.dev_password
+            if dev_pw is None:
+                dev_pw = secrets.token_urlsafe(16)
+                dev_pw_file = settings.data_dir / "initial-dev-password.txt"
+                try:
+                    settings.data_dir.mkdir(parents=True, exist_ok=True)
+                    dev_pw_file.write_text(
+                        f"Developer account '{settings.dev_username}' created on first start.\n"
+                        f"Password: {dev_pw}\n"
+                        "This file deletes itself after the first developer sign-in.\n",
+                        encoding="utf-8",
+                    )
+                except OSError:
+                    pass
+            db.add(
+                User(
+                    username=settings.dev_username,
+                    password_hash=hash_password(dev_pw),
+                    full_name="Developer",
+                    role="developer",
+                )
+            )
+
+        # Ensure default branch exists
+        from .models import Branch
+        if (await db.scalars(select(Branch).limit(1))).first() is None:
+            db.add(Branch(kode="PUSAT", nama="Cabang Pusat", is_active=True))
 
         admin = (
             await db.scalars(select(User).where(User.username == settings.admin_username).limit(1))
