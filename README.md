@@ -528,3 +528,93 @@ screen and the Windows-specific agent code, and then re-verifying everything
 on Windows — a multi-week project for a system that does the same thing. Rust
 is worth it only once a server PC without Python is really needed; until then
 the launcher is the compiled entry point.
+
+
+---
+
+## Panduan Lengkap Integrasi (Gratis & Aman)
+
+### A. Unduh APK Android (Owner App & TV Agent Kiosk)
+
+Setiap push ke `mobile-admin/` atau `tv-agent/` otomatis membangun APK dan mempublikasikannya ke **GitHub Releases** (`v1.5.0`):
+- **Owner/Kasir App**: `PremiumGaming-Owner-v1.5.0.apk` (default mengarah ke `https://premiumgaming.vercel.app/login`, dukung auto-baca notif QRIS kode unik + upload foto F&B).
+- **TV Agent Kiosk & Lock Screen**: `PremiumGaming-TvAgent-v1.5.0.apk` (default mengarah ke `https://premiumgaming.vercel.app/tv`, mengunci layar QR saat waktu habis, memblokir tombol remote HOME/BACK/MENU/SETTINGS/HDMI, dan menarik layar lock kembali bila keluar aplikasi).
+
+> Buka tab **Releases** di GitHub repo `Shiro291/warnet`, atau jalankan manual lewat tab **Actions → Build & Release Android APKs → Run workflow**.
+
+#### Cara Aktifkan Kunci Remote Penuh di Android TV
+1. Install `PremiumGaming-TvAgent-v1.5.0.apk` di Android TV / Google TV.
+2. Buka aplikasi **Premium Gaming TV** dan izinkan **Draw over other apps (Overlay)**.
+3. Masuk **Settings TV → Accessibility → Premium Gaming TV Kunci Remote → ON**.
+   - Saat waktu habis, layar otomatis terkunci kembali ke layar **Scan QR to Play**, tombol HOME/BACK/MENU/HDMI diblokir, dan kalau ada yang mencoba keluar ke app lain langsung ditarik balik ke layar lock.
+4. *(Opsional, paling kuat)* Jadikan **Device Owner** lewat ADB agar LockTask tidak bisa ditutup sama sekali:
+   ```bash
+   adb shell dpm set-device-owner id.warnet.tvagent/.AdminReceiver
+   ```
+5. *(Opsional)* Jadikan **Premium Gaming TV** sebagai **Home/Launcher default** supaya TV langsung masuk ke layar QR saat baru dinyalakan.
+
+---
+
+### B. WhatsApp Otomatis (Fonnte) - Struk, Welcome Member & 2FA OTP
+
+1. Daftar di [https://fonnte.com](https://fonnte.com) (ada paket gratis / murah untuk kirim teks + link).
+2. Hubungkan nomor WhatsApp rental di menu **Device → Scan QR** dari WA HP rental.
+3. Salin **Token** dari menu **Device**.
+4. Masuk dashboard sebagai **Owner** → tab **Owner → WhatsApp Fonnte**:
+   - Centang **Aktifkan Pengiriman Otomatis WA (Fonnte)**.
+   - Tempel **Fonnte API Token** → klik **Simpan Konfigurasi**.
+   - Uji dengan **Tes Kirim Pesan WhatsApp**.
+5. Setelah aktif:
+   - Member baru otomatis menerima pesan welcome + kode member.
+   - Transaksi bisa mengirim link download struk digital (`/invoice/<token>`).
+   - User bisa mengaktifkan **2FA OTP via WhatsApp** di tombol **Akun**.
+
+---
+
+### C. Email Gratis (Brevo atau Resend) - OTP 2FA & Struk Invoice HTML
+
+Template email siap pakai sudah tersedia di:
+- `docs/email-templates/invoice.html` (struk / invoice + tombol unduh digital)
+- `docs/email-templates/otp.html` (kode OTP 6 digit berlaku 10 menit)
+
+#### Opsi 1 (Rekomendasi, tidak wajib punya domain sendiri): Brevo (300 email/hari gratis)
+1. Daftar gratis di [https://www.brevo.com](https://www.brevo.com).
+2. Verifikasi email pengirim di **Senders, Domains & IPs → Senders → Add a sender** (bisa pakai Gmail biasa).
+3. Buka **SMTP & API → API Keys → Generate a new API key** → salin kuncinya (`xkeysib-...`).
+4. Di dashboard, login **Owner / Developer** → klik tombol **Akun** di header kanan atas → bagian **Integrasi Gmail & Email Gratis**:
+   - **Email Pengirim**: email yang sudah diverifikasi di Brevo.
+   - **Brevo API Key**: tempel `xkeysib-...`.
+   - Klik **Simpan Integrasi**.
+
+#### Opsi 2 (3.000 email/bulan gratis): Resend
+1. Daftar gratis di [https://resend.com](https://resend.com).
+2. Buat API Key (`re_...`).
+3. Di modal **Akun → Integrasi Gmail & Email Gratis**, isi **Resend API Key** dan **Email Pengirim** (mis. `onboarding@resend.dev` untuk tes, atau domain terverifikasi untuk kirim ke semua alamat).
+
+---
+
+### D. Login & Daftar dengan Google (`Continue with Google`)
+
+1. Buka [https://console.cloud.google.com](https://console.cloud.google.com) → buat project baru (gratis).
+2. Masuk **APIs & Services → OAuth consent screen** → pilih **External** → isi nama app `Premium Gaming` & email Anda → Save.
+3. Masuk **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
+   - Application type: **Web application**.
+   - **Authorized JavaScript origins**:
+     - `https://premiumgaming.vercel.app`
+     - *(tambahkan domain custom Anda jika ada)*
+4. Salin **Client ID** (`xxxx.apps.googleusercontent.com`).
+5. Di dashboard, klik **Akun → Integrasi Gmail & Email Gratis** → tempel **Google OAuth Client ID** → klik **Simpan Integrasi**.
+6. Tombol **Continue with Google** otomatis muncul di halaman `/login`. Untuk akun baru via Google, sistem otomatis meminta nomor WhatsApp aktif agar database tetap punya WA + Gmail lengkap.
+
+---
+
+### E. Ganti Password Mandiri & 2FA Authenticator (Semua Role)
+
+Berlaku untuk **Member**, **Kasir**, **Owner**, dan **Developer**:
+1. Login ke dashboard.
+2. Klik tombol **Akun** di header kanan atas (Member: **Akun & Password**).
+3. Di bagian **Ganti Password**, isi **Password Lama** → **Password Baru** → klik **Simpan Password Baru**.
+4. Di bagian **Verifikasi 2 Langkah (2FA)**, pilih salah satu:
+   - **Authenticator App (Paling Aman & 100% Gratis Offline)**: klik **Aktifkan Authenticator (Gratis)** → scan QR dengan **Google Authenticator** atau **Authy** → masukkan 6 digit.
+   - **OTP via WhatsApp (Fonnte)**: butuh token Fonnte aktif.
+   - **OTP via Email (Brevo/Resend)**: butuh API key Brevo/Resend aktif.

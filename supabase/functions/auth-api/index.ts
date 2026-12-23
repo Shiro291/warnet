@@ -183,6 +183,39 @@ async function sendEmail(to: string, subject: string, html: string) {
   return { ok: false, skipped: true, reason: "email_provider_not_configured" };
 }
 
+function renderOtpEmailHtml(cafeName: string, username: string, code: string, purposeLabel: string): string {
+  return `<!doctype html><html lang="id"><body style="margin:0;padding:24px;background:#09090d;font-family:Arial,sans-serif;color:#ededf2;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;margin:0 auto;background:#111117;border:1px solid #242432;border-radius:14px;overflow:hidden;">
+    <tr><td style="padding:20px 24px;border-bottom:1px solid #242432;background:#171721;"><div style="font-size:18px;font-weight:700;color:#0ea5e9;">${cafeName}</div><div style="font-size:12px;color:#9898aa;">Verifikasi Keamanan Akun (2FA)</div></td></tr>
+    <tr><td style="padding:24px;text-align:center;">
+      <div style="font-size:14px;margin-bottom:14px;">Halo <b>${username}</b>, gunakan kode berikut untuk ${purposeLabel}:</div>
+      <div style="display:inline-block;padding:14px 28px;background:#09090d;border:1px solid #0ea5e9;border-radius:10px;font-family:monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#0ea5e9;">${code}</div>
+      <p style="font-size:12.5px;color:#9898aa;margin:18px 0 0;">Berlaku <b>10 menit</b>. Jangan bagikan kode ini kepada siapa pun.</p>
+    </td></tr>
+    <tr><td style="padding:12px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">${cafeName} · ArenaOS</td></tr>
+  </table></body></html>`;
+}
+function renderInvoiceEmailHtml(opts: { cafeName: string; customerName: string; invoiceNo: string; unitName: string; detail: string; payMethod: string; soldAt: string; totalRp: string; invoiceUrl: string }): string {
+  return `<!doctype html><html lang="id"><body style="margin:0;padding:24px;background:#09090d;font-family:Arial,sans-serif;color:#ededf2;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#111117;border:1px solid #242432;border-radius:14px;overflow:hidden;">
+    <tr><td style="padding:20px 24px;border-bottom:1px solid #242432;background:#171721;"><div style="font-size:18px;font-weight:700;color:#0ea5e9;">${opts.cafeName}</div><div style="font-size:12px;color:#9898aa;">Struk Digital / Invoice Resmi</div></td></tr>
+    <tr><td style="padding:22px 24px;">
+      <div style="font-size:14px;margin-bottom:12px;">Halo <b>${opts.customerName}</b>, terima kasih telah bermain di ${opts.cafeName}.</div>
+      <table width="100%" cellspacing="0" cellpadding="6" style="font-size:13px;background:#09090d;border:1px solid #242432;border-radius:10px;margin-bottom:16px;">
+        <tr><td style="color:#9898aa;">No. Struk</td><td align="right" style="font-weight:600;">${opts.invoiceNo}</td></tr>
+        <tr><td style="color:#9898aa;">Unit / Meja</td><td align="right">${opts.unitName}</td></tr>
+        <tr><td style="color:#9898aa;">Detail</td><td align="right">${opts.detail}</td></tr>
+        <tr><td style="color:#9898aa;">Metode Bayar</td><td align="right">${opts.payMethod}</td></tr>
+        <tr><td style="color:#9898aa;">Waktu</td><td align="right">${opts.soldAt}</td></tr>
+        <tr><td style="border-top:1px solid #242432;padding-top:10px;font-weight:700;">Total</td><td align="right" style="border-top:1px solid #242432;padding-top:10px;font-size:18px;font-weight:700;color:#22c55e;">${opts.totalRp}</td></tr>
+      </table>
+      <div style="text-align:center;margin:18px 0 8px;"><a href="${opts.invoiceUrl}" style="display:inline-block;padding:12px 22px;background:#0ea5e9;color:#04121d;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;">Unduh Struk Digital</a></div>
+      <div style="font-size:11px;color:#6e6e82;text-align:center;">Link: <a href="${opts.invoiceUrl}" style="color:#0ea5e9;word-break:break-all;">${opts.invoiceUrl}</a></div>
+    </td></tr>
+    <tr><td style="padding:12px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">${opts.cafeName} · ArenaOS</td></tr>
+  </table></body></html>`;
+}
+
 async function createOtp(userId: number, channel: "whatsapp" | "email" | "login_2fa", purpose: string) {
   const code = randOtp();
   const codeHash = await sha256Hex(`${userId}:${code}`);
@@ -249,7 +282,7 @@ Deno.serve(async (req: Request) => {
           await sendFonnte(String(user.whatsapp), `Kode verifikasi login (2FA) Premium Gaming Anda: *${code}*\nBerlaku 10 menit. Jangan bagikan ke siapa pun.`);
         } else if (meth === "email" && user.email) {
           const code = await createOtp(user.id, "login_2fa", "login_2fa");
-          await sendEmail(String(user.email), "Kode Verifikasi Login (2FA) - Premium Gaming", `<p>Kode verifikasi login Anda: <b style="font-size:22px;letter-spacing:4px">${code}</b></p><p>Berlaku 10 menit. Abaikan jika bukan Anda.</p>`);
+          await sendEmail(String(user.email), "Kode Verifikasi Login (2FA) - Premium Gaming", renderOtpEmailHtml("Premium Gaming", String(user.full_name || user.username), code, "login ke akun Anda"));
         }
         return json({ requires_2fa: true, method: meth, temp_token: tempToken, masked_target: meth === "whatsapp" ? `***${String(user.whatsapp || "").slice(-4)}` : meth === "email" ? String(user.email || "").replace(/(^..).*(@.*)/, "$1***$2") : "Aplikasi Authenticator" });
       }
@@ -389,7 +422,7 @@ Deno.serve(async (req: Request) => {
       if (ch === "email") {
         if (!u.email) return err(422, "no_email", "Tambahkan alamat Gmail/Email dulu di profil Anda.");
         const code = await createOtp(u.id, "email", "enable_2fa");
-        const r = await sendEmail(String(u.email), "Kode Verifikasi 2FA - Premium Gaming", `<p>Kode verifikasi Anda: <b style="font-size:22px;letter-spacing:4px">${code}</b></p><p>Berlaku 10 menit.</p>`);
+        const r = await sendEmail(String(u.email), "Kode Verifikasi 2FA - Premium Gaming", renderOtpEmailHtml("Premium Gaming", String(u.full_name || u.username), code, "mengaktifkan verifikasi 2 langkah (2FA)"));
         if (!r.ok) return err(502, "email_failed", `Gagal kirim email (${r.reason || "isi API key Brevo/Resend gratis"}).`);
         return json({ status: "sent", channel: "email" });
       }
@@ -426,7 +459,18 @@ Deno.serve(async (req: Request) => {
       const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir.");
       const b = await rBody(req), to = String(b.email || "").trim(), invUrl = String(b.invoice_url || "").trim();
       if (!validEmail(to) || !invUrl.startsWith("http")) return err(422, "invalid_input", "Email dan link struk harus valid.");
-      const r = await sendEmail(to, String(b.subject || "Struk Pembayaran - Premium Gaming"), `<p>Terima kasih telah bermain di <b>Premium Gaming</b>.</p><p>Unduh struk digital Anda di sini: <a href="${invUrl}">${invUrl}</a></p>`);
+      const html = renderInvoiceEmailHtml({
+        cafeName: String(b.cafe_name || "Premium Gaming"),
+        customerName: String(b.customer_name || "Pelanggan"),
+        invoiceNo: String(b.invoice_no || "-"),
+        unitName: String(b.unit_name || "-"),
+        detail: String(b.detail || "Transaksi Premium Gaming"),
+        payMethod: String(b.pay_method || "-"),
+        soldAt: String(b.sold_at || new Date().toLocaleString("id-ID")),
+        totalRp: String(b.total_rp || "-"),
+        invoiceUrl: invUrl,
+      });
+      const r = await sendEmail(to, String(b.subject || "Struk Pembayaran - Premium Gaming"), html);
       return r.ok ? json({ status: "sent", provider: r.provider }) : err(502, "email_failed", String(r.reason || "Gagal kirim email."));
     }
 

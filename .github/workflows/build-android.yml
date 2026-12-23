@@ -1,10 +1,14 @@
-name: Build Android APKs
+name: Build & Release Android APKs
 on:
   push:
     paths:
       - "mobile-admin/**"
       - "tv-agent/**"
+      - ".github/workflows/build-android.yml"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-owner-apk:
@@ -16,13 +20,15 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build Owner APK
+      - name: Build Owner APK (Debug signed, installable immediately)
         working-directory: mobile-admin
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleDebug --no-daemon
+      - name: Rename Owner APK
+        run: cp mobile-admin/app/build/outputs/apk/debug/app-debug.apk PremiumGaming-Owner-v1.5.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: WarnetOwner-APK
-          path: mobile-admin/app/build/outputs/apk/release/*.apk
+          name: PremiumGaming-Owner-APK
+          path: PremiumGaming-Owner-v1.5.0.apk
 
   build-tv-agent-apk:
     runs-on: ubuntu-latest
@@ -33,10 +39,37 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build TV Agent APK
+      - name: Build TV Agent APK (Debug signed, installable immediately)
         working-directory: tv-agent
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleDebug --no-daemon
+      - name: Rename TV Agent APK
+        run: cp tv-agent/app/build/outputs/apk/debug/app-debug.apk PremiumGaming-TvAgent-v1.5.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: WarnetTvAgent-APK
-          path: tv-agent/app/build/outputs/apk/release/*.apk
+          name: PremiumGaming-TvAgent-APK
+          path: PremiumGaming-TvAgent-v1.5.0.apk
+
+  publish-release:
+    needs: [build-owner-apk, build-tv-agent-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PremiumGaming-Owner-APK
+      - uses: actions/download-artifact@v4
+        with:
+          name: PremiumGaming-TvAgent-APK
+      - name: Create/Update GitHub Release v1.5.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.5.0
+          name: Premium Gaming Android APKs v1.5.0
+          body: |
+            ## Unduhan APK v1.5.0
+            - **PremiumGaming-Owner-v1.5.0.apk** - Aplikasi Owner/Kasir Android (default URL sudah mengarah ke `https://premiumgaming.vercel.app/login`, webhook ke `ops-api`, dukung upload foto F&B & auto-verifikasi QRIS kode unik).
+            - **PremiumGaming-TvAgent-v1.5.0.apk** - Aplikasi Kiosk & Lock Screen Android TV (kunci remote tombol HOME/BACK/MENU/SETTINGS/HDMI saat waktu habis, tarik balik layar QR otomatis bila keluar app, timer overlay pojok kanan atas, auto-start saat TV nyala).
+
+            > Dibangun otomatis dari commit `${{ github.sha }}`.
+          files: |
+            PremiumGaming-Owner-v1.5.0.apk
+            PremiumGaming-TvAgent-v1.5.0.apk

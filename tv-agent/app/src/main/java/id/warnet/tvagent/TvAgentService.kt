@@ -107,8 +107,17 @@ class TvAgentService : Service() {
     }
 
     private fun lockTvScreen() {
+        // Optional smart-plug/TV-sleep off via Device Admin when configured
+        runCatching {
+            val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("sleep_on_expire", false)) {
+                val dpm = getSystemService(DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                val admin = android.content.ComponentName(this, AdminReceiver::class.java)
+                if (dpm.isAdminActive(admin)) dpm.lockNow()
+            }
+        }
         val i = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         startActivity(i)
     }

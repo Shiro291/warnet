@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kode Verifikasi (OTP) - {{cafe_name}}</title>
+</head>
+<body style="margin:0;padding:24px;background:#09090d;font-family:Arial,Helvetica,sans-serif;color:#ededf2;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;margin:0 auto;background:#111117;border:1px solid #242432;border-radius:14px;overflow:hidden;">
+    <tr>
+      <td style="padding:22px 24px;border-bottom:1px solid #242432;background:#171721;">
+        <div style="font-size:18px;font-weight:700;color:#0ea5e9;">{{cafe_name}}</div>
+        <div style="font-size:12px;color:#9898aa;margin-top:2px;">Verifikasi Keamanan Akun (2FA)</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;text-align:center;">
+        <div style="font-size:14px;color:#ededf2;margin-bottom:14px;">Halo <b>{{username}}</b>, gunakan kode berikut untuk {{purpose_label}}:</div>
+        <div style="display:inline-block;padding:14px 28px;background:#09090d;border:1px solid #0ea5e9;border-radius:10px;font-family:'Courier New',monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#0ea5e9;">
+          {{otp_code}}
+        </div>
+        <p style="font-size:12.5px;color:#9898aa;margin:18px 0 0;">
+          Kode ini berlaku selama <b>10 menit</b>.<br>
+          Jangan bagikan kode ini kepada siapa pun, termasuk staf rental.
+        </p>
+        <p style="font-size:11px;color:#6e6e82;margin:14px 0 0;">
+          Abaikan email ini jika Anda tidak merasa melakukan permintaan ini.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">
+        {{cafe_name}} · Keamanan Akun ArenaOS
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

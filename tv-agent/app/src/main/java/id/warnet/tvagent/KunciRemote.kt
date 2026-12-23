@@ -2,6 +2,7 @@ package id.warnet.tvagent
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 
@@ -18,13 +19,30 @@ class KunciRemote : AccessibilityService() {
         KeyEvent.KEYCODE_VOLUME_MUTE
     )
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        val locked = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE).getBoolean("tv_locked", true)
+        if (!locked) return
+        val pkg = event.packageName?.toString() ?: return
+        // If user tries to escape to another app/launcher/HDMI/settings while locked, pull lock screen back immediately
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            pkg != packageName &&
+            pkg != "com.android.systemui"
+        ) {
+            val i = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            runCatching { startActivity(i) }
+        }
+    }
+
     override fun onInterrupt() {}
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
         val locked = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE).getBoolean("tv_locked", true)
         if (!locked) return false
+        // Blocks HOME, BACK, APP_SWITCH, SETTINGS, TV_INPUT, HDMI, MENU, SEARCH, etc.
         return event.keyCode !in allowedKeys
     }
 }

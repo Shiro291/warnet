@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Struk Pembayaran - {{cafe_name}}</title>
+</head>
+<body style="margin:0;padding:24px;background:#09090d;font-family:Arial,Helvetica,sans-serif;color:#ededf2;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#111117;border:1px solid #242432;border-radius:14px;overflow:hidden;">
+    <tr>
+      <td style="padding:22px 24px;border-bottom:1px solid #242432;background:#171721;">
+        <div style="font-size:18px;font-weight:700;color:#0ea5e9;">{{cafe_name}}</div>
+        <div style="font-size:12px;color:#9898aa;margin-top:2px;">Struk Digital / Invoice Resmi</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:22px 24px;">
+        <div style="font-size:14px;color:#ededf2;margin-bottom:12px;">Halo <b>{{customer_name}}</b>, terima kasih sudah bermain di {{cafe_name}}.</div>
+        <table width="100%" cellspacing="0" cellpadding="6" style="font-size:13px;background:#09090d;border:1px solid #242432;border-radius:10px;margin-bottom:16px;">
+          <tr><td style="color:#9898aa;">No. Struk</td><td align="right" style="font-weight:600;color:#ededf2;">{{invoice_no}}</td></tr>
+          <tr><td style="color:#9898aa;">Unit / Meja</td><td align="right" style="color:#ededf2;">{{unit_name}}</td></tr>
+          <tr><td style="color:#9898aa;">Detail</td><td align="right" style="color:#ededf2;">{{detail}}</td></tr>
+          <tr><td style="color:#9898aa;">Metode Bayar</td><td align="right" style="color:#ededf2;">{{pay_method}}</td></tr>
+          <tr><td style="color:#9898aa;">Waktu</td><td align="right" style="color:#ededf2;">{{sold_at}}</td></tr>
+          <tr>
+            <td style="border-top:1px solid #242432;padding-top:10px;font-weight:700;color:#ededf2;">Total</td>
+            <td align="right" style="border-top:1px solid #242432;padding-top:10px;font-size:18px;font-weight:700;color:#22c55e;">{{total_rp}}</td>
+          </tr>
+        </table>
+        <div style="text-align:center;margin:20px 0 8px;">
+          <a href="{{invoice_url}}" style="display:inline-block;padding:12px 22px;background:#0ea5e9;color:#04121d;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;">Unduh Struk Digital</a>
+        </div>
+        <div style="font-size:11px;color:#6e6e82;text-align:center;margin-top:10px;">
+          Jika tombol tidak bisa diklik, salin link berikut:<br>
+          <a href="{{invoice_url}}" style="color:#0ea5e9;word-break:break-all;">{{invoice_url}}</a>
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">
+        {{cafe_name}} · Powered by ArenaOS
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
