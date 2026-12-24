@@ -365,10 +365,25 @@ Deno.serve(async (req: Request) => {
       return json({ status: "ok", message: "Password berhasil diganti." });
     }
 
-    // Update own email / WhatsApp profile
+    // Update own username / email / WhatsApp profile (ALL roles: member, cashier, owner, developer)
     if (path === "/api/auth/profile" && method === "PATCH") {
       const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir.");
       const b = await rBody(req), upd: Record<string, unknown> = { updated_at: nowIso() };
+      if (b.username !== undefined) {
+        const un = String(b.username || "").trim();
+        if (!/^[a-zA-Z0-9._-]{3,32}$/.test(un)) {
+          return err(422, "invalid_username", "Username harus 3-32 karakter (huruf, angka, titik, strip, atau underscore).");
+        }
+        if (un.toLowerCase() !== String(u.username || "").toLowerCase()) {
+          const { data: dup } = await db.from("users").select("id").ilike("username", un).neq("id", u.id).limit(1).maybeSingle();
+          if (dup) return err(409, "username_taken", "Username sudah dipakai akun lain.");
+          upd.username = un;
+        }
+      }
+      if (b.full_name !== undefined) {
+        const fn = String(b.full_name || "").trim().slice(0, 80);
+        if (fn) upd.full_name = fn;
+      }
       if (b.email !== undefined) {
         const em = String(b.email || "").trim().toLowerCase();
         if (em && !validEmail(em)) return err(422, "invalid_email", "Format email/Gmail tidak valid.");
@@ -380,7 +395,7 @@ Deno.serve(async (req: Request) => {
         upd.whatsapp = wa;
       }
       const { data, error } = await db.from("users").update(upd).eq("id", u.id).select().single();
-      if (error) return err(409, "profile_conflict", "Email atau WhatsApp sudah dipakai akun lain.");
+      if (error) return err(409, "profile_conflict", "Username, Email, atau WhatsApp sudah dipakai akun lain.");
       if (u.member_id) await db.from("members").update({ email: data.email, hp: data.whatsapp }).eq("id", u.member_id);
       return json({ user: uDict(data) });
     }

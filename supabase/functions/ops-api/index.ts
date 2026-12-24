@@ -100,11 +100,11 @@ async function getAttendanceGeofence() {
   const [latV, lngV, radV] = await Promise.all([
     getSet("attendance_lat", -6.165182),
     getSet("attendance_lng", 106.864307),
-    getSet("attendance_radius_m", 150),
+    getSet("attendance_radius_m", 50),
   ]);
   const lat = Number(latV);
   const lng = Number(lngV);
-  const radius_m = Math.max(20, Math.min(5000, Number(radV) || 150));
+  const radius_m = Math.max(10, Math.min(5000, Number(radV) || 50));
   return {
     lat: Number.isFinite(lat) ? lat : -6.165182,
     lng: Number.isFinite(lng) ? lng : 106.864307,
@@ -485,11 +485,17 @@ Deno.serve(async (req: Request) => {
         });
       }
       items.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+      const byKind = (k: string) => items.filter((it) => it.kind === k && (!filterCashier || it.actor.toLowerCase() === filterCashier || it.actor.toLowerCase().includes(filterCashier)));
       const filtered = filterCashier
         ? items.filter((it) => it.actor.toLowerCase() === filterCashier || it.actor.toLowerCase().includes(filterCashier))
         : items;
       return json({
         items: filtered.slice(0, lim),
+        orders: byKind("order").slice(0, lim),
+        rentals: byKind("rental").slice(0, lim),
+        fnb: byKind("fnb").slice(0, lim),
+        attendances: byKind("absen").slice(0, lim),
+        audits: byKind("audit").slice(0, lim),
         actors: Array.from(actorSet).sort(),
         summary,
       });

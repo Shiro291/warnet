@@ -341,7 +341,7 @@ function apiUrl(path, method) {
       p.startsWith("/api/ads") ||
       p.startsWith("/api/backup/gdrive") ||
       p.startsWith("/api/public/qris-webhook") ||
-      /^\/api\/transactions\/\d+\/void$/.test(p) ||
+      /^\/api\/transactions\/\d+\/(void|receipt)$/.test(p) ||
       (p.startsWith("/api/vouchers") && m !== "GET") ||
       (p.startsWith("/api/queue") && m !== "GET") ||
       (p.startsWith("/api/tournaments") && m !== "GET");
@@ -864,7 +864,7 @@ function renderShell() {
       <button class="qris-btn" id="btn-qris" title="Tampilkan QRIS">${IC.card}<span>QRIS</span></button>
       <button class="icon-btn" id="btn-eye" title="Sembunyikan nominal" aria-label="Sembunyikan nominal">${IC.eye}</button>
       <button id="btn-bell" title="Notifikasi" aria-label="Notifikasi">${IC.bell}<span id="bell-count">0</span></button>
-      <button class="icon-btn" id="btn-hp" title="QR HP & TV" aria-label="QR HP & TV">${IC.phone}</button>
+      ${owner ? `<button class="icon-btn" id="btn-hp" title="QR HP & TV" aria-label="QR HP & TV">${IC.phone}</button>` : ""}
       <button class="small" id="btn-absen" title="Absen Masuk / Pulang (GPS Rental)">Absen</button>
       <button class="small" id="btn-account" title="Akun, Ganti Password & 2FA">Akun</button>
       <button class="ghost icon-btn" id="signout" title="Keluar" aria-label="Keluar">${IC.logout}</button>
@@ -881,7 +881,7 @@ function renderShell() {
     <button data-tab="reports">Laporan</button>
     ${owner ? `<button data-tab="owner">Owner</button>` : ""}
     ${dev ? `<button data-tab="dev">Developer</button>` : ""}
-    <button data-tab="setup">Setup</button>
+    ${owner ? `<button data-tab="setup">Setup</button>` : ""}
   </nav>
   <main id="tab-grid"><div class="grid" id="grid"></div></main>
   <main id="tab-kasir" hidden></main>
@@ -899,7 +899,7 @@ function renderShell() {
   $("#btn-qris").onclick = function () { if (window.openQrisModal) window.openQrisModal(0, "QRIS Statis"); };
   $("#btn-eye").onclick = function () { window.HIDE_MONEY = !window.HIDE_MONEY; $("#today-income").textContent = fmtMoney(S.today ? S.today.total_amount : 0); switchTab(S.tab); };
   $("#btn-bell").onclick = function () { openBellModal(); };
-  $("#btn-hp").onclick = function () { openHpModal(); };
+  if ($("#btn-hp")) $("#btn-hp").onclick = function () { openHpModal(); };
   if ($("#btn-absen")) $("#btn-absen").onclick = function () { if (window.openAttendanceModal) window.openAttendanceModal(); };
   if ($("#btn-account")) $("#btn-account").onclick = function () { if (window.openAccountModal) window.openAccountModal(); };
   document.querySelectorAll("nav button").forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
@@ -909,6 +909,7 @@ function renderShell() {
 }
 
 function switchTab(tab) {
+  if (tab === "setup" && !isOwnerRole()) tab = "grid";
   S.tab = tab;
   document.querySelectorAll("nav button").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
   ["grid", "kasir", "members", "ops", "analytics", "pricing", "ledger", "reports", "owner", "dev", "setup"].forEach(function (t) { const el = $("#tab-" + t); if (el) el.hidden = t !== tab; });
@@ -1056,7 +1057,7 @@ function openPc(id) {
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>${esc(p.name)} ${isConsole ? `<span class="typetag ${kind}">${esc((p.console_model || kind).toUpperCase())}</span>` : ""} <span class="badge ${st}">${st === "in_use" ? "in use" : esc(st)}</span><button class="close" id="dclose">✕</button></h2>
     ${p.desynced && !isConsole ? `<div class="warnbox">The agent's lock state disagrees with the server (a command may still be pending). It resolves on the next heartbeat.</div>` : ""}
-    ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()} tanpa agent: waktu dihitung server, alarm bunyi saat habis${p.plug_url ? " - colokan pintar otomatis memutus daya saat habis" : " - colokan pintar (opsional, di bawah) bisa memutus daya otomatis"}. Timer di TV: buka <b>/tv</b> di browser TV, lalu pasangkan kodenya di bawah.</div>` : ""}
+    ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()}: waktu dihitung server dan alarm berbunyi saat habis.${isOwnerRole() ? (p.plug_url ? " Colokan pintar otomatis memutus daya saat habis." : " Pengaturan Layar TV Kiosk & colokan pintar tersedia di bawah (khusus owner/dev).") : ""}</div>` : ""}
     <dl class="kv">
       <dt>Identity</dt><dd>${esc(p.identity)}</dd>
       ${isConsole ? "" : `<dt>Address</dt><dd>${esc(p.ip_address || "-")}${p.hostname ? " · " + esc(p.hostname) : ""}</dd>
@@ -1064,7 +1065,7 @@ function openPc(id) {
       <dt>Active window</dt><dd>${p.active_window ? esc(p.active_window) : "-"}${p.active_app ? " (" + esc(p.active_app) + ")" : ""}</dd>`}
     </dl>
     <div id="dsession">${sessionBlock(p, tiers)}</div>
-    ${isConsole ? consoleBlock(p) : ""}
+    ${isConsole && isOwnerRole() ? consoleBlock(p) : ""}
     <div class="actions">
       ${isConsole ? "" : `<button id="dping">Ping agent</button><button id="devents">History</button><button id="dscreen">View screen</button>`}
       ${p.session ? `<button id="dend" class="danger">End session</button>` : (isConsole ? "" : `<button id="dshutdown" class="danger">Shut down…</button>`)}
@@ -1096,7 +1097,7 @@ function openPc(id) {
   const shotnow = $("#shotnow");
   if (shotnow) shotnow.onclick = function () { grabScreen(p); };
   wireDialogButtons(p);
-  if (isConsole) wireConsoleBlock(p);
+  if (isConsole && isOwnerRole()) wireConsoleBlock(p);
   const endBtn = $("#dend");
   if (endBtn) endBtn.onclick = async function () {
     if (!confirm("End the session on " + p.name + "? The PC locks immediately.")) return;
@@ -1413,11 +1414,26 @@ async function loadLedgerRows() {
         return `<tr>
         <td>${localStamp(t.sold_at)}</td><td>${esc(t.pc_name)}</td><td>${t.kind === "add_time" ? "add time" : esc(t.kind)}</td><td>${esc(t.tier)}</td>
         <td class="num">${t.duration_minutes}</td><td class="num">${fmtMoney(t.amount_paid)}</td><td>${esc(t.cashier || "-")}</td>
-        <td><a href="${esc(apiUrl("/api/transactions/" + t.id + "/receipt?token=" + encodeURIComponent(S.token) + "&auto=1"))}" target="_blank">receipt</a></td></tr>`;
+        <td><a href="${esc(t.invoice_url || "#")}" data-receipt-id="${t.id}" target="_blank">receipt</a></td></tr>`;
       }).join("")}
       </tbody></table>
       <p class="muted small">${r.total} rows${r.total > rows.length ? " (showing the newest " + rows.length + ")" : ""} · total ${fmtMoney(rows.reduce(function (a, t) { return a + t.amount_paid; }, 0))} shown</p>`
       : `<div class="empty">No transactions for this filter.</div>`;
+    $("#l-table").querySelectorAll("[data-receipt-id]").forEach(function (a) {
+      a.onclick = async function (ev) {
+        if (a.getAttribute("href") && a.getAttribute("href") !== "#") return;
+        ev.preventDefault();
+        try {
+          const d = await api("/api/transactions/" + a.dataset.receiptId + "/receipt?format=json");
+          if (d.invoice_url) { window.open(d.invoice_url, "_blank"); return; }
+          const tx = d.transaction || {};
+          const w = window.open("", "_blank", "width=420,height=640");
+          if (!w) return toast("Izinkan popup browser untuk cetak struk.", "err");
+          w.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Struk ${esc(d.invoice_no)}</title><style>body{font-family:monospace;padding:18px;max-width:300px;margin:0 auto}hr{border:0;border-top:1px dashed #888;margin:10px 0}.r{display:flex;justify-content:space-between;font-size:13px;margin:4px 0}.t{font-weight:700;font-size:16px}@media print{button{display:none}}</style></head><body><h3 style="text-align:center;margin:0">${esc(d.cafe_name || "Premium Gaming")}</h3><hr><div class="r"><span>No</span><b>${esc(d.invoice_no)}</b></div><div class="r"><span>Unit</span><b>${esc(tx.pc_name)}</b></div><div class="r"><span>Durasi</span><span>${Number(tx.duration_minutes || 0)} mnt</span></div><div class="r"><span>Metode</span><span>${esc(String(tx.pay_method || "tunai").toUpperCase())}</span></div><div class="r"><span>Kasir</span><span>${esc(tx.cashier || "-")}</span></div><hr><div class="r t"><span>TOTAL</span><span>${fmtMoney(tx.amount_paid || 0)}</span></div><hr><button onclick="window.print()" style="width:100%;padding:8px;margin-top:8px">Cetak Struk</button></body></html>`);
+          w.document.close();
+        } catch (e) { toast(e.message || String(e), "err"); }
+      };
+    });
   } catch (e) { $("#l-table").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 

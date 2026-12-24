@@ -572,16 +572,16 @@ async function loadOpsTab() {
     });
   } else if (OPS_SUB === "hr") {
     const filterKey = window._ACT_FILTER || "";
+    const actView = window._ACT_VIEW || "orders";
+    const owner = typeof isOwnerRole === "function" && isOwnerRole();
     const [r, meAtt, actRes] = await Promise.all([
       api("/api/employees"),
       api("/api/attendance/me"),
-      api(`/api/staff-activity${filterKey ? `?cashier=${encodeURIComponent(filterKey)}` : ""}`),
+      owner ? api(`/api/staff-activity${filterKey ? `?cashier=${encodeURIComponent(filterKey)}` : ""}`) : Promise.resolve(null),
     ]);
     if (OPS_SUB !== curSub || !body.isConnected) return;
-    const gf = meAtt.geofence || r.geofence || { lat: -6.165182, lng: 106.864307, radius_m: 150 };
+    const gf = meAtt.geofence || r.geofence || { lat: -6.165182, lng: 106.864307, radius_m: 50 };
     const isOpen = !!meAtt.open_attendance;
-    const owner = typeof isOwnerRole === "function" && isOwnerRole();
-    const sumEntries = Object.entries(actRes.summary || {}).filter(([k]) => k && k !== "system" && k !== "member");
     const badgeHtml = (b) => {
       const s = String(b || "");
       let bg = "rgba(148,163,184,.15)", bd = "rgba(148,163,184,.35)", fg = "#cbd5e1";
@@ -591,6 +591,17 @@ async function loadOpsTab() {
       else if (s === "ABSEN PULANG") { bg = "rgba(234,179,8,.16)"; bd = "rgba(234,179,8,.45)"; fg = "#fde047"; }
       return `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:${bg};border:1px solid ${bd};color:${fg};font-size:10px;font-weight:700">${esc(s)}</span>`;
     };
+    const allAttRows = r.attendances || [];
+    const shownAttRows = owner ? allAttRows.slice(0, 30) : (meAtt.recent || []).slice(0, 15);
+    const sumEntries = owner && actRes ? Object.entries(actRes.summary || {}).filter(([k]) => k && k !== "system" && k !== "member") : [];
+    const viewLists = owner && actRes ? {
+      orders: actRes.orders || (actRes.items || []).filter(i => i.kind === "order"),
+      rentals: actRes.rentals || (actRes.items || []).filter(i => i.kind === "rental"),
+      fnb: actRes.fnb || (actRes.items || []).filter(i => i.kind === "fnb"),
+      absen: actRes.attendances || (actRes.items || []).filter(i => i.kind === "absen"),
+      audit: actRes.audits || (actRes.items || []).filter(i => i.kind === "audit"),
+    } : null;
+    const activeRows = viewLists ? (viewLists[actView] || viewLists.orders) : [];
     body.innerHTML = `
       <div style="background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
@@ -607,37 +618,14 @@ async function loadOpsTab() {
         ${owner ? `<div class="filters" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
           <div><label>Latitude Rental</label><input id="gf-lat" type="number" step="0.000001" value="${esc(gf.lat)}" style="width:130px"></div>
           <div><label>Longitude Rental</label><input id="gf-lng" type="number" step="0.000001" value="${esc(gf.lng)}" style="width:130px"></div>
-          <div><label>Radius (meter)</label><input id="gf-rad" type="number" min="20" max="5000" value="${Math.round(Number(gf.radius_m))}" style="width:100px"></div>
+          <div><label>Radius (meter)</label><input id="gf-rad" type="number" min="10" max="5000" value="${Math.round(Number(gf.radius_m))}" style="width:100px"></div>
           <button id="gf-save">Simpan Titik Rental</button>
         </div>` : ""}
       </div>
 
-      <h3>Transparansi Aktivitas Kasir</h3>
-      ${sumEntries.length ? `<div class="stats" style="margin-bottom:12px">${sumEntries.map(([name, st]) => `<div class="stat">
-        <div class="k">${esc(name)}</div>
-        <div class="v" style="font-size:16px">${fmtMoney(st.total_rp)}</div>
-        <div class="small muted">ACC ${st.acc} · Tolak ${st.reject} · PS ${st.tx} · F&amp;B ${st.pos} · Absen ${st.absen}</div>
-      </div>`).join("")}</div>` : ""}
-      <div class="filters" style="margin-bottom:10px">
-        <div><label>Filter Akun Kasir</label><select id="act-filter">
-          <option value="">Semua Akun</option>
-          ${(actRes.actors || []).map(a => `<option value="${esc(a)}" ${filterKey === a ? "selected" : ""}>${esc(a)}</option>`).join("")}
-        </select></div>
-        <button id="act-refresh">Segarkan</button>
-      </div>
-      <table><thead><tr><th>Waktu</th><th>Dilakukan Oleh</th><th>Aksi</th><th>Detail</th><th class="num">Nominal</th></tr></thead><tbody>
-        ${(actRes.items || []).length ? actRes.items.map(it => `<tr>
-          <td class="small muted">${localStamp(it.at)}</td>
-          <td><b>${esc(it.actor)}</b></td>
-          <td>${badgeHtml(it.badge)}</td>
-          <td>${esc(it.detail)}</td>
-          <td class="num">${it.amount !== null && it.amount !== undefined ? fmtMoney(it.amount) : "-"}</td>
-        </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada aktivitas.</td></tr>'}
-      </tbody></table>
-
-      <h3 style="margin-top:20px">Riwayat Absensi GPS</h3>
-      <table><thead><tr><th>Kasir / Karyawan</th><th>Masuk</th><th>Pulang</th><th class="num">Jarak GPS</th></tr></thead><tbody>
-        ${(r.attendances || []).length ? r.attendances.slice(0, 25).map(a => {
+      <h3>${owner ? "Riwayat Absensi GPS (Semua Staf)" : "Riwayat Absensi Saya"}</h3>
+      <table style="margin-bottom:20px"><thead><tr><th>Kasir / Karyawan</th><th>Masuk</th><th>Pulang</th><th class="num">Jarak GPS</th></tr></thead><tbody>
+        ${shownAttRows.length ? shownAttRows.map(a => {
           const who = a.full_name || a.username || ("EMP #" + (a.employee_id || "-"));
           const dIn = a.clock_in_distance_m != null ? `${Math.round(Number(a.clock_in_distance_m))} m` : "-";
           const dOut = a.clock_out_distance_m != null ? ` / ${Math.round(Number(a.clock_out_distance_m))} m` : "";
@@ -645,7 +633,41 @@ async function loadOpsTab() {
         }).join("") : '<tr><td colspan="4" class="muted">Belum ada riwayat absensi.</td></tr>'}
       </tbody></table>
 
-      <h3 style="margin-top:20px">Karyawan, Absen PIN (GPS), Kasbon & Gaji</h3>
+      ${owner ? `
+      <hr>
+      <h3>Detail Transparansi Kasir (Khusus Owner / Dev)</h3>
+      <p class="small muted" style="margin-top:0">Dipisah dari halaman Absen agar jelas: pilih kategori di bawah untuk cek siapa yang ACC, menolak, melayani PS, F&amp;B, atau audit.</p>
+      ${sumEntries.length ? `<div class="stats" style="margin-bottom:12px">${sumEntries.map(([name, st]) => `<div class="stat">
+        <div class="k">${esc(name)}</div>
+        <div class="v" style="font-size:16px">${fmtMoney(st.total_rp)}</div>
+        <div class="small muted">ACC ${st.acc} · Tolak ${st.reject} · PS ${st.tx} · F&amp;B ${st.pos} · Absen ${st.absen}</div>
+      </div>`).join("")}</div>` : ""}
+      <div class="filters" style="margin-bottom:10px;align-items:flex-end">
+        <div><label>Filter Akun Kasir</label><select id="act-filter">
+          <option value="">Semua Akun</option>
+          ${(actRes.actors || []).map(a => `<option value="${esc(a)}" ${filterKey === a ? "selected" : ""}>${esc(a)}</option>`).join("")}
+        </select></div>
+        <button id="act-refresh">Segarkan</button>
+      </div>
+      <div class="subtabs" style="margin-bottom:10px">
+        <button class="${actView === "orders" ? "active" : ""}" data-actview="orders">Order Mandiri (${viewLists.orders.length})</button>
+        <button class="${actView === "rentals" ? "active" : ""}" data-actview="rentals">Transaksi PS (${viewLists.rentals.length})</button>
+        <button class="${actView === "fnb" ? "active" : ""}" data-actview="fnb">Penjualan F&amp;B (${viewLists.fnb.length})</button>
+        <button class="${actView === "absen" ? "active" : ""}" data-actview="absen">Log Absen GPS (${viewLists.absen.length})</button>
+        <button class="${actView === "audit" ? "active" : ""}" data-actview="audit">Audit / Peringatan (${viewLists.audit.length})</button>
+      </div>
+      <table style="margin-bottom:20px"><thead><tr><th>Waktu</th><th>Dilakukan Oleh</th><th>Status</th><th>Detail</th><th class="num">Nominal</th></tr></thead><tbody>
+        ${activeRows.length ? activeRows.map(it => `<tr>
+          <td class="small muted">${localStamp(it.at)}</td>
+          <td><b>${esc(it.actor)}</b></td>
+          <td>${badgeHtml(it.badge)}</td>
+          <td>${esc(it.detail)}</td>
+          <td class="num">${it.amount !== null && it.amount !== undefined ? fmtMoney(it.amount) : "-"}</td>
+        </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada catatan pada kategori ini.</td></tr>'}
+      </tbody></table>
+
+      <hr>
+      <h3 style="margin-top:16px">Data Karyawan, Kasbon & Gaji</h3>
       <div class="filters">
         <div><label>Nama</label><input id="em-nm" placeholder="Nama"></div>
         <div><label>PIN</label><input id="em-pin" value="1234" style="width:80px"></div>
@@ -655,7 +677,7 @@ async function loadOpsTab() {
       <table><thead><tr><th>Nama / Jabatan</th><th class="num">Gaji Pokok</th><th>Aksi</th></tr></thead><tbody>
         ${r.employees.length ? r.employees.map(e => `<tr><td><b>${esc(e.nama)}</b> (${esc(e.jabatan)})</td><td class="num">${fmtMoney(e.gaji_pokok)}</td>
           <td><button class="small" data-absen="${e.id}">Absen PIN</button> <button class="small" data-kasbon="${e.id}">+ Kasbon</button> <button class="primary small" data-gaji="${e.id}">Proses Gaji</button></td></tr>`).join("") : '<tr><td colspan="3" class="muted">Belum ada data karyawan.</td></tr>'}
-      </tbody></table>`;
+      </tbody></table>` : ""}`;
     const readGps = () => new Promise((resolve, reject) => {
       if (!navigator.geolocation) return reject(new Error("Browser tidak mendukung GPS."));
       navigator.geolocation.getCurrentPosition(
@@ -684,15 +706,16 @@ async function loadOpsTab() {
     if (gfSave) gfSave.onclick = async () => {
       const lat = parseFloat($("#gf-lat").value);
       const lng = parseFloat($("#gf-lng").value);
-      const rad = Math.max(20, Math.min(5000, parseInt($("#gf-rad").value, 10) || 150));
+      const rad = Math.max(10, Math.min(5000, parseInt($("#gf-rad").value, 10) || 50));
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return toast("Koordinat tidak valid", "err");
       await api("/api/settings", { method: "PUT", body: JSON.stringify({ attendance_lat: lat, attendance_lng: lng, attendance_radius_m: rad }) });
       toast("Titik & radius geofence rental disimpan", "ok");
       loadOpsTab();
     };
-    $("#act-filter").onchange = () => { window._ACT_FILTER = $("#act-filter").value; loadOpsTab(); };
-    $("#act-refresh").onclick = () => loadOpsTab();
-    $("#em-add").onclick = async () => { await api("/api/employees", { method: "POST", body: JSON.stringify({ nama: $("#em-nm").value, pin_code: $("#em-pin").value, gaji_pokok: +$("#em-gj").value || 0 }) }); loadOpsTab(); };
+    if ($("#act-filter")) $("#act-filter").onchange = () => { window._ACT_FILTER = $("#act-filter").value; loadOpsTab(); };
+    if ($("#act-refresh")) $("#act-refresh").onclick = () => loadOpsTab();
+    body.querySelectorAll("[data-actview]").forEach(b => b.onclick = () => { window._ACT_VIEW = b.dataset.actview; loadOpsTab(); });
+    if ($("#em-add")) $("#em-add").onclick = async () => { await api("/api/employees", { method: "POST", body: JSON.stringify({ nama: $("#em-nm").value, pin_code: $("#em-pin").value, gaji_pokok: +$("#em-gj").value || 0 }) }); loadOpsTab(); };
     body.querySelectorAll("[data-absen]").forEach(b => b.onclick = async () => {
       const pin = prompt("Masukkan PIN karyawan:"); if (!pin) return;
       try {
@@ -2014,8 +2037,9 @@ window.openAccountModal = async function () {
         <div class="actions"><button type="submit" class="primary">Simpan Password Baru</button></div>
       </form>
       <hr>
-      <h3 style="margin:6px 0 4px">Gmail / Email &amp; WhatsApp</h3>
+      <h3 style="margin:6px 0 4px">Username, Gmail / Email &amp; WhatsApp</h3>
       <div class="filters">
+        <div style="flex:1;min-width:160px"><label>Username</label><input id="acc-un" value="${esc(me.username || "")}" placeholder="username_kamu"></div>
         <div style="flex:1;min-width:180px"><label>Email / Gmail</label><input id="acc-em" type="email" value="${esc(me.email || "")}" placeholder="nama@gmail.com"></div>
         <div style="flex:1;min-width:160px"><label>Nomor WhatsApp</label><input id="acc-wa" value="${esc(me.whatsapp || "")}" placeholder="0812xxx"></div>
         <button type="button" id="acc-prof-save">Simpan Profil</button>
@@ -2061,8 +2085,12 @@ window.openAccountModal = async function () {
     };
     $("#acc-prof-save").onclick = async () => {
       try {
-        await api("/api/auth/profile", { method: "PATCH", body: JSON.stringify({ email: $("#acc-em").value.trim(), whatsapp: $("#acc-wa").value.trim() }) });
-        toast("Profil disimpan!", "ok"); render();
+        const res = await api("/api/auth/profile", { method: "PATCH", body: JSON.stringify({ username: $("#acc-un").value.trim(), email: $("#acc-em").value.trim(), whatsapp: $("#acc-wa").value.trim() }) });
+        if (res && res.user) {
+          S.user = Object.assign({}, S.user, res.user);
+          try { if (typeof renderShell === "function" && !isMemberRole()) renderShell(); } catch (e) {}
+        }
+        toast("Username & profil disimpan!", "ok"); render();
       } catch (e) { toast(e.message, "err"); }
     };
     if ($("#acc-2fa-off")) $("#acc-2fa-off").onclick = async () => {
