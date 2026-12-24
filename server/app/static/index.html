@@ -332,6 +332,8 @@ function apiUrl(path, method) {
       p.startsWith("/api/tax/") ||
       p.startsWith("/api/finance/") ||
       p.startsWith("/api/employees") ||
+      p.startsWith("/api/attendance/") ||
+      p === "/api/staff-activity" ||
       p.startsWith("/api/playbox") ||
       p.startsWith("/api/suppliers") ||
       p.startsWith("/api/purchases") ||
@@ -863,6 +865,7 @@ function renderShell() {
       <button class="icon-btn" id="btn-eye" title="Sembunyikan nominal" aria-label="Sembunyikan nominal">${IC.eye}</button>
       <button id="btn-bell" title="Notifikasi" aria-label="Notifikasi">${IC.bell}<span id="bell-count">0</span></button>
       <button class="icon-btn" id="btn-hp" title="QR HP & TV" aria-label="QR HP & TV">${IC.phone}</button>
+      <button class="small" id="btn-absen" title="Absen Masuk / Pulang (GPS Rental)">Absen</button>
       <button class="small" id="btn-account" title="Akun, Ganti Password & 2FA">Akun</button>
       <button class="ghost icon-btn" id="signout" title="Keluar" aria-label="Keluar">${IC.logout}</button>
     </div>
@@ -897,6 +900,7 @@ function renderShell() {
   $("#btn-eye").onclick = function () { window.HIDE_MONEY = !window.HIDE_MONEY; $("#today-income").textContent = fmtMoney(S.today ? S.today.total_amount : 0); switchTab(S.tab); };
   $("#btn-bell").onclick = function () { openBellModal(); };
   $("#btn-hp").onclick = function () { openHpModal(); };
+  if ($("#btn-absen")) $("#btn-absen").onclick = function () { if (window.openAttendanceModal) window.openAttendanceModal(); };
   if ($("#btn-account")) $("#btn-account").onclick = function () { if (window.openAccountModal) window.openAccountModal(); };
   document.querySelectorAll("nav button").forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
   updateGrid();

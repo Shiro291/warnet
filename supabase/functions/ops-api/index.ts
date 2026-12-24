@@ -1,4 +1,4 @@
-// Supabase Edge Function: ops-api (v2 - smart anti-collision QRIS webhook + dedup + atomic CAS + ops, hr, playbox, suppliers, assets, ads, analytics, tax, finance, audit, unit-logs)
+// Supabase Edge Function: ops-api (v3 - cashier transparency activity feed + geofenced GPS attendance + smart QRIS webhook)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -86,6 +86,46 @@ function parseRupiah(text: string): number | null {
   }
   return null;
 }
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+async function getAttendanceGeofence() {
+  const [latV, lngV, radV] = await Promise.all([
+    getSet("attendance_lat", -6.165182),
+    getSet("attendance_lng", 106.864307),
+    getSet("attendance_radius_m", 150),
+  ]);
+  const lat = Number(latV);
+  const lng = Number(lngV);
+  const radius_m = Math.max(20, Math.min(5000, Number(radV) || 150));
+  return {
+    lat: Number.isFinite(lat) ? lat : -6.165182,
+    lng: Number.isFinite(lng) ? lng : 106.864307,
+    radius_m,
+  };
+}
+function parseGpsCoords(b: Record<string, unknown>): { lat: number; lng: number } | null {
+  const lat = Number(b.lat);
+  const lng = Number(b.lng);
+  if (b.lat === undefined || b.lat === null || b.lat === "" || b.lng === undefined || b.lng === null || b.lng === "") return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+function normalizeActor(raw: unknown): string {
+  const s = String(raw || "").trim();
+  if (!s) return "system";
+  if (s.startsWith("manual:")) return s.slice(7) || "kasir";
+  if (s.startsWith("qris_auto:")) return "qris-auto";
+  return s;
+}
 function notifFingerprint(pkg: string, rawText: string, notifId: unknown, postTime: unknown): string {
   const idPart = notifId !== undefined && notifId !== null && String(notifId) !== "" ? `${notifId}:${postTime ?? ""}` : `${Math.floor(Date.now() / 120_000)}`;
   const raw = `${pkg}|${rawText.toLowerCase().slice(0, 120)}|${idPart}`;
@@ -133,7 +173,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.5.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.0" });
 
     // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
     if (path === "/api/unit-logs" && method === "GET") {
@@ -244,16 +284,228 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // HR: Employees, Absen PIN, Kasbon, Payroll
+    // Staff Attendance (Geofenced GPS) & Transparency Activity Feed
+    if (path === "/api/attendance/me" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const gf = await getAttendanceGeofence();
+      const uname = String(u.username || "");
+      const [openR, recR] = await Promise.all([
+        db.from("attendances").select("*").or(`user_id.eq.${u.id},username.eq.${uname}`).is("clock_out", null).order("clock_in", { ascending: false }).limit(1).maybeSingle(),
+        db.from("attendances").select("*").or(`user_id.eq.${u.id},username.eq.${uname}`).order("clock_in", { ascending: false }).limit(20),
+      ]);
+      return json({
+        user: { id: u.id, username: uname, full_name: String(u.full_name || uname), role: String(u.role) },
+        open_attendance: openR.data || null,
+        recent: recR.data || [],
+        geofence: gf,
+      });
+    }
+    if (path === "/api/attendance/check" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      const coords = parseGpsCoords(b);
+      if (!coords) {
+        return err(422, "gps_required", "Izin lokasi GPS wajib aktif untuk absen di area rental.");
+      }
+      const gf = await getAttendanceGeofence();
+      const dist = Math.round(haversineMeters(coords.lat, coords.lng, gf.lat, gf.lng));
+      const uname = String(u.username || "");
+      const fname = String(u.full_name || uname);
+      if (dist > gf.radius_m) {
+        await recordAudit(
+          uname,
+          "attendance_rejected_geofence",
+          `Absen GPS (${dist}m)`,
+          `Ditolak di luar radius rental (${dist}m > ${gf.radius_m}m) @ ${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}`,
+          5
+        );
+        return json({
+          code: "outside_geofence",
+          detail: `Di luar area rental (${dist} m dari titik rental, maksimal ${gf.radius_m} m). Absen hanya bisa dilakukan di lokasi rental.`,
+          distance_m: dist,
+          radius_m: gf.radius_m,
+          rental_lat: gf.lat,
+          rental_lng: gf.lng,
+        }, 403);
+      }
+      const { data: openAtt } = await db
+        .from("attendances")
+        .select("*")
+        .or(`user_id.eq.${u.id},username.eq.${uname}`)
+        .is("clock_out", null)
+        .order("clock_in", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (openAtt) {
+        const { data: upd, error: uErr } = await db
+          .from("attendances")
+          .update({
+            clock_out: nowIso(),
+            clock_out_lat: coords.lat,
+            clock_out_lng: coords.lng,
+            clock_out_distance_m: dist,
+          })
+          .eq("id", openAtt.id)
+          .select()
+          .single();
+        if (uErr) return err(500, "attendance_error", uErr.message);
+        await recordAudit(uname, "attendance_clock_out", `Absen Pulang (${dist}m)`, `${fname} absen pulang (${dist}m dari rental)`, 0);
+        return json({ action: "clock_out", distance_m: dist, radius_m: gf.radius_m, attendance: upd });
+      }
+      const { data: empMatch } = await db
+        .from("employees")
+        .select("id")
+        .ilike("nama", `%${uname}%`)
+        .eq("is_active", true)
+        .limit(1)
+        .maybeSingle();
+      const { data: ins, error: iErr } = await db
+        .from("attendances")
+        .insert({
+          employee_id: empMatch ? empMatch.id : null,
+          user_id: u.id,
+          username: uname,
+          full_name: fname,
+          clock_in: nowIso(),
+          clock_in_lat: coords.lat,
+          clock_in_lng: coords.lng,
+          clock_in_distance_m: dist,
+        })
+        .select()
+        .single();
+      if (iErr) return err(500, "attendance_error", iErr.message);
+      await recordAudit(uname, "attendance_clock_in", `Absen Masuk (${dist}m)`, `${fname} absen masuk (${dist}m dari rental)`, 0);
+      return json({ action: "clock_in", distance_m: dist, radius_m: gf.radius_m, attendance: ins });
+    }
+    if (path === "/api/staff-activity" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const filterCashier = String(url.searchParams.get("cashier") || "").trim().toLowerCase();
+      const lim = Math.max(10, Math.min(200, Number(url.searchParams.get("limit") || 80)));
+      const [ordR, txR, posR, attR, audR] = await Promise.all([
+        db.from("self_orders").select("id,order_code,pc_name,order_type,minutes,total_amount,status,approved_by,created_at,resolved_at").order("created_at", { ascending: false }).limit(60),
+        db.from("transactions").select("id,pc_name,kind,tier,duration_minutes,amount_paid,pay_method,cashier,note,is_void,sold_at").order("sold_at", { ascending: false }).limit(60),
+        db.from("pos_sales").select("id,seat,pay_method,total,cashier,note,sold_at").order("sold_at", { ascending: false }).limit(60),
+        db.from("attendances").select("id,employee_id,user_id,username,full_name,clock_in,clock_out,clock_in_distance_m,clock_out_distance_m").order("clock_in", { ascending: false }).limit(60),
+        db.from("audit_logs").select("id,actor,action,target,detail,risk_points,created_at").order("created_at", { ascending: false }).limit(60),
+      ]);
+      const items: Array<{ at: string; actor: string; kind: string; badge: string; detail: string; amount: number | null; status: string }> = [];
+      const actorSet = new Set<string>(["kasir1", "kasir2", "owner"]);
+      const summary: Record<string, { acc: number; reject: number; tx: number; pos: number; absen: number; total_rp: number }> = {};
+      const touch = (a: string) => {
+        if (!a) return;
+        actorSet.add(a);
+        if (!summary[a]) summary[a] = { acc: 0, reject: 0, tx: 0, pos: 0, absen: 0, total_rp: 0 };
+      };
+      for (const o of ordR.data || []) {
+        const actor = o.approved_by ? normalizeActor(o.approved_by) : "member";
+        if (actor !== "member") touch(actor);
+        const st = String(o.status || "pending");
+        const isAcc = st === "approved";
+        const isRej = st === "rejected";
+        if (isAcc && summary[actor]) { summary[actor].acc += 1; }
+        if (isRej && summary[actor]) { summary[actor].reject += 1; }
+        items.push({
+          at: String(o.resolved_at || o.created_at || nowIso()),
+          actor,
+          kind: "order",
+          badge: isAcc ? "ACC" : isRej ? "TOLAK" : "PENDING",
+          detail: `${o.order_code} · ${o.pc_name || "-"} · ${o.order_type}${o.minutes ? ` ${o.minutes}m` : ""}`,
+          amount: Number(o.total_amount) || 0,
+          status: st,
+        });
+      }
+      for (const t of txR.data || []) {
+        const actor = normalizeActor(t.cashier || "kasir");
+        touch(actor);
+        if (!t.is_void && summary[actor]) { summary[actor].tx += 1; summary[actor].total_rp += Number(t.amount_paid) || 0; }
+        items.push({
+          at: String(t.sold_at || nowIso()),
+          actor,
+          kind: "rental",
+          badge: t.is_void ? "VOID" : "LAYANI PS",
+          detail: `${t.pc_name || "-"} · ${t.tier || t.kind || "Sesi"}${t.duration_minutes ? ` ${t.duration_minutes}m` : ""}${t.note ? ` (${t.note})` : ""}`,
+          amount: Number(t.amount_paid) || 0,
+          status: t.is_void ? "void" : "ok",
+        });
+      }
+      for (const s of posR.data || []) {
+        const actor = normalizeActor(s.cashier || "kasir");
+        touch(actor);
+        if (summary[actor]) { summary[actor].pos += 1; summary[actor].total_rp += Number(s.total) || 0; }
+        items.push({
+          at: String(s.sold_at || nowIso()),
+          actor,
+          kind: "fnb",
+          badge: "LAYANI F&B",
+          detail: `${s.seat || "Konter"} · ${s.pay_method || "tunai"}${s.note ? ` (${s.note})` : ""}`,
+          amount: Number(s.total) || 0,
+          status: "ok",
+        });
+      }
+      for (const a of attR.data || []) {
+        const actor = normalizeActor(a.username || a.full_name || `emp#${a.employee_id || a.id}`);
+        touch(actor);
+        if (summary[actor]) summary[actor].absen += 1;
+        const dIn = a.clock_in_distance_m !== null && a.clock_in_distance_m !== undefined ? ` (${Math.round(Number(a.clock_in_distance_m))}m)` : "";
+        items.push({
+          at: String(a.clock_in || nowIso()),
+          actor,
+          kind: "absen",
+          badge: "ABSEN MASUK",
+          detail: `${a.full_name || actor}${dIn}`,
+          amount: null,
+          status: "ok",
+        });
+        if (a.clock_out) {
+          const dOut = a.clock_out_distance_m !== null && a.clock_out_distance_m !== undefined ? ` (${Math.round(Number(a.clock_out_distance_m))}m)` : "";
+          items.push({
+            at: String(a.clock_out),
+            actor,
+            kind: "absen",
+            badge: "ABSEN PULANG",
+            detail: `${a.full_name || actor}${dOut}`,
+            amount: null,
+            status: "ok",
+          });
+        }
+      }
+      for (const au of audR.data || []) {
+        const act = String(au.action || "");
+        if (act === "attendance_clock_in" || act === "attendance_clock_out") continue;
+        const actor = normalizeActor(au.actor);
+        touch(actor);
+        items.push({
+          at: String(au.created_at || nowIso()),
+          actor,
+          kind: "audit",
+          badge: act === "attendance_rejected_geofence" ? "GPS DITOLAK" : act === "tx_void" ? "VOID" : "AUDIT",
+          detail: `${au.target || act}${au.detail ? `: ${au.detail}` : ""}`,
+          amount: null,
+          status: Number(au.risk_points) > 0 ? "warn" : "ok",
+        });
+      }
+      items.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+      const filtered = filterCashier
+        ? items.filter((it) => it.actor.toLowerCase() === filterCashier || it.actor.toLowerCase().includes(filterCashier))
+        : items;
+      return json({
+        items: filtered.slice(0, lim),
+        actors: Array.from(actorSet).sort(),
+        summary,
+      });
+    }
+
+    // HR: Employees, Absen PIN + GPS, Kasbon, Payroll
     if (path === "/api/employees" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
-      const [emR, atR, kbR, pyR] = await Promise.all([
+      const [emR, atR, kbR, pyR, gf] = await Promise.all([
         db.from("employees").select("*").eq("is_active", true).order("id"),
-        db.from("attendances").select("*").order("clock_in", { ascending: false }).limit(30),
+        db.from("attendances").select("*").order("clock_in", { ascending: false }).limit(50),
         db.from("kasbons").select("*").eq("lunas", false).order("created_at", { ascending: false }),
         db.from("payrolls").select("*").order("paid_at", { ascending: false }).limit(20),
+        getAttendanceGeofence(),
       ]);
-      return json({ employees: emR.data || [], attendances: atR.data || [], kasbons: kbR.data || [], payrolls: pyR.data || [] });
+      return json({ employees: emR.data || [], attendances: atR.data || [], kasbons: kbR.data || [], payrolls: pyR.data || [], geofence: gf });
     }
     if (path === "/api/employees" && method === "POST") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
@@ -266,9 +518,48 @@ Deno.serve(async (req: Request) => {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
       const { data: emp } = await db.from("employees").select("*").eq("id", Number(b.employee_id)).maybeSingle();
       if (!emp || String(emp.pin_code) !== String(b.pin_code || "")) return err(401, "wrong_pin", "PIN karyawan salah.");
+      const coords = parseGpsCoords(b);
+      if (!coords) return err(422, "gps_required", "Izin lokasi GPS wajib aktif untuk absen di area rental.");
+      const gf = await getAttendanceGeofence();
+      const dist = Math.round(haversineMeters(coords.lat, coords.lng, gf.lat, gf.lng));
+      if (dist > gf.radius_m) {
+        await recordAudit(
+          String(u.username || emp.nama),
+          "attendance_rejected_geofence",
+          `Absen PIN ${emp.nama} (${dist}m)`,
+          `Ditolak di luar radius rental (${dist}m > ${gf.radius_m}m)`,
+          5
+        );
+        return json({
+          code: "outside_geofence",
+          detail: `Di luar area rental (${dist} m dari titik rental, maksimal ${gf.radius_m} m).`,
+          distance_m: dist,
+          radius_m: gf.radius_m,
+        }, 403);
+      }
       const { data: openAtt } = await db.from("attendances").select("*").eq("employee_id", emp.id).is("clock_out", null).order("clock_in", { ascending: false }).limit(1).maybeSingle();
-      if (openAtt) return json({ action: "clock_out", attendance: (await db.from("attendances").update({ clock_out: nowIso() }).eq("id", openAtt.id).select().single()).data });
-      return json({ action: "clock_in", attendance: (await db.from("attendances").insert({ employee_id: emp.id, clock_in: nowIso() }).select().single()).data });
+      if (openAtt) {
+        const upd = (await db.from("attendances").update({
+          clock_out: nowIso(),
+          clock_out_lat: coords.lat,
+          clock_out_lng: coords.lng,
+          clock_out_distance_m: dist,
+        }).eq("id", openAtt.id).select().single()).data;
+        await recordAudit(String(u.username || emp.nama), "attendance_clock_out", `Absen Pulang PIN ${emp.nama}`, `${dist}m dari rental`, 0);
+        return json({ action: "clock_out", distance_m: dist, attendance: upd });
+      }
+      const ins = (await db.from("attendances").insert({
+        employee_id: emp.id,
+        user_id: u.id,
+        username: String(u.username || ""),
+        full_name: String(emp.nama),
+        clock_in: nowIso(),
+        clock_in_lat: coords.lat,
+        clock_in_lng: coords.lng,
+        clock_in_distance_m: dist,
+      }).select().single()).data;
+      await recordAudit(String(u.username || emp.nama), "attendance_clock_in", `Absen Masuk PIN ${emp.nama}`, `${dist}m dari rental`, 0);
+      return json({ action: "clock_in", distance_m: dist, attendance: ins });
     }
     if (path === "/api/employees/kasbon" && method === "POST") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);

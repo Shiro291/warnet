@@ -455,19 +455,35 @@ async function loadOpsTab() {
         <div style="flex:1;min-width:200px"><label style="margin-top:0">Webhook Secret (untuk App Android)</label><input id="or-sec" value="${esc(st.qris_webhook_secret || "")}"></div>
         <button class="primary" id="or-save">Simpan Mode</button>
       </div>
-      <table><thead><tr><th>Kode / Unit</th><th>Detail &amp; Request</th><th class="num">Total</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
+      <table><thead><tr><th>Kode / Unit</th><th>Detail &amp; Request</th><th class="num">Total</th><th>Status</th><th>Dilayani Oleh</th><th>Aksi</th></tr></thead><tbody>
         ${oRes.orders.length ? oRes.orders.map(o => {
           const itemLines = Array.isArray(o.items) && o.items.length
             ? `<div class="small" style="margin-top:3px">${o.items.map(it => `${esc(it.nama)} x${it.qty}${it.note ? ` <span style="color:#fde68a">(${esc(it.note)})</span>` : ""}`).join(", ")}</div>`
             : "";
+          const rawBy = String(o.approved_by || "").trim();
+          const actorName = rawBy.startsWith("manual:") ? rawBy.slice(7) : (rawBy.startsWith("qris_auto:") ? "qris-auto" : rawBy);
+          let servedHtml = '<span class="small muted">Menunggu kasir</span>';
+          if (o.status === "approved" && actorName) {
+            const isAuto = rawBy.startsWith("qris_auto:");
+            const bg = isAuto ? "rgba(34,211,238,.16)" : "rgba(34,197,94,.16)";
+            const bd = isAuto ? "rgba(34,211,238,.45)" : "rgba(34,197,94,.45)";
+            const fg = isAuto ? "#67e8f9" : "#86efac";
+            const lbl = isAuto ? "AUTO" : "ACC";
+            servedHtml = `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:${bg};border:1px solid ${bd};color:${fg};font-size:11px;font-weight:700">${lbl}: ${esc(actorName)}</span>${o.resolved_at ? `<div class="small muted" style="margin-top:2px">${localStamp(o.resolved_at)}</div>` : ""}`;
+          } else if (o.status === "rejected" && actorName) {
+            servedHtml = `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(239,68,68,.16);border:1px solid rgba(239,68,68,.45);color:#fca5a5;font-size:11px;font-weight:700">TOLAK: ${esc(actorName)}</span>${o.resolved_at ? `<div class="small muted" style="margin-top:2px">${localStamp(o.resolved_at)}</div>` : ""}`;
+          } else if (actorName) {
+            servedHtml = `<span class="badge">${esc(actorName)}</span>`;
+          }
           return `<tr>
           <td><b>${esc(o.order_code)}</b><div class="small muted">${esc(o.pc_name)} · ${localStamp(o.created_at)}</div></td>
           <td>${esc(o.order_type)} ${o.minutes ? o.minutes+"m" : ""} (${esc(o.pay_method)})${itemLines}${o.notif_raw ? `<div class="small muted">Notif: ${esc(o.notif_raw)}</div>` : ""}</td>
           <td class="num"><b>${fmtMoney(o.total_amount)}</b>${o.unique_code ? `<div class="small muted">unik +${o.unique_code}</div>` : ""}</td>
-          <td><span class="badge">${esc(o.status)}</span>${o.approved_by ? `<div class="small muted">${esc(o.approved_by)}</div>` : ""}</td>
+          <td><span class="badge">${esc(o.status)}</span></td>
+          <td>${servedHtml}</td>
           <td>${o.status === "pending" ? `<button class="qris-btn small" data-oqris="${o.total_amount}" data-ocode="${esc(o.order_code)}">QRIS</button> <button class="primary small" data-oacc="${o.id}">ACC</button> <button class="danger small" data-orej="${o.id}">Tolak</button>` : "-"}</td>
         </tr>`;
-        }).join("") : '<tr><td colspan="5" class="muted">Belum ada order mandiri.</td></tr>'}
+        }).join("") : '<tr><td colspan="6" class="muted">Belum ada order mandiri.</td></tr>'}
       </tbody></table>`;
     body.querySelectorAll("[data-oqris]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.oqris, `Order ${b.dataset.ocode}`));
     $("#or-save").onclick = async () => {
@@ -555,8 +571,81 @@ async function loadOpsTab() {
       catch (e) { toast(e.message, "err"); }
     });
   } else if (OPS_SUB === "hr") {
-    const r = await api("/api/employees");
-    body.innerHTML = `<h3>Karyawan, Absen PIN, Kasbon & Gaji</h3>
+    const filterKey = window._ACT_FILTER || "";
+    const [r, meAtt, actRes] = await Promise.all([
+      api("/api/employees"),
+      api("/api/attendance/me"),
+      api(`/api/staff-activity${filterKey ? `?cashier=${encodeURIComponent(filterKey)}` : ""}`),
+    ]);
+    if (OPS_SUB !== curSub || !body.isConnected) return;
+    const gf = meAtt.geofence || r.geofence || { lat: -6.165182, lng: 106.864307, radius_m: 150 };
+    const isOpen = !!meAtt.open_attendance;
+    const owner = typeof isOwnerRole === "function" && isOwnerRole();
+    const sumEntries = Object.entries(actRes.summary || {}).filter(([k]) => k && k !== "system" && k !== "member");
+    const badgeHtml = (b) => {
+      const s = String(b || "");
+      let bg = "rgba(148,163,184,.15)", bd = "rgba(148,163,184,.35)", fg = "#cbd5e1";
+      if (s === "ACC" || s === "ABSEN MASUK") { bg = "rgba(34,197,94,.16)"; bd = "rgba(34,197,94,.45)"; fg = "#86efac"; }
+      else if (s === "TOLAK" || s === "GPS DITOLAK" || s === "VOID") { bg = "rgba(239,68,68,.16)"; bd = "rgba(239,68,68,.45)"; fg = "#fca5a5"; }
+      else if (s === "LAYANI PS" || s === "LAYANI F&B") { bg = "rgba(14,165,233,.16)"; bd = "rgba(14,165,233,.45)"; fg = "#7dd3fc"; }
+      else if (s === "ABSEN PULANG") { bg = "rgba(234,179,8,.16)"; bd = "rgba(234,179,8,.45)"; fg = "#fde047"; }
+      return `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:${bg};border:1px solid ${bd};color:${fg};font-size:10px;font-weight:700">${esc(s)}</span>`;
+    };
+    body.innerHTML = `
+      <div style="background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+          <div>
+            <h3 style="margin:0 0 4px">Absen Kasir (Geofence GPS Rental)</h3>
+            <div class="small muted">Titik rental: <b>${Number(gf.lat).toFixed(6)}, ${Number(gf.lng).toFixed(6)}</b> · Radius izin: <b>${Math.round(Number(gf.radius_m))} m</b></div>
+            <div class="small" style="margin-top:6px">Akun login: <b>${esc(meAtt.user.full_name)}</b> (${esc(meAtt.user.username)}) · Status: ${isOpen ? `<span style="color:#86efac;font-weight:700">Sedang Bertugas</span> <span class="muted">(masuk ${localStamp(meAtt.open_attendance.clock_in)})</span>` : `<span class="muted">Belum Absen Masuk</span>`}</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="${isOpen ? "danger" : "primary"}" id="att-gps-btn">${isOpen ? "Absen Pulang (GPS)" : "Absen Masuk (GPS)"}</button>
+          </div>
+        </div>
+        <div id="att-gps-msg" class="small" style="margin-top:8px"></div>
+        ${owner ? `<div class="filters" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+          <div><label>Latitude Rental</label><input id="gf-lat" type="number" step="0.000001" value="${esc(gf.lat)}" style="width:130px"></div>
+          <div><label>Longitude Rental</label><input id="gf-lng" type="number" step="0.000001" value="${esc(gf.lng)}" style="width:130px"></div>
+          <div><label>Radius (meter)</label><input id="gf-rad" type="number" min="20" max="5000" value="${Math.round(Number(gf.radius_m))}" style="width:100px"></div>
+          <button id="gf-save">Simpan Titik Rental</button>
+        </div>` : ""}
+      </div>
+
+      <h3>Transparansi Aktivitas Kasir</h3>
+      ${sumEntries.length ? `<div class="stats" style="margin-bottom:12px">${sumEntries.map(([name, st]) => `<div class="stat">
+        <div class="k">${esc(name)}</div>
+        <div class="v" style="font-size:16px">${fmtMoney(st.total_rp)}</div>
+        <div class="small muted">ACC ${st.acc} · Tolak ${st.reject} · PS ${st.tx} · F&amp;B ${st.pos} · Absen ${st.absen}</div>
+      </div>`).join("")}</div>` : ""}
+      <div class="filters" style="margin-bottom:10px">
+        <div><label>Filter Akun Kasir</label><select id="act-filter">
+          <option value="">Semua Akun</option>
+          ${(actRes.actors || []).map(a => `<option value="${esc(a)}" ${filterKey === a ? "selected" : ""}>${esc(a)}</option>`).join("")}
+        </select></div>
+        <button id="act-refresh">Segarkan</button>
+      </div>
+      <table><thead><tr><th>Waktu</th><th>Dilakukan Oleh</th><th>Aksi</th><th>Detail</th><th class="num">Nominal</th></tr></thead><tbody>
+        ${(actRes.items || []).length ? actRes.items.map(it => `<tr>
+          <td class="small muted">${localStamp(it.at)}</td>
+          <td><b>${esc(it.actor)}</b></td>
+          <td>${badgeHtml(it.badge)}</td>
+          <td>${esc(it.detail)}</td>
+          <td class="num">${it.amount !== null && it.amount !== undefined ? fmtMoney(it.amount) : "-"}</td>
+        </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada aktivitas.</td></tr>'}
+      </tbody></table>
+
+      <h3 style="margin-top:20px">Riwayat Absensi GPS</h3>
+      <table><thead><tr><th>Kasir / Karyawan</th><th>Masuk</th><th>Pulang</th><th class="num">Jarak GPS</th></tr></thead><tbody>
+        ${(r.attendances || []).length ? r.attendances.slice(0, 25).map(a => {
+          const who = a.full_name || a.username || ("EMP #" + (a.employee_id || "-"));
+          const dIn = a.clock_in_distance_m != null ? `${Math.round(Number(a.clock_in_distance_m))} m` : "-";
+          const dOut = a.clock_out_distance_m != null ? ` / ${Math.round(Number(a.clock_out_distance_m))} m` : "";
+          return `<tr><td><b>${esc(who)}</b>${a.username ? `<div class="small muted">${esc(a.username)}</div>` : ""}</td><td>${localStamp(a.clock_in)}</td><td>${a.clock_out ? localStamp(a.clock_out) : '<span class="badge">aktif</span>'}</td><td class="num">${dIn}${dOut}</td></tr>`;
+        }).join("") : '<tr><td colspan="4" class="muted">Belum ada riwayat absensi.</td></tr>'}
+      </tbody></table>
+
+      <h3 style="margin-top:20px">Karyawan, Absen PIN (GPS), Kasbon & Gaji</h3>
       <div class="filters">
         <div><label>Nama</label><input id="em-nm" placeholder="Nama"></div>
         <div><label>PIN</label><input id="em-pin" value="1234" style="width:80px"></div>
@@ -567,11 +656,51 @@ async function loadOpsTab() {
         ${r.employees.length ? r.employees.map(e => `<tr><td><b>${esc(e.nama)}</b> (${esc(e.jabatan)})</td><td class="num">${fmtMoney(e.gaji_pokok)}</td>
           <td><button class="small" data-absen="${e.id}">Absen PIN</button> <button class="small" data-kasbon="${e.id}">+ Kasbon</button> <button class="primary small" data-gaji="${e.id}">Proses Gaji</button></td></tr>`).join("") : '<tr><td colspan="3" class="muted">Belum ada data karyawan.</td></tr>'}
       </tbody></table>`;
+    const readGps = () => new Promise((resolve, reject) => {
+      if (!navigator.geolocation) return reject(new Error("Browser tidak mendukung GPS."));
+      navigator.geolocation.getCurrentPosition(
+        pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0) }),
+        err => reject(new Error(err.code === 1 ? "Izin lokasi GPS ditolak. Aktifkan izin lokasi di browser." : "Gagal mengambil koordinat GPS. Pastikan GPS aktif.")),
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      );
+    });
+    $("#att-gps-btn").onclick = async () => {
+      const msg = $("#att-gps-msg");
+      const btn = $("#att-gps-btn");
+      btn.disabled = true;
+      msg.innerHTML = `<span class="muted">Mengambil lokasi GPS perangkat...</span>`;
+      try {
+        const g = await readGps();
+        const res = await api("/api/attendance/check", { method: "POST", body: JSON.stringify({ lat: g.lat, lng: g.lng }) });
+        const lbl = res.action === "clock_in" ? "Absen Masuk berhasil" : "Absen Pulang berhasil";
+        toast(`${lbl} (${res.distance_m} m dari rental)`, "ok", 5000);
+        loadOpsTab();
+      } catch (e) {
+        msg.innerHTML = `<span style="color:#fca5a5">${esc(e.message || e)}</span>`;
+        toast(e.message || String(e), "err", 6000);
+      } finally { btn.disabled = false; }
+    };
+    const gfSave = $("#gf-save");
+    if (gfSave) gfSave.onclick = async () => {
+      const lat = parseFloat($("#gf-lat").value);
+      const lng = parseFloat($("#gf-lng").value);
+      const rad = Math.max(20, Math.min(5000, parseInt($("#gf-rad").value, 10) || 150));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return toast("Koordinat tidak valid", "err");
+      await api("/api/settings", { method: "PUT", body: JSON.stringify({ attendance_lat: lat, attendance_lng: lng, attendance_radius_m: rad }) });
+      toast("Titik & radius geofence rental disimpan", "ok");
+      loadOpsTab();
+    };
+    $("#act-filter").onchange = () => { window._ACT_FILTER = $("#act-filter").value; loadOpsTab(); };
+    $("#act-refresh").onclick = () => loadOpsTab();
     $("#em-add").onclick = async () => { await api("/api/employees", { method: "POST", body: JSON.stringify({ nama: $("#em-nm").value, pin_code: $("#em-pin").value, gaji_pokok: +$("#em-gj").value || 0 }) }); loadOpsTab(); };
     body.querySelectorAll("[data-absen]").forEach(b => b.onclick = async () => {
       const pin = prompt("Masukkan PIN karyawan:"); if (!pin) return;
-      try { const res = await api("/api/employees/absen", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.absen, pin_code: pin }) }); toast("Absen: " + res.action, "ok"); }
-      catch (e) { toast(e.message, "err"); }
+      try {
+        const g = await readGps();
+        const res = await api("/api/employees/absen", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.absen, pin_code: pin, lat: g.lat, lng: g.lng }) });
+        toast(`Absen ${res.action} berhasil (${res.distance_m} m)`, "ok");
+        loadOpsTab();
+      } catch (e) { toast(e.message, "err", 6000); }
     });
     body.querySelectorAll("[data-kasbon]").forEach(b => b.onclick = async () => {
       const amt = +prompt("Nominal kasbon (Rp):", "200000"); if (!amt) return;
@@ -2104,3 +2233,8 @@ async function pollPendingOrders() {
 setInterval(pollPendingOrders, 6000);
 setTimeout(pollPendingOrders, 2200);
 document.addEventListener("pointerdown", () => { try { ensureAudio(); } catch (e) {} }, { once: true });
+
+window.openAttendanceModal = function () {
+  OPS_SUB = "hr";
+  switchTab("ops");
+};
