@@ -5,9 +5,11 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,12 +25,34 @@ import android.widget.EditText
 import android.widget.Toast
 
 class MainActivity : Activity() {
+    companion object {
+        const val ACTION_UNLOCK_HIDE = "id.warnet.tvagent.ACTION_UNLOCK_HIDE"
+        const val ACTION_LOCK_SHOW = "id.warnet.tvagent.ACTION_LOCK_SHOW"
+    }
+
     private lateinit var webView: WebView
     private val prefs by lazy { getSharedPreferences("warnet_tv", Context.MODE_PRIVATE) }
     private val defaultDash = "https://premiumgaming.vercel.app"
-    private val defaultApi = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/portal-api"
+    private val defaultApi = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/member-api"
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_UNLOCK_HIDE -> {
+                    applyLockState(false)
+                    // Move big QR/timer screen to background so PS4/PS5 HDMI input shows full-screen.
+                    moveTaskToBack(true)
+                }
+                ACTION_LOCK_SHOW -> {
+                    hideSystemUi()
+                    applyLockState(true)
+                    loadUnitUrl(force = false)
+                }
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "UnspecifiedRegisterReceiverFlag")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(
@@ -49,6 +73,16 @@ class MainActivity : Activity() {
         setContentView(webView)
         startForegroundService(Intent(this, TvAgentService::class.java))
 
+        val filter = IntentFilter().apply {
+            addAction(ACTION_UNLOCK_HIDE)
+            addAction(ACTION_LOCK_SHOW)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(stateReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(stateReceiver, filter)
+        }
+
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
@@ -56,15 +90,23 @@ class MainActivity : Activity() {
         val url = prefs.getString("server_url", "") ?: ""
         if (url.isEmpty()) {
             prefs.edit().putString("server_url", defaultDash).putString("api_base", defaultApi).apply()
-            webView.loadUrl("$defaultDash/tv")
-        } else {
-            if ((prefs.getString("api_base", "") ?: "").isEmpty()) {
-                val inferred = if (url.contains("vercel.app")) defaultApi else url
-                prefs.edit().putString("api_base", inferred).apply()
-            }
-            webView.loadUrl("${url.trimEnd('/')}/tv")
+        } else if ((prefs.getString("api_base", "") ?: "").isEmpty()) {
+            val inferred = if (url.contains("vercel.app")) defaultApi else url
+            prefs.edit().putString("api_base", inferred).apply()
         }
-        applyLockState(prefs.getBoolean("tv_locked", true))
+
+        // If session is already active (berjalan), immediately stay out of the way of HDMI.
+        if (!prefs.getBoolean("tv_locked", true)) {
+            moveTaskToBack(true)
+        } else {
+            loadUnitUrl(force = true)
+            applyLockState(true)
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(stateReceiver) }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -73,24 +115,32 @@ class MainActivity : Activity() {
         if (prefs.getBoolean("tv_locked", true)) {
             hideSystemUi()
             applyLockState(true)
-            val base = (prefs.getString("server_url", defaultDash) ?: defaultDash).trimEnd('/')
-            val tok = prefs.getString("tv_token", "") ?: ""
-            val target = if (tok.isNotEmpty()) "$base/tv/$tok" else "$base/tv"
-            if (webView.url != target) webView.loadUrl(target)
+            loadUnitUrl(force = false)
+        } else {
+            moveTaskToBack(true)
         }
     }
 
     override fun onResume() {
         super.onResume()
-        hideSystemUi()
-        if (prefs.getBoolean("tv_locked", true)) {
-            applyLockState(true)
+        if (!prefs.getBoolean("tv_locked", true)) {
+            moveTaskToBack(true)
+            return
         }
+        hideSystemUi()
+        applyLockState(true)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemUi()
+        if (hasFocus && prefs.getBoolean("tv_locked", true)) hideSystemUi()
+    }
+
+    private fun loadUnitUrl(force: Boolean) {
+        val base = (prefs.getString("server_url", defaultDash) ?: defaultDash).trimEnd('/')
+        val tok = prefs.getString("tv_token", "") ?: ""
+        val target = if (tok.isNotEmpty()) "$base/tv/$tok" else "$base/tv"
+        if (force || webView.url != target) webView.loadUrl(target)
     }
 
     // Block BACK/HOME/MENU/APP_SWITCH inside the activity while locked
@@ -132,11 +182,9 @@ class MainActivity : Activity() {
             if (dpm.isDeviceOwnerApp(packageName)) {
                 dpm.setLockTaskPackages(admin, arrayOf(packageName))
                 if (locked) startLockTask() else stopLockTask()
-            } else if (locked) {
-                val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-                if (am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) startLockTask()
             } else {
-                stopLockTask()
+                // Only use LockTask when Device Owner so we never trigger annoying Pinning prompts
+                if (!locked) stopLockTask()
             }
         }
     }
@@ -155,7 +203,7 @@ class MainActivity : Activity() {
                 if (url.startsWith("http")) {
                     val api = if (url.contains("vercel.app")) defaultApi else url
                     prefs.edit().putString("server_url", url).putString("api_base", api).apply()
-                    webView.loadUrl("$url/tv")
+                    loadUnitUrl(force = true)
                 } else {
                     Toast.makeText(this, "Harus diawali http:// atau https://", Toast.LENGTH_SHORT).show()
                     askServerUrl()
@@ -168,6 +216,15 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun setToken(token: String) {
             prefs.edit().putString("tv_token", token.trim()).apply()
+        }
+
+        @JavascriptInterface
+        fun unlockByStaff() {
+            runOnUiThread {
+                prefs.edit().putBoolean("tv_locked", false).apply()
+                applyLockState(false)
+                moveTaskToBack(true)
+            }
         }
     }
 }

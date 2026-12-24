@@ -1,10 +1,14 @@
 package id.warnet.tvagent
 
 import android.app.*
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -33,6 +37,8 @@ class TvAgentService : Service() {
                 updateOverlay()
                 if (remainingSec <= 0) {
                     screenState = "habis"
+                    getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+                        .edit().putBoolean("tv_locked", true).apply()
                     lockTvScreen()
                 }
             }
@@ -43,7 +49,7 @@ class TvAgentService : Service() {
     private val poller = object : Runnable {
         override fun run() {
             pool.execute { pollServer() }
-            ui.postDelayed(this, 5000)
+            ui.postDelayed(this, 4000)
         }
     }
 
@@ -95,11 +101,16 @@ class TvAgentService : Service() {
                 val sisa = json.optLong("sisa_detik", 0L)
                 prefs.edit().putBoolean("tv_locked", newState != "berjalan").apply()
                 ui.post {
-                    val wasLocked = screenState != "berjalan"
+                    val prevState = screenState
                     screenState = newState
                     remainingSec = sisa
                     updateOverlay()
-                    if (newState != "berjalan" && !wasLocked) lockTvScreen()
+                    if (newState == "berjalan" && prevState != "berjalan") {
+                        // Hide big QR/timer screen so PS4/PS5 HDMI input shows full-screen!
+                        sendBroadcast(Intent(MainActivity.ACTION_UNLOCK_HIDE).setPackage(packageName))
+                    } else if (newState != "berjalan" && prevState == "berjalan") {
+                        lockTvScreen()
+                    }
                 }
             }
             conn.disconnect()
@@ -107,19 +118,21 @@ class TvAgentService : Service() {
     }
 
     private fun lockTvScreen() {
-        // Optional smart-plug/TV-sleep off via Device Admin when configured
-        runCatching {
-            val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("sleep_on_expire", false)) {
-                val dpm = getSystemService(DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
-                val admin = android.content.ComponentName(this, AdminReceiver::class.java)
-                if (dpm.isAdminActive(admin)) dpm.lockNow()
-            }
-        }
+        removeOverlay()
+        sendBroadcast(Intent(MainActivity.ACTION_LOCK_SHOW).setPackage(packageName))
         val i = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         startActivity(i)
+        // Put TV to sleep/standby automatically when session ends (no Sonoff/Tasmota needed!)
+        runCatching {
+            val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("sleep_on_expire", true)) {
+                val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                val admin = ComponentName(this, AdminReceiver::class.java)
+                if (dpm.isAdminActive(admin)) dpm.lockNow()
+            }
+        }
     }
 
     private fun updateOverlay() {
@@ -129,11 +142,18 @@ class TvAgentService : Service() {
             return
         }
         if (overlayView == null) {
+            val bg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 24f
+                setColor(Color.argb(190, 9, 12, 22))
+                setStroke(2, Color.argb(160, 14, 165, 233))
+            }
             overlayView = TextView(this).apply {
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor("#38bdf8"))
                 textSize = 18f
-                setPadding(22, 10, 22, 10)
-                setBackgroundColor(Color.argb(210, 5, 8, 18))
+                typeface = Typeface.MONOSPACE
+                setPadding(24, 10, 24, 10)
+                background = bg
             }
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -144,7 +164,7 @@ class TvAgentService : Service() {
             ).apply {
                 gravity = Gravity.TOP or Gravity.END
                 x = 24
-                y = 24
+                y = 20
             }
             runCatching { wm?.addView(overlayView, params) }
         }
@@ -156,9 +176,9 @@ class TvAgentService : Service() {
             text = txt
             setTextColor(
                 when {
-                    remainingSec <= 60 -> Color.parseColor("#ff1fb3")
+                    remainingSec <= 60 -> Color.parseColor("#f472b6")
                     remainingSec <= 300 -> Color.parseColor("#fbbf24")
-                    else -> Color.parseColor("#00d4ff")
+                    else -> Color.parseColor("#38bdf8")
                 }
             )
         }
