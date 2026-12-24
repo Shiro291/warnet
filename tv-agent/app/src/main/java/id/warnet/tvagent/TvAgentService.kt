@@ -9,10 +9,14 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.tv.TvContract
+import android.media.tv.TvInputInfo
+import android.media.tv.TvInputManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
@@ -49,7 +53,7 @@ class TvAgentService : Service() {
     private val poller = object : Runnable {
         override fun run() {
             pool.execute { pollServer() }
-            ui.postDelayed(this, 4000)
+            ui.postDelayed(this, 3500)
         }
     }
 
@@ -78,7 +82,7 @@ class TvAgentService : Service() {
         }
         val notif = Notification.Builder(this, chId)
             .setContentTitle("Premium Gaming TV")
-            .setContentText("Memantau status sesi & timer overlay")
+            .setContentText("Memantau sesi, auto-HDMI PS & timer overlay")
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .build()
         startForeground(101, notif)
@@ -106,8 +110,7 @@ class TvAgentService : Service() {
                     remainingSec = sisa
                     updateOverlay()
                     if (newState == "berjalan" && prevState != "berjalan") {
-                        // Hide big QR/timer screen so PS4/PS5 HDMI input shows full-screen!
-                        sendBroadcast(Intent(MainActivity.ACTION_UNLOCK_HIDE).setPackage(packageName))
+                        wakeAndSwitchToHdmi()
                     } else if (newState != "berjalan" && prevState == "berjalan") {
                         lockTvScreen()
                     }
@@ -115,6 +118,82 @@ class TvAgentService : Service() {
             }
             conn.disconnect()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wakeAndSwitchToHdmi() {
+        // Wake TV screen if it was put to sleep when the previous session expired.
+        runCatching {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            if (!pm.isInteractive) {
+                val wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                    "warnet_tv:wake"
+                )
+                wl.acquire(3000L)
+            }
+        }
+
+        // First unlock and hide the QR/timer web screen
+        sendBroadcast(Intent(MainActivity.ACTION_UNLOCK_HIDE).setPackage(packageName))
+
+        // Auto-switch straight into the connected PS5/PS4 HDMI input
+        val switched = openBestHdmiInput()
+        if (!switched) {
+            // Fallback already handled by ACTION_UNLOCK_HIDE (moveTaskToBack)
+            return
+        }
+    }
+
+    private fun openBestHdmiInput(): Boolean {
+        return runCatching {
+            val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+            val savedId = (prefs.getString("hdmi_input_id", "") ?: "").trim()
+            val targetId = if (savedId.isNotEmpty()) savedId else findBestHdmiInputId()
+            if (targetId.isNullOrEmpty()) return false
+
+            val uri = TvContract.buildChannelUriForPassthroughInput(targetId)
+            val explicit = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                setPackage("com.google.android.tv.inputplayer")
+            }
+            try {
+                startActivity(explicit)
+                true
+            } catch (_: Exception) {
+                val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(fallback)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun findBestHdmiInputId(): String? {
+        val tim = getSystemService(TV_INPUT_SERVICE) as? TvInputManager ?: return null
+        val list = tim.tvInputList ?: return null
+        val hdmiInputs = list.filter { info ->
+            info.type == TvInputInfo.TYPE_HDMI || info.id.contains("HDMIInputService", ignoreCase = true)
+        }
+        if (hdmiInputs.isEmpty()) return null
+
+        // Priority 1: connected HDMI CEC child device (e.g. HDMI200004 = PlayStation 5/4)
+        val cecConnected = hdmiInputs.firstOrNull { info ->
+            val st = runCatching { tim.getInputState(info.id) }.getOrDefault(TvInputManager.INPUT_STATE_DISCONNECTED)
+            st == TvInputManager.INPUT_STATE_CONNECTED && info.id.contains("/HDMI", ignoreCase = true)
+        }
+        if (cecConnected != null) return cecConnected.id
+
+        // Priority 2: any connected physical HDMI port (e.g. HW6 / HW5)
+        val hwConnected = hdmiInputs.firstOrNull { info ->
+            val st = runCatching { tim.getInputState(info.id) }.getOrDefault(TvInputManager.INPUT_STATE_DISCONNECTED)
+            st == TvInputManager.INPUT_STATE_CONNECTED
+        }
+        if (hwConnected != null) return hwConnected.id
+
+        // Priority 3: first HDMI port in list
+        return hdmiInputs.first().id
     }
 
     private fun lockTvScreen() {
@@ -145,8 +224,8 @@ class TvAgentService : Service() {
             val bg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 24f
-                setColor(Color.argb(190, 9, 12, 22))
-                setStroke(2, Color.argb(160, 14, 165, 233))
+                setColor(Color.argb(195, 9, 12, 22))
+                setStroke(2, Color.argb(170, 14, 165, 233))
             }
             overlayView = TextView(this).apply {
                 setTextColor(Color.parseColor("#38bdf8"))
