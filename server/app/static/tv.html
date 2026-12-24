@@ -108,16 +108,18 @@
 
   /* Expired / cleaning / pairing */
   .center-card{
-    max-width:760px;width:100%;background:var(--surface);border:1px solid var(--line);
+    max-width:760px;width:100%;background:rgba(11,13,22,.62);backdrop-filter:blur(10px);
+    border:1px solid rgba(56,189,248,.28);
     border-radius:24px;padding:clamp(32px,5vw,56px);text-align:center;
+    box-shadow:0 20px 60px rgba(0,0,0,.45);
   }
   .kode{font:800 clamp(68px,13vw,160px) var(--font-mono);letter-spacing:.16em;color:var(--accent);margin:14px 0}
   body.habis main{animation:flash 1.6s infinite}
-  @keyframes flash{0%,100%{background:#260812}50%{background:#09090d}}
-  .habis-row{display:flex;gap:32px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:22px}
-  .habis-card{background:#fff;color:#09090d;padding:12px;border-radius:16px;text-align:center}
-  .habis-card img{width:clamp(130px,16vw,190px);height:clamp(130px,16vw,190px);display:block;object-fit:contain}
-  .habis-card small{display:block;margin-top:6px;font:700 12px var(--font-mono)}
+  @keyframes flash{0%,100%{background:rgba(38,8,18,.68)}50%{background:rgba(9,9,13,.45)}}
+  .habis-row{display:flex;gap:24px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:22px}
+  .habis-card{background:#fff;color:#09090d;padding:16px;border-radius:18px;text-align:center;box-shadow:0 12px 36px rgba(0,0,0,.45)}
+  .habis-card img{width:clamp(180px,22vw,260px);height:clamp(180px,22vw,260px);display:block;object-fit:contain}
+  .habis-card small{display:block;margin-top:8px;font:700 13px var(--font-mono);letter-spacing:.5px}
 
   footer{
     display:flex;align-items:center;justify-content:space-between;gap:16px;
@@ -255,8 +257,7 @@ function render(force) {
         <div class="timer merah" style="margin-top:8px">00:00</div>
         <div class="play-sub">${esc(msgBody)}</div>
         <div class="habis-row">
-          <div class="habis-card"><img src="${esc(qrImg)}" alt="QR Perpanjang"><small>SCAN UNTUK TAMBAH WAKTU</small></div>
-          <div class="habis-card"><img src="/static/qris.jpg" alt="QRIS"><small>QRIS PREMIUM GAMING</small></div>
+          <div class="habis-card"><img src="${esc(qrImg)}" alt="QR Perpanjang"><small>SCAN UNTUK TAMBAH WAKTU &amp; BAYAR</small></div>
         </div>
         <div id="habis-countdown" class="short-url" style="margin-top:16px">Kembali ke layar utama dalam ${Math.floor(secsToIdle / 60)}:${String(secsToIdle % 60).padStart(2, "0")}</div>
       </div>`;
