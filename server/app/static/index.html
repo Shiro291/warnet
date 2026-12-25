@@ -1213,7 +1213,7 @@ function sessionBlock(p, tiers) {
     </div>
     <div class="filters">
       <div><label>Add minutes</label><input id="addmin" type="number" min="1" max="1440" value="30" style="width:110px"></div>
-      <div><label>Bayar</label><select id="addpay" style="width:100px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
+      <div><label>Bayar</label><select id="addpay" style="width:100px"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="free">Free</option></select></div>
       <button id="dadd" class="primary">Add time</button>
     </div>`;
   }
@@ -1234,7 +1234,7 @@ function sessionBlock(p, tiers) {
   return `<div class="filters">
     <div><label>Tier</label><select id="newtier" style="width:210px"><option value="">Free / maintenance</option>${opts}</select></div>
     <div><label>Minutes</label><input id="newmin" type="number" min="1" max="1440" value="60" style="width:110px"></div>
-    <div><label>Bayar</label><select id="newpay" style="width:100px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
+    <div><label>Bayar</label><select id="newpay" style="width:100px"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="free">Free</option></select></div>
     <button id="dstart" class="primary">Start session</button>
     <span class="small muted" id="newquote">${p.status === "offline" ? "PC is offline" : ""}</span>
   </div>
@@ -1409,10 +1409,12 @@ async function loadLedgerRows() {
     const r = await api("/api/transactions?" + q + (q ? "&" : "") + "limit=200");
     const rows = r.items;
     $("#l-table").innerHTML = rows.length ? `<table>
-      <thead><tr><th>Sold at</th><th>PC</th><th>Type</th><th>Tier</th><th class="num">Min</th><th class="num">Amount</th><th>Cashier</th><th></th></tr></thead>
+      <thead><tr><th>Sold at</th><th>PC</th><th>Type</th><th>Tier</th><th>Method</th><th class="num">Min</th><th class="num">Amount</th><th>Cashier</th><th></th></tr></thead>
       <tbody>${rows.map(function (t) {
+        const pm = String(t.pay_method || "tunai").toLowerCase();
+        const pmLabel = pm === "free" ? `<span class="badge" style="background:rgba(168,85,247,.18);color:#d8b4fe;border:1px solid rgba(168,85,247,.45)">FREE</span>` : (pm === "qris" ? `<span class="badge" style="background:rgba(236,72,153,.15);color:#f9a8d4;border:1px solid rgba(236,72,153,.4)">QRIS</span>` : esc(pm.toUpperCase()));
         return `<tr>
-        <td>${localStamp(t.sold_at)}</td><td>${esc(t.pc_name)}</td><td>${t.kind === "add_time" ? "add time" : esc(t.kind)}</td><td>${esc(t.tier)}</td>
+        <td>${localStamp(t.sold_at)}</td><td>${esc(t.pc_name)}</td><td>${t.kind === "add_time" ? "add time" : esc(t.kind)}</td><td>${esc(t.tier)}</td><td>${pmLabel}</td>
         <td class="num">${t.duration_minutes}</td><td class="num">${fmtMoney(t.amount_paid)}</td><td>${esc(t.cashier || "-")}</td>
         <td><a href="${esc(t.invoice_url || "#")}" data-receipt-id="${t.id}" target="_blank">receipt</a></td></tr>`;
       }).join("")}

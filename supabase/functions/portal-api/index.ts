@@ -637,7 +637,7 @@ Deno.serve(async (req: Request) => {
       const tid = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
       const tier = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
       const pay = String(body.pay_method || "tunai"), disc = Math.max(0, Math.floor(Number(body.discount_amount) || 0));
-      const amt = Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
+      const amt = pay === "free" ? 0 : Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
       let mName: string | null = null, mWa: string | null = null;
       if (body.member_id) {
         const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
@@ -688,9 +688,10 @@ Deno.serve(async (req: Request) => {
         const addM = parsePosInt(body.minutes ?? 30, 1, 1440); if (addM === null) return err(422, "invalid_minutes", "Menit tambahan 1–1440.");
         const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
         const tier = pc.default_tier_id ? (await db.from("pricing").select("*").eq("id", pc.default_tier_id).maybeSingle()).data : null;
-        const amt = tier ? computePrice(tier.price_per_hour, addM) : 0, rTok = randHex(12), b = await getBrand();
+        const pay = String(body.pay_method || "tunai");
+        const amt = pay === "free" ? 0 : (tier ? computePrice(tier.price_per_hour, addM) : 0), rTok = randHex(12), b = await getBrand();
         await db.from("pcs").update({ session_expires_at: new Date(Math.max(Date.now(), ce) + addM * 60_000).toISOString(), session_minutes: (pc.session_minutes || 0) + addM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
-        const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "add_time", tier: tier?.tier_name || "PS", price_per_hour: tier?.price_per_hour || 0, duration_minutes: addM, amount_paid: amt, pay_method: String(body.pay_method || "tunai"), cashier: u.username, receipt_token: rTok }).select().single();
+        const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "add_time", tier: tier?.tier_name || "PS", price_per_hour: tier?.price_per_hour || 0, duration_minutes: addM, amount_paid: amt, pay_method: pay, cashier: u.username, receipt_token: rTok }).select().single();
         return json({ transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true });
       }
       if (act === "pause" || act === "resume") { await db.from("pcs").update({ is_paused: act === "pause" }).eq("id", pc.id); return json({ status: act === "pause" ? "paused" : "resumed" }); }
