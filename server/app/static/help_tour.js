@@ -91,25 +91,24 @@
 
   const STEPS = [
     {
-      role: "kasir", tab: null, sel: "header.top .hdr-meta",
-      title: "Status Live, Omzet Hari Ini & Shift Kas",
-      short: "Cek koneksi, total omzet hari ini, dan tombol buka/tutup shift.",
+      role: "kasir", tab: null, sel: "#shift-pill", fallbackSel: "aside.sidebar",
+      title: "Status Shift Kas di Sidebar",
+      short: "Buka shift awal atau tutup kas dengan hitungan uang laci otomatis.",
       html: `<ul>
-        <li><b>Dot Hijau (cloud live):</b> dashboard tersambung ke Supabase &amp; semua TV secara real-time.</li>
-        <li><b>Hari ini:</b> total pemasukan sewa PS + F&amp;B pada shift/hari berjalan.</li>
-        <li><b>Kas (Buka / Tutup Shift):</b> <b>WAJIB buka shift</b> di awal kerja dengan mengisi modal uang laci awal. Semua transaksi tunai otomatis dicatat ke shift aktif supaya saat tutup kas tidak ada selisih.</li>
+        <li><b>Dot Hijau (Shift Aktif):</b> semua transaksi tunai otomatis dicatat ke shift aktif.</li>
+        <li><b>Dot Kuning (Belum Dibuka):</b> klik kartu shift di sidebar untuk <b>buka shift</b> dengan modal awal laci.</li>
       </ul>`,
     },
     {
-      role: "kasir", tab: null, sel: "#btn-scan-qr, button:has(svg)", fallbackSel: "header.top .hdr-actions",
-      title: "Tombol Cepat Header: Scan QR, QRIS, Mata, Notif & Akun",
-      short: "Scan kartu member, tampilkan QRIS pembayaran, sembunyikan omzet, ganti password.",
+      role: "kasir", tab: null, sel: "header.top .hdr-actions", fallbackSel: "header.top",
+      title: "Tombol Cepat Topbar: Scan QR, QRIS, Mata & Notif",
+      short: "Scan kartu member, tampilkan QRIS pembayaran, sembunyikan omzet, cek notif.",
       html: `<ul>
-        <li><b>Scan QR:</b> scan kode member (<code>MBR-XXXXXX</code>) dari kamera HP, webcam, upload foto, atau ketik manual untuk langsung memulai sesi memakai sisa waktu/saldo member.</li>
-        <li><b>QRIS:</b> menampilkan kartu QRIS bertema Premium Gaming (mode Hybrid <code>010211+Tag54</code> yang kompatibel ShopeePay) + tombol salin nominal &amp; simpan PNG.</li>
+        <li><b>Scan QR:</b> scan kode member (<code>MBR-XXXXXX</code>) dari kamera HP, webcam, upload foto, atau ketik manual untuk langsung memulai sesi.</li>
+        <li><b>QRIS:</b> menampilkan kartu QRIS bertema Premium Gaming (mode Hybrid <code>010211+Tag54</code>) + tombol salin nominal &amp; simpan PNG.</li>
         <li><b>Ikon Mata:</b> menyembunyikan angka uang di layar saat ada pelanggan di meja kasir.</li>
-        <li><b>Lonceng:</b> menampilkan order mandiri masuk, panggilan kasir dari TV, booking, dan peringatan QRIS ambigu.</li>
-        <li><b>Akun:</b> tempat <b>ganti password sendiri</b> (masukkan password lama &amp; password baru) serta atur 2FA.</li>
+        <li><b>Lonceng:</b> menampilkan order mandiri masuk, panggilan kasir dari TV, booking, dan peringatan QRIS.</li>
+        <li><b>Akun (bawah sidebar):</b> tempat <b>ganti username &amp; password sendiri</b> serta atur 2FA.</li>
       </ul>`,
     },
     {
@@ -397,7 +396,9 @@
     activeIdx = idx;
     const step = steps[idx];
     if (step.tab) {
-      const btn = document.querySelector(`nav button[data-tab="${step.tab}"]`);
+      const btn = step.sub
+        ? (document.querySelector(`nav button[data-ops-sub="${step.sub}"]`) || document.querySelector(`nav button[data-tab="${step.tab}"]`))
+        : document.querySelector(`nav button[data-tab="${step.tab}"]`);
       if (btn) btn.click();
     }
     const waitMs = step.tab ? 360 : 80;

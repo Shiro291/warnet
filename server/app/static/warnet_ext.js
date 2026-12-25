@@ -1040,22 +1040,22 @@ window.renderMemberShell = async function () {
   if (S.memberTimer) { clearInterval(S.memberTimer); S.memberTimer = null; }
   const b = S.brand || {};
   const cafeTitle = b.cafe_name || (S.meta && S.meta.cafe_name) || "Premium Gaming";
-  $("#app").innerHTML = `
-  <header class="top">
-    <div class="brand"><div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" onerror="this.src='/static/logo.png'"></div>
-      <div><h1>${esc(cafeTitle)}</h1><small>PORTAL MEMBER · ${esc((S.user && (S.user.full_name || S.user.username)) || "")}</small></div>
+  $("#app").innerHTML = `<div class="mbr-wrap">
+  <header class="mbr-top">
+    <div class="brand"><div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" width="36" height="36" onerror="this.src='/static/logo.png'"></div>
+      <div><h1>${esc(cafeTitle)}</h1><small>Portal Member · ${esc((S.user && (S.user.full_name || S.user.username)) || "")}</small></div>
     </div>
     <span class="role-tag member">MEMBER</span>
     <button class="small" id="mbr-account">Akun &amp; Password</button>
-    <button class="ghost" id="mbr-refresh">Muat ulang</button>
-    <button class="ghost" id="mbr-out">Keluar</button>
+    <button class="ghost small" id="mbr-refresh">Muat ulang</button>
+    <button class="ghost small" id="mbr-out">Keluar</button>
   </header>
-  <nav>
-    <button data-mtab="home" class="${MBR_TAB === "home" ? "active" : ""}">Beranda & TV Live</button>
-    <button data-mtab="order" class="${MBR_TAB === "order" ? "active" : ""}">Pesan Waktu & F&B</button>
-    <button data-mtab="history" class="${MBR_TAB === "history" ? "active" : ""}">Riwayat & Order</button>
+  <nav class="mbr-nav">
+    <button data-mtab="home" class="${MBR_TAB === "home" ? "active" : ""}">Beranda &amp; TV Live</button>
+    <button data-mtab="order" class="${MBR_TAB === "order" ? "active" : ""}">Pesan Waktu &amp; F&amp;B</button>
+    <button data-mtab="history" class="${MBR_TAB === "history" ? "active" : ""}">Riwayat &amp; Order</button>
   </nav>
-  <main id="mbr-main"><div class="empty">Memuat data member…</div></main>`;
+  <main class="panel" id="mbr-main"><div class="empty">Memuat data member...</div></main></div>`;
   $("#mbr-out").onclick = () => doLogout();
   if ($("#mbr-account")) $("#mbr-account").onclick = () => window.openAccountModal && window.openAccountModal();
   $("#mbr-refresh").onclick = () => loadMemberData(true);
@@ -2209,14 +2209,13 @@ function ensureOrderBanner() {
 }
 
 function updateOpsBadge(pendingCount) {
-  const navBtn = document.querySelector('nav button[data-tab="ops"]');
+  const navBtn = document.querySelector('nav button[data-ops-sub="orders"]') || document.querySelector('nav button[data-tab="ops"]');
   if (!navBtn) return;
   let b = navBtn.querySelector(".ops-pend-badge");
   if (pendingCount > 0) {
     if (!b) {
       b = document.createElement("span");
       b.className = "ops-pend-badge";
-      b.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:11px;font-weight:700;margin-left:6px";
       navBtn.appendChild(b);
     }
     b.textContent = String(pendingCount);
@@ -2264,5 +2263,5 @@ document.addEventListener("pointerdown", () => { try { ensureAudio(); } catch (e
 
 window.openAttendanceModal = function () {
   OPS_SUB = "hr";
-  switchTab("ops");
+  switchTab("ops", { navKey: "hr", opsSub: "hr" });
 };
