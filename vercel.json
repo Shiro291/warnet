@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "node tools/vercel-build.mjs",
   "outputDirectory": "dist",
+  "regions": ["sin1"],
   "cleanUrls": false,
   "rewrites": [
     { "source": "/login", "destination": "/index.html" },
