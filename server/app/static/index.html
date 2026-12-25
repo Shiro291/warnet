@@ -139,19 +139,40 @@ aside.sidebar{
 .sb-brand-txt small{display:block;color:var(--subtle);font-size:11px;font-weight:500;letter-spacing:.4px;margin-top:1px}
 .sb-close{display:none;margin-left:auto}
 
-/* Shift card inside sidebar */
-.sb-shift{
-  width:100%;text-align:left;justify-content:flex-start;flex-direction:column;align-items:stretch;
-  gap:4px;padding:11px 12px;border-radius:var(--radius);
-  background:var(--surface);border:1px solid var(--line);color:var(--text);
-  white-space:normal;min-height:auto;cursor:pointer;
+/* Shift control card inside sidebar */
+.sb-shift-card{
+  width:100%;display:flex;flex-direction:column;gap:8px;
+  padding:13px;border-radius:var(--radius);
+  background:var(--surface);border:1px solid var(--line-strong);color:var(--text);
 }
-.sb-shift:hover{background:var(--surface2);border-color:var(--line-strong)}
-.sb-shift.open{background:rgba(34,197,94,.08);border-color:rgba(34,197,94,.32)}
-.sb-shift.closed{background:rgba(245,158,11,.08);border-color:rgba(245,158,11,.36)}
-.sb-shift-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;font-weight:600;color:var(--muted)}
-.sb-shift-val{font:700 16px/1.2 var(--font-mono);color:var(--text);font-variant-numeric:tabular-nums}
-.sb-shift-hint{font-size:11px;color:var(--subtle)}
+.sb-shift-card.open{background:linear-gradient(180deg,rgba(34,197,94,.09) 0%,var(--surface) 70%);border-color:rgba(34,197,94,.38)}
+.sb-shift-card.closed{background:linear-gradient(180deg,rgba(245,158,11,.1) 0%,var(--surface) 70%);border-color:rgba(245,158,11,.42)}
+.sb-shift-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.45px;color:var(--muted)}
+.sb-shift-title{font-size:14px;font-weight:700;color:var(--text);line-height:1.25}
+.sb-shift-sub{font-size:11.5px;color:var(--muted);line-height:1.3}
+.sb-shift-val{font:700 18px/1.2 var(--font-mono);color:var(--text);font-variant-numeric:tabular-nums;margin-top:2px}
+.sb-shift-btn{width:100%;min-height:38px;font-size:13px;font-weight:700;border-radius:9px;margin-top:2px}
+.sb-shift-btn.close-s{background:var(--red-soft);border-color:rgba(239,68,68,.5);color:#fecaca}
+.sb-shift-btn.close-s:hover{background:var(--red);border-color:var(--red);color:#fff}
+.sb-shift-btn.open-s{background:var(--green);border-color:var(--green);color:#04120a}
+.sb-shift-btn.open-s:hover{background:#4ade80;border-color:#4ade80}
+.shift-top-btn{min-height:38px;padding:0 14px;font-size:13px;font-weight:700}
+.shift-top-btn.close-s{background:var(--red-soft);border-color:rgba(239,68,68,.48);color:#fecaca}
+.shift-top-btn.close-s:hover{background:var(--red);border-color:var(--red);color:#fff}
+.shift-top-btn.open-s{background:var(--green);border-color:var(--green);color:#04120a}
+.shift-top-btn.open-s:hover{background:#4ade80;border-color:#4ade80}
+.kasir-shift-bar{
+  display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
+  padding:14px 16px;border-radius:var(--radius);margin-bottom:14px;
+  border:1px solid var(--line-strong);background:var(--surface2);
+}
+.kasir-shift-bar.open{border-color:rgba(34,197,94,.38);background:rgba(34,197,94,.07)}
+.kasir-shift-bar.closed{border-color:rgba(245,158,11,.42);background:rgba(245,158,11,.08)}
+.shift-rule{
+  background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);
+  padding:10px 12px;font-size:12px;color:var(--muted);line-height:1.55;margin:10px 0;
+}
+.shift-rule b{color:var(--text)}
 
 /* Grouped sidebar navigation */
 nav.sb-nav{
@@ -565,7 +586,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
   .top-heading p{display:none}
   .top-heading h2{font-size:15.5px}
   .hdr-actions{gap:5px}
-  .hdr-actions .lbl-hide,#btn-eye,#btn-hp{display:none}
+  .hdr-actions .lbl-hide,#btn-eye,#btn-hp,#top-shift-btn{display:none}
   .hdr-actions button.icon-btn{width:34px;min-height:34px}
   #btn-scan-mbr,#btn-qris,#btn-bell{padding:0 10px;min-height:34px}
   .sb-nav{gap:10px}
@@ -1194,11 +1215,11 @@ function renderShell() {
         <button type="button" class="ghost icon-btn sb-close" id="sb-close" aria-label="Tutup menu">${IC.x}</button>
       </div>
 
-      <button type="button" class="sb-shift closed" id="shift-pill" title="Klik untuk buka atau tutup shift kas">
-        <span class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot warn"></span>Status Shift</span><span>Kas</span></span>
-        <span class="sb-shift-val">Memuat...</span>
-        <span class="sb-shift-hint">Klik untuk buka atau tutup shift</span>
-      </button>
+      <div class="sb-shift-card closed" id="shift-pill">
+        <div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot warn"></span>Shift Kas</span><span>...</span></div>
+        <div class="sb-shift-title">Memuat status...</div>
+        <button type="button" class="sb-shift-btn open-s" id="sb-shift-action" disabled>Memuat...</button>
+      </div>
 
       <nav class="sb-nav">
         <div class="sb-group">
@@ -1256,6 +1277,7 @@ function renderShell() {
           <span class="pill" title="Status koneksi server"><span class="dot" id="conn-dot"></span><span id="conn-txt">Menghubungkan</span></span>
         </div>
         <div class="hdr-actions">
+          <button type="button" class="shift-top-btn open-s" id="top-shift-btn" title="Buka atau tutup shift kas">Buka Shift</button>
           <button type="button" class="primary" id="btn-scan-mbr" title="Scan QR Member">${IC.qr}<span class="lbl-hide">Scan QR</span></button>
           <button type="button" class="qris-btn" id="btn-qris" title="Tampilkan QRIS">${IC.card}<span class="lbl-hide">QRIS</span></button>
           <button type="button" class="icon-btn" id="btn-eye" title="Sembunyikan nominal" aria-label="Sembunyikan nominal">${IC.eye}</button>
@@ -1498,12 +1520,12 @@ function updateGrid() {
     <div class="desk-overview">
       <div class="ov-lead">
         <div>
-          <div class="ov-lead-k"><span>Omzet Hari Ini</span><span class="badge ${S.shift ? "available" : "warn"}">${S.shift ? "Shift #" + S.shift.id : "Shift Tutup"}</span></div>
+          <div class="ov-lead-k"><span>Omzet Hari Ini</span><span class="badge ${S.shift ? "available" : "warn"}">${S.shift ? esc(shiftShortLabel(S.shift)) : "Shift Tutup"}</span></div>
           <div class="ov-lead-v" id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</div>
           <div class="ov-lead-sub" id="today-tx">${S.today ? (S.today.transaction_count || 0) : 0} transaksi hari ini</div>
         </div>
         <div class="ov-lead-acts">
-          <button type="button" class="primary small" id="ov-shift-btn">${S.shift ? "Tutup Kas Shift" : "Buka Shift Kas"}</button>
+          <button type="button" class="${S.shift ? "danger" : "primary"} small" id="ov-shift-btn">${S.shift ? "Tutup Shift" : "Buka Shift"}</button>
           <button type="button" class="small" id="ov-kasir-btn">Jual F&amp;B</button>
           <button type="button" class="small" id="ov-orders-btn">Order Masuk</button>
         </div>
@@ -2074,16 +2096,18 @@ async function loadReportBody() {
     </div>
     <hr>
     <h3 style="margin-top:0">Riwayat shift (tutup kas)</h3>
-    ${shifts.length ? `<table><thead><tr><th>Shift</th><th>Buka → tutup</th><th>Kasir</th><th class="num">Sewa</th><th class="num">F&B</th><th class="num">Pengeluaran</th><th class="num">Selisih</th><th></th></tr></thead>
+    ${shifts.length ? `<div class="table-wrap"><table><thead><tr><th>Shift</th><th>Jam Buka - Tutup</th><th>Ditutup / Dibuka</th><th class="num">Sewa</th><th class="num">F&amp;B</th><th class="num">Pengeluaran</th><th class="num">Selisih</th><th>Struk</th></tr></thead>
     <tbody>${shifts.map(function (s) {
-      return `<tr><td><b>#${s.id}</b>${s.status === "buka" ? ' <span class="badge available">buka</span>' : ""}</td>
-        <td>${localStamp(s.opened_at)} → ${s.closed_at ? localStamp(s.closed_at) : "-"}</td>
-        <td>${esc(s.closed_by || s.opened_by || "-")}</td>
-        <td class="num">${fmtMoney(s.sewa)}</td><td class="num">${fmtMoney(s.fnb)}</td>
-        <td class="num">${fmtMoney(s.pengeluaran)}</td>
+      const opener = shiftWho(s.opened_by);
+      const closer = s.closed_by ? esc(s.closed_by) : '<span class="badge available">Aktif</span>';
+      return `<tr><td><b>${esc(shiftShortLabel(s))}</b><div class="small muted">ID #${s.id}</div></td>
+        <td class="small">${localStamp(s.opened_at)} - ${s.closed_at ? localStamp(s.closed_at) : "sekarang"}</td>
+        <td><div class="small muted">Buka: ${esc(opener)}</div><div>Tutup: ${closer}</div></td>
+        <td class="num">${fmtMoney(s.sewa || 0)}</td><td class="num">${fmtMoney(s.fnb || 0)}</td>
+        <td class="num">${fmtMoney(s.pengeluaran || 0)}</td>
         <td class="num ${s.selisih === null || s.selisih === undefined ? "" : s.selisih === 0 ? "selisih-pos" : "selisih-neg"}">${s.selisih === null || s.selisih === undefined ? "-" : fmtMoney(s.selisih)}</td>
         <td><a href="${esc(apiUrl("/api/shifts/" + s.id + "/struk?token=" + encodeURIComponent(S.token)))}" target="_blank">struk</a></td></tr>`;
-    }).join("")}</tbody></table>` : `<p class="muted small">Belum ada shift - buka shift dari header dashboard.</p>`}`;
+    }).join("")}</tbody></table></div>` : `<p class="muted small">Belum ada shift. Klik tombol <b>Buka Shift</b> di kiri atau kanan atas.</p>`}`;
   } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
@@ -2168,37 +2192,101 @@ async function downloadAgentSetup(base) {
 }
 
 /* ---------- shift (tutup kas) ---------- */
+function shiftPeriod(iso) {
+  if (!iso) return "Shift";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Shift";
+  const hr = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: "Asia/Jakarta" }).format(d));
+  if (hr >= 5 && hr < 12) return "Pagi";
+  if (hr >= 12 && hr < 18) return "Sore";
+  return "Malam";
+}
+function shiftDateShort(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  return new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", timeZone: "Asia/Jakarta" }).format(d);
+}
+function shiftTimeShort(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  return new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jakarta" }).format(d).replace(".", ":");
+}
+function shiftShortLabel(s) {
+  if (!s) return "Belum Buka";
+  return shiftPeriod(s.opened_at) + " · " + shiftDateShort(s.opened_at);
+}
+function shiftWho(openedBy) {
+  if (openedBy === null || openedBy === undefined || openedBy === "") return "-";
+  if (typeof openedBy === "string" && !/^\d+$/.test(openedBy)) return openedBy;
+  if (S.user && String(S.user.id) === String(openedBy)) return S.user.username;
+  return "ID #" + openedBy;
+}
+function renderTopShiftBtn(sh) {
+  const tb = $("#top-shift-btn");
+  if (!tb) return;
+  if (!sh) {
+    tb.className = "shift-top-btn open-s";
+    tb.textContent = "Buka Shift";
+    tb.title = "Belum ada shift aktif - klik untuk buka shift";
+    tb.onclick = bukaShiftModal;
+  } else {
+    tb.className = "shift-top-btn close-s";
+    tb.textContent = "Tutup Shift";
+    tb.title = "Shift " + shiftShortLabel(sh) + " (#" + sh.id + ") aktif - klik untuk tutup kas / ganti kasir";
+    tb.onclick = tutupKasModal;
+  }
+}
 async function loadShift() {
-  const pill = $("#shift-pill"); if (!pill) return;
+  const pill = $("#shift-pill");
   try {
     const r = await api("/api/shifts/active");
     S.shift = r.shift;
-    if (!r.shift) {
-      pill.className = "sb-shift closed";
-      pill.innerHTML = `<span class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot warn"></span>Shift Kas</span><span>Tutup</span></span>
-        <span class="sb-shift-val">Belum Dibuka</span>
-        <span class="sb-shift-hint">Klik untuk buka shift awal</span>`;
-    } else {
-      const b = r.shift;
-      pill.className = "sb-shift open";
-      pill.innerHTML = `<span class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot ok"></span>Shift #${b.id}</span><span>Aktif</span></span>
-        <span class="sb-shift-val">${fmtMoney(b.kas_seharusnya)}</span>
-        <span class="sb-shift-hint">Estimasi di laci · Klik tutup kas</span>`;
+    renderTopShiftBtn(r.shift);
+    if (pill) {
+      if (!r.shift) {
+        pill.className = "sb-shift-card closed";
+        pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot warn"></span>Shift Kas</span><span>Tutup</span></div>
+          <div class="sb-shift-title">Belum Ada Shift Aktif</div>
+          <div class="sb-shift-sub">Buka shift dulu sebelum mulai melayani supaya uang laci tercatat rapi.</div>
+          <button type="button" class="sb-shift-btn open-s" id="sb-shift-action">Buka Shift</button>`;
+        const btn = $("#sb-shift-action"); if (btn) btn.onclick = bukaShiftModal;
+      } else {
+        const b = r.shift;
+        pill.className = "sb-shift-card open";
+        pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot ok"></span>Shift Aktif</span><span>#${b.id}</span></div>
+          <div class="sb-shift-title">${esc(shiftShortLabel(b))}</div>
+          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB · Kasir ${esc(shiftWho(b.opened_by))}</div>
+          <div class="sb-shift-val">${fmtMoney(b.kas_seharusnya)}</div>
+          <div class="sb-shift-sub" style="margin-top:-4px">Estimasi uang di laci</div>
+          <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup Shift</button>`;
+        const btn = $("#sb-shift-action"); if (btn) btn.onclick = tutupKasModal;
+      }
     }
-    pill.onclick = function () { S.shift ? tutupKasModal() : bukaShiftModal(); };
     if (S.tab === "kasir") renderKasirShift();
     if (S.tab === "grid") updateGrid();
   } catch (e) { /* keep default */ }
 }
 
 function bukaShiftModal() {
+  const period = shiftPeriod(new Date().toISOString());
+  const todayLbl = shiftDateShort(new Date().toISOString());
+  const who = (S.user && S.user.username) || "kasir";
   const d = document.createElement("div"); d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
-    <h2>Buka shift<button class="close" id="sclose" aria-label="Tutup">${IC.x}</button></h2>
-    <p class="muted small" style="margin:6px 0 0">Catat uang yang ada di laci sekarang. Semua penjualan sewa & F&B setelah ini dihitung ke shift ini.</p>
-    <label>Uang awal di laci (kas awal)</label>
+    <h2>Buka Shift Baru (${esc(period)} · ${esc(todayLbl)})<button class="close" id="sclose" aria-label="Tutup">${IC.x}</button></h2>
+    <div class="shift-rule">
+      <b>Aturan Shift:</b> 1 laci kasir = 1 shift aktif.<br>
+      Penanggung jawab shift ini: <b>${esc(who)}</b>.<br>
+      Semua transaksi <b>tunai</b> &amp; <b>QRIS</b> setelah ini masuk ke shift ini (transaksi <b>FREE</b> tidak menambah kas). Saat ganti kasir nanti, tutup shift ini dulu lalu kasir berikutnya klik <b>Buka Shift</b>.
+    </div>
+    <label>Uang awal di laci (modal kembalian)</label>
     <input id="skas" type="number" min="0" value="0" style="font-size:18px">
-    <div class="actions"><button class="primary" id="sgo">Buka shift</button><button class="ghost" id="scancel">Batal</button></div>
+    <div class="actions">
+      <button class="primary" id="sgo" style="min-height:42px;font-weight:700">Buka Shift Sekarang</button>
+      <button class="ghost" id="scancel">Batal</button>
+    </div>
     <div class="err" id="serr"></div>
   </div>`;
   d.onclick = function (e) { if (e.target === d) d.remove(); };
@@ -2208,7 +2296,7 @@ function bukaShiftModal() {
   $("#sgo").onclick = async function () {
     try {
       await api("/api/shifts", { method: "POST", body: JSON.stringify({ kas_awal: +$("#skas").value || 0 }) });
-      toast("Shift dibuka", "ok"); d.remove(); loadShift();
+      toast("Shift " + period + " dibuka oleh " + who, "ok"); d.remove(); loadShift();
     } catch (e) { $("#serr").textContent = e.message; }
   };
 }
@@ -2231,17 +2319,20 @@ function tutupKasModal() {
   const r = S.shift;
   const d = document.createElement("div"); d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
-    <h2>Tutup kas - Shift #${r.id}<button class="close" id="tclose" aria-label="Tutup">${IC.x}</button></h2>
+    <h2>Tutup Shift (${esc(shiftShortLabel(r))} · #${r.id})<button class="close" id="tclose" aria-label="Tutup">${IC.x}</button></h2>
+    <div class="shift-rule">
+      <b>Serah terima / Ganti Kasir:</b> hitung uang fisik di laci sekarang, lalu klik <b>Tutup Shift Sekarang</b>. Setelah shift ini tertutup, kasir berikutnya tinggal klik <b>Buka Shift</b> untuk mulai shift baru yang terpisah.
+    </div>
     ${shiftRows(r)}
     <label>Uang fisik dihitung di laci</label>
     <input id="tfisik" type="number" min="0" value="${r.kas_seharusnya}" style="font-size:18px">
     <label>Selisih</label>
     <div class="big" id="tselisih" style="font-size:20px;font-weight:700">-</div>
-    <label>Ditinggal di laci untuk shift berikutnya (opsional)</label>
+    <label>Ditinggal di laci untuk kasir/shift berikutnya (opsional)</label>
     <input id="tdit" type="number" min="0" value="0">
     <label>Keterangan (wajib kalau ada selisih)</label>
-    <input id="tnote" placeholder="mis. kembalian kurang, pelanggan bayar pas…">
-    <div class="actions"><button class="primary" id="tgo">Tutup shift</button><button class="ghost" id="tcancel">Batal</button></div>
+    <input id="tnote" placeholder="mis. serah terima ke kasir2, kembalian kurang…">
+    <div class="actions"><button class="danger" id="tgo" style="min-height:42px;font-weight:700">Tutup Shift Sekarang</button><button class="ghost" id="tcancel">Batal</button></div>
     <div class="err" id="terr"></div>
   </div>`;
   d.onclick = function (e) { if (e.target === d) d.remove(); };
@@ -2389,14 +2480,26 @@ async function loadKasir() {
 
 function renderKasirShift() {
   const box = $("#kasir-shift"); if (!box) return;
-  if (!S.shift) { box.innerHTML = `<div class="warnbox">Shift belum buka: penjualan tetap tercatat, tapi tidak masuk hitungan tutup kas. <a href="#" id="ks-open">Buka shift sekarang</a>.</div>`; const a = $("#ks-open"); if (a) a.onclick = function (e) { e.preventDefault(); bukaShiftModal(); }; return; }
+  if (!S.shift) {
+    box.innerHTML = `<div class="kasir-shift-bar closed">
+      <div><b style="color:#fde68a;font-size:14px">Belum Ada Shift Aktif</b><div class="small muted">Buka shift dulu supaya penjualan tunai/QRIS masuk ke hitungan kasir shift ini.</div></div>
+      <button type="button" class="shift-top-btn open-s" id="ks-open">Buka Shift</button>
+    </div>`;
+    const a = $("#ks-open"); if (a) a.onclick = bukaShiftModal;
+    return;
+  }
   const r = S.shift;
-  box.innerHTML = `<div class="stats">
-    <div class="stat"><div class="v">${fmtMoney(r.kas_seharusnya)}</div><div class="k">seharusnya di laci (shift #${r.id})</div></div>
+  box.innerHTML = `<div class="kasir-shift-bar open">
+      <div><b style="color:#86efac;font-size:14px">Shift Aktif: ${esc(shiftShortLabel(r))} (#${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB oleh <b>${esc(shiftWho(r.opened_by))}</b> · Ganti kasir? Tutup shift ini dulu lalu kasir baru buka shift.</div></div>
+      <button type="button" class="shift-top-btn close-s" id="ks-close">Tutup Shift</button>
+    </div>
+    <div class="stats">
+    <div class="stat"><div class="v">${fmtMoney(r.kas_seharusnya)}</div><div class="k">seharusnya di laci</div></div>
     <div class="stat"><div class="v">${fmtMoney(r.sewa_tunai + r.sewa_qris)}</div><div class="k">sewa (${r.sewa_count} sesi)</div></div>
-    <div class="stat"><div class="v">${fmtMoney(r.fnb_tunai + r.fnb_qris)}</div><div class="k">F&B (${r.fnb_count} struk)</div></div>
+    <div class="stat"><div class="v">${fmtMoney(r.fnb_tunai + r.fnb_qris)}</div><div class="k">F&amp;B (${r.fnb_count} struk)</div></div>
     <div class="stat"><div class="v">${fmtMoney(r.pengeluaran_laci + r.pengeluaran_rekening)}</div><div class="k">pengeluaran</div></div>
   </div>`;
+  const c = $("#ks-close"); if (c) c.onclick = tutupKasModal;
 }
 
 function renderCart() {
