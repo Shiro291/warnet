@@ -1,6 +1,6 @@
-// Supabase Edge Function: billing-api (v1.1.0)
+// Supabase Edge Function: billing-api (v1.2.0)
 // Unified WIB billing, free payment isolation, active-tier extend, multi-PS auto-promo engine,
-// unit catatan/warning exposure, shift close report + kasir1/kasir2 rename enforcement.
+// unit catatan/warning exposure, shift owner lock (1 cashier per shift) + rename enforcement.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -297,7 +297,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.1.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.2.0" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -426,6 +426,15 @@ Deno.serve(async (req: Request) => {
     }
     if (path === "/api/shifts" && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const { data: openSh } = await db.from("shifts").select("id,opened_by").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      if (openSh) {
+        const { data: opener } = openSh.opened_by ? await db.from("users").select("username,full_name").eq("id", Number(openSh.opened_by)).maybeSingle() : { data: null };
+        const ownerName = opener?.username || opener?.full_name || "kasir lain";
+        if (Number(openSh.opened_by) === Number(u.id)) {
+          return err(409, "shift_already_open", `Shift #${openSh.id} milik kamu masih aktif. Tutup dulu sebelum membuka shift baru.`);
+        }
+        return err(409, "shift_already_open", `Tidak bisa memulai shift baru: ${ownerName} sedang bertugas (Shift #${openSh.id}). Menunggu ${ownerName} mengakhiri shiftnya.`);
+      }
       const b = await rBody(req);
       return json({ shift: (await db.from("shifts").insert({ opened_by: u.id, kas_awal: Math.max(0, Math.floor(Number(b.kas_awal) || 0)), status: "buka" }).select().single()).data }, 201);
     }
@@ -448,10 +457,16 @@ Deno.serve(async (req: Request) => {
     const scM = path.match(/^\/api\/shifts\/(\d+)\/tutup$/);
     if (scM && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
-      if (isGenericKasir(u.username)) return err(409, "rename_required", "Wajib ganti username dari kasir1/kasir2 ke nama asli sebelum tutup shift.");
       const b = await rBody(req);
       const { data: sh } = await db.from("shifts").select("*").eq("id", Number(scM[1])).maybeSingle();
       if (!sh || sh.status !== "buka") return err(404, "shift_not_open", "Shift aktif tidak ditemukan.");
+      const isOpener = Number(sh.opened_by) === Number(u.id);
+      if (!isOpener && !OWNER_ROLES.has(String(u.role))) {
+        const { data: opener } = sh.opened_by ? await db.from("users").select("username,full_name").eq("id", Number(sh.opened_by)).maybeSingle() : { data: null };
+        const ownerName = opener?.username || opener?.full_name || "kasir yang membuka shift";
+        return err(403, "not_shift_owner", `Hanya ${ownerName} yang dapat menutup Shift #${sh.id}. Menunggu ${ownerName} mengakhiri shiftnya.`);
+      }
+      if (isGenericKasir(u.username)) return err(409, "rename_required", "Wajib ganti username dari kasir1/kasir2 ke nama asli sebelum tutup shift.");
       const pre = await buildShiftReport(sh);
       const seh = Number(pre.kas_seharusnya || 0);
       const fis = Math.max(0, Math.floor(Number(b.kas_fisik) || 0)), sel = fis - seh, dit = Math.max(0, Math.min(Math.floor(Number(b.kas_ditinggal) || 0), fis));

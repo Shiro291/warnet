@@ -147,6 +147,10 @@ aside.sidebar{
 }
 .sb-shift-card.open{background:linear-gradient(180deg,rgba(34,197,94,.09) 0%,var(--surface) 70%);border-color:rgba(34,197,94,.38)}
 .sb-shift-card.closed{background:linear-gradient(180deg,rgba(245,158,11,.1) 0%,var(--surface) 70%);border-color:rgba(245,158,11,.42)}
+.sb-shift-card.waiting{background:linear-gradient(180deg,rgba(245,158,11,.11) 0%,var(--surface) 70%);border-color:rgba(245,158,11,.46)}
+.sb-shift-btn.wait-s{background:var(--amber-soft);border-color:rgba(245,158,11,.42);color:#fde68a;cursor:not-allowed;opacity:.92}
+.shift-top-btn.wait-s{background:var(--amber-soft);border-color:rgba(245,158,11,.42);color:#fde68a;cursor:not-allowed;opacity:.92}
+.kasir-shift-bar.waiting{border-color:rgba(245,158,11,.46);background:rgba(245,158,11,.08)}
 .sb-shift-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.45px;color:var(--muted)}
 .sb-shift-title{font-size:14px;font-weight:700;color:var(--text);line-height:1.25}
 .sb-shift-sub{font-size:11.5px;color:var(--muted);line-height:1.3}
@@ -1519,6 +1523,9 @@ function renderGridAlerts(expiredPcs) {
   }
   if (!S.shift) {
     rows.push(`<div class="desk-alert"><span><b>Shift kas belum dibuka.</b> Buka shift dulu supaya transaksi tunai masuk hitungan laci otomatis.</span><button type="button" class="small" id="ga-open-shift">Buka Shift</button></div>`);
+  } else if (!isShiftOwner(S.shift) && !isOwnerRole()) {
+    const other = shiftOwnerLabel(S.shift);
+    rows.push(`<div class="desk-alert"><span><b>${esc(other)} sedang bertugas (Shift #${S.shift.id}).</b> Tidak bisa memulai shift baru - menunggu <b>${esc(other)}</b> mengakhiri shiftnya.</span></div>`);
   }
   const pendCount = (typeof LAST_PENDING_IDS !== "undefined" && LAST_PENDING_IDS) ? LAST_PENDING_IDS.size : 0;
   if (pendCount > 0) {
@@ -1558,7 +1565,11 @@ function updateGrid() {
           <div class="ov-lead-sub" id="today-tx">${S.today ? (S.today.transaction_count || 0) : 0} transaksi hari ini</div>
         </div>
         <div class="ov-lead-acts">
-          <button type="button" class="${S.shift ? "danger" : "primary"} small" id="ov-shift-btn">${S.shift ? "Tutup Shift" : "Buka Shift"}</button>
+          ${!S.shift
+            ? `<button type="button" class="primary small" id="ov-shift-btn">Buka Shift</button>`
+            : canCloseShift(S.shift)
+            ? `<button type="button" class="danger small" id="ov-shift-btn">${isShiftOwner(S.shift) ? "Tutup Shift" : "Tutup Shift (Owner)"}</button>`
+            : `<span class="badge warn" title="Tidak bisa memulai shift baru, menunggu ${esc(shiftOwnerLabel(S.shift))} mengakhiri shiftnya">Menunggu ${esc(shiftOwnerLabel(S.shift))}</span>`}
           <button type="button" class="small" id="ov-kasir-btn">Jual F&amp;B</button>
           <button type="button" class="small" id="ov-orders-btn">Order Masuk</button>
         </div>
@@ -2316,19 +2327,51 @@ function shiftWho(openedBy) {
   if (S.user && String(S.user.id) === String(openedBy)) return S.user.username;
   return "ID #" + openedBy;
 }
+function isShiftOwner(sh) {
+  if (!sh || !S.user) return false;
+  return String(sh.opened_by) === String(S.user.id);
+}
+function canCloseShift(sh) {
+  if (!sh || !S.user) return false;
+  return isShiftOwner(sh) || isOwnerRole();
+}
+function shiftOwnerLabel(sh) {
+  if (!sh) return "-";
+  const un = sh.opened_by_username ? String(sh.opened_by_username) : "";
+  const fn = sh.opened_by_name ? String(sh.opened_by_name) : "";
+  if (un && fn && fn.toLowerCase() !== un.toLowerCase() && !/^kasir\s*[12]$/i.test(fn)) {
+    return `${fn} (${un})`;
+  }
+  return un || fn || shiftWho(sh.opened_by);
+}
 function renderTopShiftBtn(sh) {
   const tb = $("#top-shift-btn");
   if (!tb) return;
   if (!sh) {
+    tb.disabled = false;
     tb.className = "shift-top-btn open-s";
     tb.textContent = "Buka Shift";
     tb.title = "Belum ada shift aktif - klik untuk buka shift";
     tb.onclick = bukaShiftModal;
-  } else {
+  } else if (isShiftOwner(sh)) {
+    tb.disabled = false;
     tb.className = "shift-top-btn close-s";
     tb.textContent = "Tutup Shift";
-    tb.title = "Shift " + shiftShortLabel(sh) + " (#" + sh.id + ") aktif - klik untuk tutup kas / ganti kasir";
+    tb.title = "Shift " + shiftShortLabel(sh) + " (#" + sh.id + ") milik kamu - klik untuk tutup kas";
     tb.onclick = tutupKasModal;
+  } else if (isOwnerRole()) {
+    tb.disabled = false;
+    tb.className = "shift-top-btn close-s";
+    tb.textContent = "Tutup Shift (Owner)";
+    tb.title = "Shift #" + sh.id + " sedang dipegang " + shiftOwnerLabel(sh) + " (override owner)";
+    tb.onclick = tutupKasModal;
+  } else {
+    const other = shiftOwnerLabel(sh);
+    tb.disabled = true;
+    tb.className = "shift-top-btn wait-s";
+    tb.textContent = "Menunggu " + other;
+    tb.title = other + " sedang bertugas. Tidak bisa memulai shift baru, menunggu " + other + " mengakhiri shiftnya.";
+    tb.onclick = null;
   }
 }
 async function loadShift() {
@@ -2345,16 +2388,35 @@ async function loadShift() {
           <div class="sb-shift-sub">Buka shift dulu sebelum mulai melayani supaya uang laci tercatat rapi.</div>
           <button type="button" class="sb-shift-btn open-s" id="sb-shift-action">Buka Shift</button>`;
         const btn = $("#sb-shift-action"); if (btn) btn.onclick = bukaShiftModal;
-      } else {
+      } else if (isShiftOwner(r.shift)) {
         const b = r.shift;
         pill.className = "sb-shift-card open";
-        pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot ok"></span>Shift Aktif</span><span>#${b.id}</span></div>
+        pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot ok"></span>Shift Kamu</span><span>#${b.id}</span></div>
           <div class="sb-shift-title">${esc(shiftShortLabel(b))}</div>
-          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB · Kasir ${esc(shiftWho(b.opened_by_username || b.opened_by))}</div>
+          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB · Kasir ${esc(shiftOwnerLabel(b))}</div>
           <div class="sb-shift-val">${fmtMoney(b.kas_seharusnya)}</div>
           <div class="sb-shift-sub" style="margin-top:-4px">Estimasi uang di laci</div>
           <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup Shift</button>`;
         const btn = $("#sb-shift-action"); if (btn) btn.onclick = tutupKasModal;
+      } else if (isOwnerRole()) {
+        const b = r.shift;
+        const other = shiftOwnerLabel(b);
+        pill.className = "sb-shift-card open";
+        pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot ok"></span>Shift Aktif</span><span>#${b.id}</span></div>
+          <div class="sb-shift-title">${esc(other)} Bertugas</div>
+          <div class="sb-shift-sub">${esc(shiftShortLabel(b))} · Mulai ${shiftTimeShort(b.opened_at)} WIB</div>
+          <div class="sb-shift-val">${fmtMoney(b.kas_seharusnya)}</div>
+          <div class="sb-shift-sub" style="margin-top:-4px">Estimasi uang di laci</div>
+          <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup Shift (Owner)</button>`;
+        const btn = $("#sb-shift-action"); if (btn) btn.onclick = tutupKasModal;
+      } else {
+        const b = r.shift;
+        const other = shiftOwnerLabel(b);
+        pill.className = "sb-shift-card waiting";
+        pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot warn"></span>Shift Dipegang</span><span>#${b.id}</span></div>
+          <div class="sb-shift-title">${esc(other)} Sedang Bertugas</div>
+          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB (${esc(shiftShortLabel(b))}). Tidak bisa memulai shift baru. Menunggu <b>${esc(other)}</b> mengakhiri shiftnya.</div>
+          <button type="button" class="sb-shift-btn wait-s" id="sb-shift-action" disabled>Menunggu ${esc(other)}</button>`;
       }
     }
     if (S.tab === "kasir") renderKasirShift();
@@ -2363,6 +2425,11 @@ async function loadShift() {
 }
 
 function bukaShiftModal() {
+  if (S.shift) {
+    const other = shiftOwnerLabel(S.shift);
+    toast(isShiftOwner(S.shift) ? `Shift #${S.shift.id} milik kamu masih aktif.` : `Tidak bisa memulai shift: ${other} sedang bertugas. Menunggu ${other} mengakhiri shiftnya.`, "err", 6000);
+    return;
+  }
   const period = shiftPeriod(new Date().toISOString());
   const todayLbl = shiftDateShort(new Date().toISOString());
   const who = (S.user && S.user.username) || "kasir";
@@ -2411,6 +2478,12 @@ function shiftRows(r) {
 }
 
 function tutupKasModal() {
+  if (!S.shift) return;
+  if (!canCloseShift(S.shift)) {
+    const other = shiftOwnerLabel(S.shift);
+    toast(`Hanya ${other} yang dapat menutup Shift #${S.shift.id}. Menunggu ${other} mengakhiri shiftnya.`, "err", 6000);
+    return;
+  }
   if (window.ensureRealKasirName) {
     window.ensureRealKasirName(openTutupKasModalBody, "Sebelum tutup kas & unduh PDF laporan shift, wajib ganti username dari kasir1/kasir2 ke nama aslimu.");
     return;
@@ -2603,9 +2676,21 @@ function renderKasirShift() {
     return;
   }
   const r = S.shift;
-  box.innerHTML = `<div class="kasir-shift-bar open">
-      <div><b style="color:#86efac;font-size:14px">Shift Aktif: ${esc(shiftShortLabel(r))} (#${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB oleh <b>${esc(shiftWho(r.opened_by_username || r.opened_by))}</b> · Ganti kasir? Tutup shift ini dulu lalu kasir baru buka shift.</div></div>
-      <button type="button" class="shift-top-btn close-s" id="ks-close">Tutup Shift</button>
+  const other = shiftOwnerLabel(r);
+  const mine = isShiftOwner(r);
+  const ownerOverride = !mine && isOwnerRole();
+  const barCls = (mine || ownerOverride) ? "open" : "waiting";
+  box.innerHTML = `<div class="kasir-shift-bar ${barCls}">
+      <div>
+        ${mine
+          ? `<b style="color:#86efac;font-size:14px">Shift Aktif Kamu: ${esc(shiftShortLabel(r))} (#${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB oleh <b>${esc(other)}</b> · Ganti kasir? Tutup shift ini dulu lalu kasir berikutnya klik Buka Shift.</div>`
+          : ownerOverride
+          ? `<b style="color:#86efac;font-size:14px">${esc(other)} Sedang Bertugas: ${esc(shiftShortLabel(r))} (#${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB · Hanya kasir tersebut yang menutup shiftnya (kecuali override owner).</div>`
+          : `<b style="color:#fde68a;font-size:14px">${esc(other)} Sedang Bertugas (Shift #${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB (${esc(shiftShortLabel(r))}). Tidak bisa memulai shift baru, menunggu <b>${esc(other)}</b> mengakhiri shiftnya.</div>`}
+      </div>
+      ${canCloseShift(r)
+        ? `<button type="button" class="shift-top-btn close-s" id="ks-close">${mine ? "Tutup Shift" : "Tutup Shift (Owner)"}</button>`
+        : `<span class="badge warn" style="font-size:11.5px;padding:6px 12px">Menunggu ${esc(other)}</span>`}
     </div>
     <div class="stats">
     <div class="stat"><div class="v">${fmtMoney(r.kas_seharusnya)}</div><div class="k">seharusnya di laci</div></div>
