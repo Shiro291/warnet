@@ -209,7 +209,9 @@
     const cafe = asciiSafe(data.cafe_name || "Premium Gaming").toUpperCase();
     const tagline = asciiSafe(data.tagline || "PS Rental");
     const addr = asciiSafe((cfg.address_override || "").trim() || (data.cafe_address || "").trim());
-    const phone = asciiSafe((cfg.whatsapp || "").trim() || (data.cafe_phone || "").trim());
+    const rawPhone = (cfg.whatsapp || "").trim() || (data.cafe_phone || "").trim();
+    const phone = asciiSafe(rawPhone);
+    const isSamplePreview = Boolean(data.is_sample);
     const txTs = shortStamp(data.sold_at);
     const prtTs = shortStamp(data.printed_at || new Date().toISOString());
     const kasir = currentCashierText(data);
@@ -224,6 +226,7 @@
     if (tagline) out.push({ text: tagline, center: true });
     if (addr) wrapText(addr, W).forEach(l => out.push({ text: l, center: true }));
     if (phone) out.push({ text: `WA: ${phone}`, center: true });
+    else if (isSamplePreview) out.push({ text: `WA: 08xx-xxxx-xxxx`, center: true });
     out.push({ text: sepEq, bold: true, sep: "thick" });
     out.push({ text: padLine("No", data.invoice_no || "-", W), kv: ["No", data.invoice_no || "-"] });
     out.push({ text: padLine("Tanggal", txTs, W), kv: ["Tanggal", txTs] });
@@ -584,6 +587,7 @@
       tagline: b.tagline || "PS Rental",
       cafe_address: b.cafe_address || "",
       cafe_phone: b.cafe_phone || "",
+      is_sample: true,
       logo_url: b.logo_url || "/static/logo.png",
       invoice_no: "SES-69",
       sold_at: new Date().toISOString(),
@@ -735,10 +739,10 @@
             <details ${isSettingsOnly ? "open" : ""} style="border:1px solid #232a3c;border-radius:9px;padding:8px 10px;background:#0c0f16">
               <summary style="cursor:pointer;font-weight:600;color:#c7d0e0">Edit Ucapan &amp; Sosmed di Struk</summary>
               <div style="margin-top:8px;display:flex;flex-direction:column;gap:7px">
-                <div><label>Instagram</label><input id="tr-ig" value="${esc(cfg.instagram || "")}"></div>
-                <div><label>TikTok</label><input id="tr-tt" value="${esc(cfg.tiktok || "")}"></div>
-                <div><label>WhatsApp / Telp</label><input id="tr-wa" value="${esc(cfg.whatsapp || "")}"></div>
-                <div><label>Alamat (opsional)</label><input id="tr-addr" value="${esc(cfg.address_override || "")}"></div>
+                <div><label>Instagram</label><input id="tr-ig" placeholder="@akun.instagram" value="${esc(cfg.instagram || "")}"></div>
+                <div><label>TikTok</label><input id="tr-tt" placeholder="@akun.tiktok" value="${esc(cfg.tiktok || "")}"></div>
+                <div><label>WhatsApp / Telp Rental</label><input id="tr-wa" placeholder="08xx-xxxx-xxxx (nomor rental)" value="${esc(cfg.whatsapp || "")}"></div>
+                <div><label>Alamat (opsional)</label><input id="tr-addr" placeholder="Jl. Contoh No. 12" value="${esc(cfg.address_override || "")}"></div>
                 <div><label>Ucapan Terima Kasih</label><input id="tr-thanks" value="${esc(cfg.thanks_line || "")}"></div>
                 <div><label>Slogan Bawah</label><input id="tr-sub" value="${esc(cfg.sub_thanks || "")}"></div>
                 <div><label>Catatan Kaki</label><input id="tr-fnote" value="${esc(cfg.footer_note || "")}"></div>
