@@ -34,3 +34,7 @@ tv-agent/app/build/
 # working clone made by sync-to-github.sh / SYNC-TO-GITHUB.bat
 .github-sync/
 .vercel
+.env
+.env.*
+!.env.example
+tokens.json

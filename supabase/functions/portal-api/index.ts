@@ -13,7 +13,7 @@ const CORS: Record<string, string> = {
 };
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
-const SENSITIVE_KEYS = new Set(["fonnte_token", "telegram_bot_token", "qris_webhook_secret"]);
+const SENSITIVE_KEYS = new Set(["fonnte_token", "fonnte_account_token", "kirimi_secret_key", "kirimi_api_key", "telegram_bot_token", "qris_webhook_secret"]);
 const PBKDF2_ITERS = 120_000;
 const MAX_IMAGE_LEN = 1_048_576; // strictly <= 1 MB base64 data URL
 const DEFAULT_QRIS = "00020101021126610016ID.CO.SHOPEE.WWW01189360091800245327800208245327800303UMI51440014ID.CO.QRIS.WWW0215ID10266707592280303UMI5204581653033605802ID5914Premium Gaming6013JAKARTA PUSAT61051061062070703A01630446A4";
@@ -136,16 +136,32 @@ const getSet = async (k: string, fb: unknown = null) => {
 };
 const setSet = (k: string, v: unknown) => db.from("app_settings").upsert({ key: k, value_json: JSON.stringify(v), updated_at: nowIso() });
 
-async function sendFonnte(target: string, message: string, force = false) {
+async function sendWaHub(target: string, templateSlug: string, vars: Record<string, unknown>, fallbackMsg: string, force = false) {
   const wa = normWa(target); if (!wa) return { ok: false, skipped: true, reason: "invalid_whatsapp" };
-  const en = Boolean(await getSet("fonnte_enabled", false)), tok = String((await getSet("fonnte_token", "")) || "").trim();
-  if (!tok) return { ok: false, skipped: true, reason: "fonnte_token_empty" };
+  const supaUrl = Deno.env.get("SUPABASE_URL") || "";
+  const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (supaUrl && srk) {
+    try {
+      const r = await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ receiver: wa, template_slug: templateSlug, vars, force }),
+      });
+      if (r.ok) return await r.json().catch(() => ({ ok: false }));
+    } catch { /* fall through */ }
+  }
+  const en = Boolean(await getSet("fonnte_enabled", false));
+  const tok = String(Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim();
+  if (!tok) return { ok: false, skipped: true, reason: "wa_provider_not_ready" };
   if (!en && !force) return { ok: false, skipped: true, reason: "fonnte_disabled" };
   try {
-    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message, countryCode: "62" }) });
+    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
     const b = await r.json().catch(() => ({}));
     return { ok: r.ok && b.status !== false, status: r.status, response: b };
   } catch (e) { return { ok: false, reason: String(e) }; }
+}
+async function sendFonnte(target: string, message: string, force = false) {
+  return sendWaHub(target, "", {}, message, force);
 }
 
 const uDict = (u: Record<string, unknown>) => ({
@@ -527,7 +543,7 @@ Deno.serve(async (req: Request) => {
       await db.from("member_mutasi").insert({ member_id: mbr.id, jenis: "daftar", jumlah: 0, saldo_akhir: 0, keterangan: "Pendaftaran member gratis via web (saldo & waktu awal 0)", created_by: wa });
       await db.from("notifications").insert({ category: "member", severity: "info", title: `Member Baru: ${nama}`, body: `Kode ${kode} · WA ${wa}`, link_tab: "members" });
       const b = await getBrand();
-      const waRes = await sendFonnte(wa, `Halo ${nama}! Selamat datang di ${b.cafe_name}.\nKode Member: *${kode}*\nLogin pakai nomor WA: ${wa}\nSilakan isi waktu / saldo member di kasir, lalu scan QR di layar TV untuk langsung main.`);
+      const waRes = await sendWaHub(wa, "welcome_member", { nama, kode_member: kode, whatsapp: wa }, `Halo ${nama}! Selamat datang di ${b.cafe_name}.\nKode Member: *${kode}*\nLogin pakai nomor WA: ${wa}\nSilakan isi waktu / saldo member di kasir, lalu scan QR di layar TV untuk langsung main.`);
       return json({ access_token: await signJwt(u), token_type: "bearer", user: uDict(u), member: mDict(mbr), whatsapp_notification: waRes }, 201);
     }
     if (path === "/api/meta" && method === "GET") {
@@ -725,7 +741,7 @@ Deno.serve(async (req: Request) => {
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: pay === "saved_minutes" ? "saved_minutes" : "sale", tier: pay === "saved_minutes" ? "Saved" : "Member", duration_minutes: mins, amount_paid: base, pay_method: pay, cashier: "member-portal", note: code, member_id: m.id, receipt_token: rTok });
         }
         const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${pay}:${m.kode}`, resolved_at: nowIso() }).eq("id", ord.id).select().single();
-        if (m.hp) await sendFonnte(m.hp, `*Struk ${b.cafe_name} (${code})*\nUnit: ${pc.name}\nTotal: Rp${total.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+        if (m.hp) await sendWaHub(m.hp, oType === "fnb" ? "invoice_fnb" : "invoice_session", { nama: m.nama, unit: pc.name, seat: pc.name, tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "", items: code, total: total.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl }, `*Struk ${b.cafe_name} (${code})*\nUnit: ${pc.name}\nTotal: Rp${total.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
         return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, member: mDict(um) }, 201);
       }
       await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${code})`, body: `${pc.name} · ${oType} · Rp${total.toLocaleString("id-ID")}`, link_tab: "ops" });

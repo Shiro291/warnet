@@ -2052,7 +2052,7 @@ window.loadOwnerTab = async function () {
     <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">Buat Akun Kasir / Staf</button>
     <button class="${OWN_SUB === "branches" ? "active" : ""}" data-osub="branches">Cabang</button>
     <button class="${OWN_SUB === "brand" ? "active" : ""}" data-osub="brand">Brand &amp; Logo</button>
-    <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">WhatsApp Fonnte</button>
+    <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">WhatsApp (Kirimi + Fonnte)</button>
   </div><div id="own-body">Memuat…</div>`;
   el.querySelectorAll("[data-osub]").forEach(b => b.onclick = () => { OWN_SUB = b.dataset.osub; window.loadOwnerTab(); });
   const body = $("#own-body");
@@ -2225,34 +2225,190 @@ window.loadOwnerTab = async function () {
       } catch (e) { toast(e.message, "err"); }
     };
   } else {
-    const [fs, stRes] = await Promise.all([api("/api/platform/fonnte/status"), api("/api/settings")]);
-    const st = stRes.settings || {};
-    body.innerHTML = `<h3 style="margin-top:0">Integrasi WhatsApp Fonnte (Struk & Welcome Member)</h3>
-      <p class="small muted">Status: <b>${fs.configured ? (fs.enabled ? "Aktif & Terkonfigurasi" : "Terkonfigurasi (Nonaktif)") : "Belum diisi Token"}</b>. Token disimpan rahasia di server dan disamarkan untuk staf non-owner.</p>
-      <div class="filters">
-        <label style="display:flex;gap:8px;align-items:center;margin:0"><input id="fn-en" type="checkbox" style="width:auto" ${st.fonnte_enabled ? "checked" : ""}> Aktifkan Pengiriman Otomatis WA (Fonnte)</label>
-        <div style="flex:1;min-width:220px"><label>Fonnte API Token</label><input id="fn-tok" type="password" value="${esc(st.fonnte_token || "")}" placeholder="Masukkan token dari fonnte.com"></div>
-        <button class="primary" id="fn-save">Simpan Konfigurasi</button>
+    const [ws, tplRes] = await Promise.all([
+      api("/api/wa/status"),
+      api("/api/wa/templates").catch(() => ({ templates: [] })),
+    ]);
+    if (OWN_SUB !== curSub || !body.isConnected) return;
+    const kr = ws.kirimi || {};
+    const fn = ws.fonnte || {};
+    const missing = Array.isArray(ws.missing) ? ws.missing : [];
+    const tpls = Array.isArray(tplRes.templates) ? tplRes.templates : [];
+    const logs = Array.isArray(ws.recent_logs) ? ws.recent_logs : [];
+    const orderStr = Array.isArray(ws.provider_order) ? ws.provider_order.join(",") : "kirimi,fonnte";
+    const localSender = String(ws.sender_phone || "6282366644402").replace(/^62/, "0");
+    const krBadge = kr.ready ? '<span class="toggle-pill on">SIAP</span>' : kr.configured ? '<span class="toggle-pill off">PERLU AKTIVASI</span>' : '<span class="toggle-pill off">BELUM DISET</span>';
+    const fnBadge = fn.ready ? '<span class="toggle-pill on">SIAP</span>' : fn.configured ? '<span class="toggle-pill off">DISCONNECT</span>' : '<span class="toggle-pill off">BELUM DISET</span>';
+    body.innerHTML = `<h3 style="margin-top:0">WhatsApp Gateway (Kirimi.id Utama, Fonnte.com Cadangan)</h3>
+      <p class="small muted">Routing otomatis sadar kuota: sistem mencoba <b>Kirimi.id</b> lebih dulu (mendukung gambar/PDF via <code>media_url</code>). Bila belum ada device aktif, kuota habis, atau HTTP 429, otomatis jatuh ke <b>Fonnte</b> (teks + link saja karena Free tier tidak mendukung attachment).</p>
+      <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+        <div class="stat">
+          <div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>1. Kirimi.id (Utama)</span>${krBadge}</div>
+          <div class="v" style="font-size:18px">${esc(kr.user_code || "Belum diset")}</div>
+          <div class="small muted" style="margin-top:6px;line-height:1.5">
+            Akun: <b>${esc(kr.account_name || "-")}</b> | No: ${esc(kr.phone || "-")}<br>
+            Device aktif: <b>${Number(kr.devices_summary?.active || 0)}</b> / ${Number(kr.devices_summary?.total || 0)} | Saldo: Rp ${Number(kr.saldo || 0).toLocaleString("id-ID")}<br>
+            Media/PDF: <b>Didukung</b> (maks 64 MB) | Status: <code>${esc(kr.reason || "-")}</code><br>
+            Catatan: tidak ada free tier / trial (paket Lite mulai Rp29.000/bln).
+          </div>
+        </div>
+        <div class="stat">
+          <div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>2. Fonnte.com (Cadangan)</span>${fnBadge}</div>
+          <div class="v" style="font-size:18px">${esc(fn.device || localSender)}</div>
+          <div class="small muted" style="margin-top:6px;line-height:1.5">
+            Paket: <b>${esc(fn.package || "Free")}</b> | Sisa Kuota: <b>${fn.quota_remaining == null ? "Unlimited" : Number(fn.quota_remaining).toLocaleString("id-ID")}</b> | Terkirim: ${Number(fn.messages_sent || 0)}<br>
+            Status Device: <b>${esc(fn.device_status || "disconnect")}</b> | Exp: ${esc(fn.expired || "-")}<br>
+            Attachment: <b>${fn.attachment_supported ? "Ya" : "Tidak (teks + link saja)"}</b><br>
+            Token: Device ${fn.device_token_masked ? "terpasang" : "kosong"} | Akun ${fn.account_token_masked ? "terpasang" : "kosong"}
+          </div>
+        </div>
       </div>
-      <hr><h4>Tes Kirim Pesan WhatsApp</h4>
-      <div class="filters">
-        <div><label>Nomor WA Tujuan</label><input id="fn-to" placeholder="081234567890"></div>
-        <div style="flex:1"><label>Pesan (opsional)</label><input id="fn-msg" placeholder="Test koneksi Fonnte!"></div>
-        <button class="primary" id="fn-test">Kirim Tes WA</button>
-      </div>`;
-    $("#fn-save").onclick = async () => {
-      await api("/api/platform/branding", { method: "PUT", body: JSON.stringify({
-        fonnte_enabled: $("#fn-en").checked,
-        fonnte_token: $("#fn-tok").value.trim(),
-      }) });
-      toast("Pengaturan Fonnte disimpan", "ok"); window.loadOwnerTab();
-    };
-    $("#fn-test").onclick = async () => {
+      ${missing.length ? `<div style="border:1px solid rgba(255,179,0,.45);background:rgba(255,179,0,.08);padding:12px 14px;border-radius:10px;margin:12px 0">
+        <b>Checklist yang Belum Terhubung:</b>
+        <ul style="margin:6px 0 0 18px;padding:0;line-height:1.55">${missing.map(m => `<li class="small">${esc(m)}</li>`).join("")}</ul>
+      </div>` : ""}
+      <div style="border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:12px 14px;margin:12px 0">
+        <h4 style="margin:0 0 10px">Pengaturan Routing &amp; Kredensial</h4>
+        <div class="filters" style="margin-bottom:8px">
+          <label style="display:flex;gap:8px;align-items:center;margin:0"><input id="wa-en" type="checkbox" style="width:auto" ${ws.enabled ? "checked" : ""}> Aktifkan Gateway WA</label>
+          <label style="display:flex;gap:8px;align-items:center;margin:0"><input id="fn-en" type="checkbox" style="width:auto" ${fn.enabled !== false ? "checked" : ""}> Izinkan Fallback Fonnte</label>
+          <div><label>Urutan Provider</label><select id="wa-order">
+            <option value="kirimi,fonnte" ${orderStr === "kirimi,fonnte" ? "selected" : ""}>Kirimi dulu, lalu Fonnte</option>
+            <option value="fonnte,kirimi" ${orderStr === "fonnte,kirimi" ? "selected" : ""}>Fonnte dulu, lalu Kirimi</option>
+            <option value="kirimi" ${orderStr === "kirimi" ? "selected" : ""}>Kirimi saja</option>
+            <option value="fonnte" ${orderStr === "fonnte" ? "selected" : ""}>Fonnte saja</option>
+          </select></div>
+          <div><label>Nomor WA Rental</label><input id="wa-sender" value="${esc(localSender)}" placeholder="082366644402"></div>
+          <div><label>Kirimi Device ID (opsional)</label><input id="kr-devid" value="${esc(kr.device_id_override || "")}" placeholder="Auto-detect"></div>
+        </div>
+        <div class="filters" style="margin-bottom:8px">
+          <div><label>Kirimi User Code</label><input id="kr-uc" value="${esc(kr.user_code || "")}" placeholder="KME5..."></div>
+          <div><label>Kirimi Secret Key (kosongkan jika tetap)</label><input id="kr-sec" type="password" value="${esc(kr.secret_masked || "")}" placeholder="Tersimpan rahasia"></div>
+          <div><label>Kirimi API Key krm_ (kosongkan jika tetap)</label><input id="kr-api" type="password" value="${esc(kr.api_key_masked || "")}" placeholder="Tersimpan rahasia"></div>
+          <div><label>Fonnte Device Token</label><input id="fn-tok" type="password" value="${esc(fn.device_token_masked || "")}" placeholder="Tersimpan rahasia"></div>
+          <div><label>Fonnte Account Token</label><input id="fn-acc" type="password" value="${esc(fn.account_token_masked || "")}" placeholder="Tersimpan rahasia"></div>
+          <button class="primary" id="wa-save">Simpan Konfigurasi</button>
+        </div>
+        <div class="small muted">Nilai rahasia tidak pernah ditampilkan kembali ke browser dan disamarkan sebagai <code>********</code>. Biarkan apa adanya bila tidak ingin mengganti.</div>
+      </div>
+      <div style="border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:12px 14px;margin:12px 0">
+        <h4 style="margin:0 0 10px">Tes Kirim Pesan WA</h4>
+        <div class="filters">
+          <div><label>Nomor Tujuan</label><input id="wa-to" value="${esc(localSender)}" placeholder="082366644402"></div>
+          <div><label>Template</label><select id="wa-test-tpl">
+            <option value="">Pesan bebas</option>
+            ${tpls.map(t => `<option value="${esc(t.slug)}">${esc(t.nama)} (${esc(t.slug)})</option>`).join("")}
+          </select></div>
+          <div style="flex:1;min-width:200px"><label>Pesan Bebas (jika tanpa template)</label><input id="wa-msg" placeholder="Tes koneksi Kirimi + Fonnte"></div>
+          <button class="primary" id="wa-test">Kirim Tes WA</button>
+        </div>
+        <div id="wa-test-out" class="small muted" style="margin-top:6px"></div>
+      </div>
+      <div style="border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:12px 14px;margin:12px 0">
+        <h4 style="margin:0 0 10px">Kirim Promo ke Member</h4>
+        <div class="filters">
+          <div><label>Judul Promo</label><input id="wp-title" placeholder="Main 2 Jam Gratis 30 Menit"></div>
+          <div style="flex:1;min-width:220px"><label>Detail Promo</label><input id="wp-detail" placeholder="Berlaku PS4 & PS5"></div>
+          <div><label>Berlaku Sampai</label><input id="wp-exp" value="1 Jan 2027"></div>
+          <div><label>Target WA (kosong = broadcast member)</label><input id="wp-to" placeholder="08xxx"></div>
+          <div><label>URL Gambar/Poster (Kirimi)</label><input id="wp-media" placeholder="https://..."></div>
+          <button class="primary" id="wp-send">Kirim Promo</button>
+        </div>
+        <div id="wp-out" class="small muted" style="margin-top:6px"></div>
+      </div>
+      <h4 style="margin:14px 0 8px">Template Pesan (${tpls.length})</h4>
+      <div style="display:grid;gap:10px">
+        ${tpls.map(t => `<div class="wa-tpl-card" data-slug="${esc(t.slug)}" style="border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <div><b>${esc(t.nama)}</b> <code class="small">${esc(t.slug)}</code></div>
+            <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" class="wt-active" style="width:auto" ${t.is_active ? "checked" : ""}> Aktif</label>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px">
+            <div><label>Versi Kirimi.id (boleh sertakan media_url)</label><textarea class="wt-kirimi" rows="5" style="width:100%">${esc(t.body_kirimi || "")}</textarea></div>
+            <div><label>Versi Fonnte (teks + link saja)</label><textarea class="wt-fonnte" rows="5" style="width:100%">${esc(t.body_fonnte || "")}</textarea></div>
+          </div>
+          <div class="filters" style="margin-top:8px;margin-bottom:0">
+            <div style="flex:1;min-width:220px"><label>Media URL default (opsional, khusus Kirimi)</label><input class="wt-media" value="${esc(t.media_url || "")}" placeholder="https://.../poster.jpg"></div>
+            <button class="primary small wt-save">Simpan Template</button>
+          </div>
+        </div>`).join("") || '<div class="muted small">Belum ada template di database.</div>'}
+      </div>
+      <h4 style="margin:16px 0 8px">Log Pengiriman Terakhir (${logs.length})</h4>
+      <table><thead><tr><th>Waktu</th><th>Provider</th><th>Template</th><th>Tujuan</th><th>Status</th><th>Fallback</th><th>Catatan</th></tr></thead><tbody>
+        ${logs.length ? logs.map(l => `<tr>
+          <td class="small">${esc(String(l.created_at || "").replace("T", " ").slice(0, 19))}</td>
+          <td><code>${esc(l.provider || "-")}</code></td>
+          <td class="small">${esc(l.template_slug || "-")}</td>
+          <td class="small">${esc(l.receiver || "-")}</td>
+          <td><span class="toggle-pill ${l.status === "sent" ? "on" : "off"}">${esc(l.status || "-")}</span></td>
+          <td class="small muted">${esc(l.fallback_from || "-")}</td>
+          <td class="small muted">${esc(l.response_summary || "-")}</td>
+        </tr>`).join("") : '<tr><td colspan="7" class="muted">Belum ada log pengiriman.</td></tr>'}
+      </tbody></table>`;
+    $("#wa-save").onclick = async () => {
       try {
-        const r = await api("/api/platform/fonnte/test", { method: "POST", body: JSON.stringify({ whatsapp: $("#fn-to").value.trim(), message: $("#fn-msg").value.trim() || null }) });
-        toast(r.ok ? "Pesan WA terkirim via Fonnte!" : "Gagal: " + (r.reason || r.detail || "cek token"), r.ok ? "ok" : "err", 7000);
+        await api("/api/wa/config", { method: "POST", body: JSON.stringify({
+          wa_enabled: $("#wa-en").checked,
+          fonnte_enabled: $("#fn-en").checked,
+          wa_provider_order: $("#wa-order").value,
+          wa_sender_phone: $("#wa-sender").value.trim(),
+          kirimi_device_id: $("#kr-devid").value.trim(),
+          kirimi_user_code: $("#kr-uc").value.trim(),
+          kirimi_secret_key: $("#kr-sec").value.trim(),
+          kirimi_api_key: $("#kr-api").value.trim(),
+          fonnte_token: $("#fn-tok").value.trim(),
+          fonnte_account_token: $("#fn-acc").value.trim(),
+        }) });
+        toast("Konfigurasi WhatsApp disimpan", "ok"); window.loadOwnerTab();
       } catch (e) { toast(e.message, "err"); }
     };
+    $("#wa-test").onclick = async () => {
+      const out = $("#wa-test-out");
+      out.textContent = "Mengirim tes...";
+      try {
+        const r = await api("/api/wa/test", { method: "POST", body: JSON.stringify({
+          whatsapp: $("#wa-to").value.trim(),
+          template_slug: $("#wa-test-tpl").value || null,
+          message: $("#wa-msg").value.trim() || null,
+        }) });
+        const detail = r.ok
+          ? `Terkirim via ${r.provider}${r.fallback_from ? " (fallback dari " + r.fallback_from + ")" : ""}.`
+          : `Belum terkirim: ${r.reason || r.detail || "provider belum aktif"}${r.fallback_from ? " (sudah coba " + r.fallback_from + ")" : ""}`;
+        out.textContent = detail;
+        toast(detail, r.ok ? "ok" : "err", 7000);
+      } catch (e) { out.textContent = e.message; toast(e.message, "err"); }
+    };
+    $("#wp-send").onclick = async () => {
+      const out = $("#wp-out");
+      out.textContent = "Memproses pengiriman promo...";
+      try {
+        const r = await api("/api/wa/send-promo", { method: "POST", body: JSON.stringify({
+          promo_judul: $("#wp-title").value.trim(),
+          promo_detail: $("#wp-detail").value.trim(),
+          berlaku_sampai: $("#wp-exp").value.trim(),
+          whatsapp: $("#wp-to").value.trim() || null,
+          media_url: $("#wp-media").value.trim() || null,
+        }) });
+        const summary = `Selesai: ${r.sent} terkirim, ${r.failed} gagal.`;
+        out.textContent = summary;
+        toast(summary, r.sent > 0 ? "ok" : "err", 6000);
+      } catch (e) { out.textContent = e.message; toast(e.message, "err"); }
+    };
+    body.querySelectorAll(".wa-tpl-card").forEach(card => {
+      const btn = card.querySelector(".wt-save");
+      if (!btn) return;
+      btn.onclick = async () => {
+        try {
+          await api(`/api/wa/templates/${card.dataset.slug}`, { method: "PATCH", body: JSON.stringify({
+            is_active: card.querySelector(".wt-active").checked,
+            body_kirimi: card.querySelector(".wt-kirimi").value,
+            body_fonnte: card.querySelector(".wt-fonnte").value,
+            media_url: card.querySelector(".wt-media").value.trim() || null,
+          }) });
+          toast(`Template ${card.dataset.slug} disimpan`, "ok");
+        } catch (e) { toast(e.message, "err"); }
+      };
+    });
   }
 };
 

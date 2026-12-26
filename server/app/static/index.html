@@ -692,6 +692,8 @@ function apiUrl(path, method) {
       (p.startsWith("/api/queue") && m !== "GET") ||
       (p.startsWith("/api/tournaments") && m !== "GET");
     if (isOps) return base.replace("/functions/v1/portal-api", "/functions/v1/ops-api") + path;
+    const isWa = p.startsWith("/api/wa/") || p.startsWith("/api/platform/fonnte/");
+    if (isWa) return base.replace("/functions/v1/portal-api", "/functions/v1/wa-api") + path;
     const isAuth =
       p === "/api/auth/login-v2" ||
       p === "/api/auth/providers" ||
@@ -1218,7 +1220,7 @@ const PAGE_META = {
   pricing:   { title: "Tarif Sewa",            sub: "Atur harga per jam PS3, PS4, PS5, atau paket VIP." },
   analytics: { title: "Analisa & Audit",       sub: "Deteksi anomali kasir, log nyala/mati TV, pajak, dan neraca." },
   ops:       { title: "Operasional Lain",      sub: "Kelola sewa Playbox, booking, antrean, turnamen, stok, dan aset." },
-  owner:     { title: "Owner & Tim",           sub: "Laporan per kasir, akun staf, cabang, logo, dan WhatsApp Fonnte." },
+  owner:     { title: "Owner & Tim",           sub: "Laporan per kasir, akun staf, cabang, logo, dan WhatsApp (Kirimi + Fonnte)." },
   dev:       { title: "Developer Panel",       sub: "Kelola lisensi owner, status platform, dan akses sistem." },
   setup:     { title: "Pengaturan & TV",       sub: "Tambah unit TV/PS, koneksi server, dan backup database." },
 };

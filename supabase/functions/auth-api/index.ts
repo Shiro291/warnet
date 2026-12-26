@@ -1,4 +1,4 @@
-// Supabase Edge Function: auth-api (v1 - change password, Gmail/Email OTP via Resend/Brevo, Google Sign-In, TOTP 2FA, WA OTP via Fonnte)
+// Supabase Edge Function: auth-api (v1.1.0 - change password, Gmail/Email OTP via Resend/Brevo, Google Sign-In, TOTP 2FA, WA OTP via wa-api Kirimi->Fonnte)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -145,12 +145,27 @@ async function curUser(req: Request) {
   return u && u.is_active ? u : null;
 }
 
-async function sendFonnte(target: string, message: string) {
+async function sendWaOtp(target: string, code: string, purposeText: string, fallbackMsg: string) {
   const wa = normWa(target); if (!wa) return { ok: false, skipped: true, reason: "invalid_whatsapp" };
-  const tok = String((await getSet("fonnte_token", "")) || "").trim();
-  if (!tok) return { ok: false, skipped: true, reason: "fonnte_token_empty" };
+  const supaUrl = Deno.env.get("SUPABASE_URL") || "";
+  const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (supaUrl && srk) {
+    try {
+      const r = await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ receiver: wa, template_slug: "otp_2fa", vars: { code, tujuan: purposeText } }),
+      });
+      if (r.ok) {
+        const d = await r.json().catch(() => ({}));
+        if (d.ok || d.reason) return d;
+      }
+    } catch { /* fall through to direct fonnte */ }
+  }
+  const tok = String(Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim();
+  if (!tok) return { ok: false, skipped: true, reason: "wa_provider_not_ready" };
   try {
-    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message, countryCode: "62" }) });
+    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
     const b = await r.json().catch(() => ({}));
     return { ok: r.ok && b.status !== false, response: b };
   } catch (e) { return { ok: false, reason: String(e) }; }
@@ -245,13 +260,15 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "auth-api", version: "1.0.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "auth-api", version: "1.1.0" });
 
     // Public auth config (Google Client ID + whether email provider is ready)
     if (path === "/api/auth/providers" && method === "GET") {
       const gcid = String((await getSet("google_client_id", "")) || "").trim();
       const emailReady = Boolean(String((await getSet("brevo_api_key", "")) || (await getSet("resend_api_key", "")) || "").trim());
-      const waReady = Boolean(String((await getSet("fonnte_token", "")) || "").trim());
+      const waReady = Boolean(
+        String(Deno.env.get("KIRIMI_API_KEY") || Deno.env.get("KIRIMI_SECRET_KEY") || (await getSet("kirimi_api_key", "")) || (await getSet("kirimi_secret_key", "")) || Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim(),
+      );
       return json({ google_enabled: Boolean(gcid), google_client_id: gcid || null, email_enabled: emailReady, whatsapp_enabled: waReady });
     }
 
@@ -279,7 +296,7 @@ Deno.serve(async (req: Request) => {
         const tempToken = await signJwt(user, 300, "2fa_pending");
         if (meth === "whatsapp" && user.whatsapp) {
           const code = await createOtp(user.id, "login_2fa", "login_2fa");
-          await sendFonnte(String(user.whatsapp), `Kode verifikasi login (2FA) Premium Gaming Anda: *${code}*\nBerlaku 10 menit. Jangan bagikan ke siapa pun.`);
+          await sendWaOtp(String(user.whatsapp), code, "login ke akun Anda", `Kode verifikasi login (2FA) Premium Gaming Anda: *${code}*\nBerlaku 10 menit. Jangan bagikan ke siapa pun.`);
         } else if (meth === "email" && user.email) {
           const code = await createOtp(user.id, "login_2fa", "login_2fa");
           await sendEmail(String(user.email), "Kode Verifikasi Login (2FA) - Premium Gaming", renderOtpEmailHtml("Premium Gaming", String(user.full_name || user.username), code, "login ke akun Anda"));
@@ -430,8 +447,8 @@ Deno.serve(async (req: Request) => {
       if (ch === "whatsapp") {
         if (!u.whatsapp) return err(422, "no_whatsapp", "Tambahkan nomor WhatsApp dulu di profil Anda.");
         const code = await createOtp(u.id, "whatsapp", "enable_2fa");
-        const r = await sendFonnte(String(u.whatsapp), `Kode verifikasi 2FA Premium Gaming: *${code}*\nBerlaku 10 menit.`);
-        if (!r.ok) return err(502, "wa_failed", `Gagal kirim WA (${r.reason || "cek token Fonnte"}).`);
+        const r = await sendWaOtp(String(u.whatsapp), code, "mengaktifkan 2FA", `Kode verifikasi 2FA Premium Gaming: *${code}*\nBerlaku 10 menit.`);
+        if (!r.ok) return err(502, "wa_failed", `Gagal kirim WA (${r.reason || "cek perangkat Kirimi / Fonnte"}).`);
         return json({ status: "sent", channel: "whatsapp" });
       }
       if (ch === "email") {

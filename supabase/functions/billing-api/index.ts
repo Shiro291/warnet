@@ -1,4 +1,4 @@
-// Supabase Edge Function: billing-api (v1.5.0)
+// Supabase Edge Function: billing-api (v1.5.1)
 // Unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
 // session controls (end/pause/resume/bonus/save-time), idempotency lock, thermal receipt endpoints,
 // multi-PS auto-promo engine, unit flags, shift owner lock, rename enforcement, and itemized expenses CRUD.
@@ -95,12 +95,29 @@ async function reqRole(req: Request, role: "staff" | "owner") {
 async function recordAudit(actor: string, action: string, target?: string | null, detail?: string | null, riskPoints = 0) {
   try { await db.from("audit_logs").insert({ actor, action, target: target ?? null, detail: detail ?? null, risk_points: riskPoints }); } catch { /* noop */ }
 }
-async function sendFonnte(target: string, message: string) {
+async function sendWaHub(target: string, templateSlug: string, vars: Record<string, unknown>, fallbackMsg: string) {
   const wa = normWa(target); if (!wa) return;
-  const en = Boolean(await getSet("fonnte_enabled", false)), tok = String((await getSet("fonnte_token", "")) || "").trim();
+  const supaUrl = Deno.env.get("SUPABASE_URL") || "";
+  const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (supaUrl && srk) {
+    try {
+      const ac = new AbortController();
+      const tm = setTimeout(() => ac.abort(), 7000);
+      const r = await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ receiver: wa, template_slug: templateSlug, vars }),
+        signal: ac.signal,
+      });
+      clearTimeout(tm);
+      if (r.ok) return;
+    } catch { /* fall through to direct fonnte fallback */ }
+  }
+  const en = Boolean(await getSet("fonnte_enabled", false));
+  const tok = String(Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim();
   if (!en || !tok) return;
   try {
-    await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message, countryCode: "62" }) });
+    await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
   } catch { /* noop */ }
 }
 async function getBrand() {
@@ -333,7 +350,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.1" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -423,7 +440,21 @@ Deno.serve(async (req: Request) => {
         const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tierName, price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), start_time: nowIso(), end_time: expIso, duration_minutes: mins + useS, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
         if (promo.matched_promos.length) await applyAutoPromos(pc, sess?.id || null, tierName, expIso, sh?.id || null, String(u.username), body.member_id ? Number(body.member_id) : null, promo);
         await db.from("pcs").update({ status: "in_use", active_tier: tierName, session_started_at: nowIso(), session_expires_at: expIso, session_cashier: u.username, session_minutes: totM, session_total_paid: amt, session_member_id: body.member_id ? Number(body.member_id) : null, session_member_name: mName, is_open_billing: Boolean(body.is_open_billing), is_paused: false }).eq("id", pc.id);
-        if (mWa) await sendFonnte(mWa, `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+        if (mWa) await sendWaHub(
+          mWa,
+          "invoice_session",
+          {
+            nama: mName || "Player",
+            unit: pc.name,
+            tier: tierName,
+            durasi: `${mins + useS} menit`,
+            bonus_line: promo.bonus_minutes ? `\nBonus: +${promo.bonus_minutes} mnt GRATIS` : "",
+            total: amt.toLocaleString("id-ID"),
+            metode: pay.toUpperCase(),
+            invoice_url: invUrl,
+          },
+          `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`,
+        );
         const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos };
         await finishIdempotency(idem.key, 201, out);
         return json(out, 201);
