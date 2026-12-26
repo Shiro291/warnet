@@ -1,6 +1,6 @@
-// Supabase Edge Function: billing-api (v1.2.0)
+// Supabase Edge Function: billing-api (v1.3.0)
 // Unified WIB billing, free payment isolation, active-tier extend, multi-PS auto-promo engine,
-// unit catatan/warning exposure, shift owner lock (1 cashier per shift) + rename enforcement.
+// unit flags, shift owner lock, rename enforcement, and itemized multi-line expenses CRUD.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -247,11 +247,21 @@ async function todaySum(dateStr?: string | null) {
     fnb_amount: fnb, fnb_count: paidSales.length,
   };
 }
+const EXPENSE_LABELS: Record<string, string> = {
+  fnb: "F&B / Dapur", operasional: "Operasional", sparepart: "Sparepart & Perbaikan",
+  utilitas: "Listrik, Air & Internet", gaji: "Gaji & Bonus", lainnya: "Lainnya",
+};
+const VALID_UNITS = new Set(["pcs", "pack", "dus", "bks", "btl", "kg", "liter", "galon", "tabung", "unit", "paket", "lainnya"]);
+function decorateExpense(e: Record<string, unknown>) {
+  const kat = String(e.kategori || "operasional").toLowerCase();
+  const items = Array.isArray(e.items_json) ? e.items_json : [];
+  return { ...e, kategori_label: EXPENSE_LABELS[kat] || kat, items };
+}
 async function buildShiftReport(sh: Record<string, unknown>) {
   const [txsR, salesR, expsR, br, openerR] = await Promise.all([
     db.from("transactions").select("id,pc_name,kind,tier,duration_minutes,amount_paid,discount_amount,pay_method,cashier,note,is_void,sold_at").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
     db.from("pos_sales").select("id,pay_method,seat,note,total,cashier,sold_at,pos_sale_items(nama,qty,harga,subtotal)").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
-    db.from("expenses").select("id,kategori,jumlah,keterangan,sumber,status,created_by,created_at").eq("shift_id", sh.id).order("created_at", { ascending: true }),
+    db.from("expenses").select("id,kategori,jumlah,keterangan,sumber,status,nama_item,qty,satuan,harga_satuan,supplier,items_json,created_by,created_at").eq("shift_id", sh.id).order("created_at", { ascending: true }),
     getBrand(),
     sh.opened_by ? db.from("users").select("username,full_name").eq("id", Number(sh.opened_by)).maybeSingle() : Promise.resolve({ data: null }),
   ]);
@@ -283,7 +293,7 @@ async function buildShiftReport(sh: Record<string, unknown>) {
     kas_seharusnya: Number(sh.kas_awal || 0) + st + ft - pl,
     transactions: validTx,
     pos_sales: allSales.map((s: Record<string, unknown>) => ({ ...s, items: s.pos_sale_items || [] })),
-    expenses: activeExps,
+    expenses: activeExps.map((e: Record<string, unknown>) => decorateExpense(e)),
   };
 }
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -297,7 +307,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.2.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.3.0" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -654,6 +664,76 @@ Deno.serve(async (req: Request) => {
       if (iErr) return err(500, "attendance_error", iErr.message);
       await recordAudit(uname, "attendance_clock_in", `Absen Masuk (${dist}m)`, `${fname} absen masuk (${dist}m dari rental)`, 0);
       return json({ action: "clock_in", distance_m: dist, radius_m: gf.radius_m, attendance: ins });
+    }
+
+    // Expenses (itemized multi-line + server-side total calculation + owner cancel)
+    if (path === "/api/expenses" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const lim = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") || 50)));
+      const { data } = await db.from("expenses").select("*").order("created_at", { ascending: false }).limit(lim);
+      return json({ expenses: (data || []).map((e: Record<string, unknown>) => decorateExpense(e)) });
+    }
+    if (path === "/api/expenses" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      const katRaw = String(b.kategori || "operasional").toLowerCase();
+      const kategori = EXPENSE_LABELS[katRaw] ? katRaw : "lainnya";
+      const sumber = String(b.sumber || "laci").toLowerCase() === "rekening" ? "rekening" : "laci";
+      const supplier = b.supplier ? String(b.supplier).trim().slice(0, 80) : null;
+      const note = b.keterangan ? String(b.keterangan).trim().slice(0, 240) : null;
+      const rawItems = Array.isArray(b.items) ? b.items : [];
+      const cleanItems: Array<{ nama: string; qty: number; satuan: string; harga_satuan: number; subtotal: number }> = [];
+      for (const it of rawItems) {
+        if (!it || typeof it !== "object") continue;
+        const rec = it as Record<string, unknown>;
+        const nama = String(rec.nama || "").trim().slice(0, 80);
+        const qty = Number(rec.qty);
+        const harga = Math.floor(Number(rec.harga_satuan));
+        const satRaw = String(rec.satuan || "pcs").toLowerCase().trim();
+        const satuan = VALID_UNITS.has(satRaw) ? satRaw : "pcs";
+        if (!nama) return err(422, "item_name_required", "Nama item pengeluaran wajib diisi.");
+        if (!Number.isFinite(qty) || qty <= 0 || qty > 10000) return err(422, "invalid_qty", `Jumlah untuk "${nama}" tidak valid.`);
+        if (!Number.isFinite(harga) || harga <= 0 || harga > 100_000_000) return err(422, "invalid_unit_price", `Harga satuan untuk "${nama}" wajib diisi.`);
+        const qtyRounded = Math.round(qty * 100) / 100;
+        const subtotal = Math.round(qtyRounded * harga);
+        cleanItems.push({ nama, qty: qtyRounded, satuan, harga_satuan: harga, subtotal });
+      }
+      let jumlah = 0;
+      let namaItem: string | null = null, qtyTop: number | null = null, satuanTop: string | null = null, hargaTop: number | null = null;
+      let autoKet = note || "";
+      if (cleanItems.length > 0) {
+        jumlah = cleanItems.reduce((a, x) => a + x.subtotal, 0);
+        namaItem = cleanItems.length === 1 ? cleanItems[0].nama : `${cleanItems[0].nama} (+${cleanItems.length - 1} item)`;
+        qtyTop = cleanItems.length === 1 ? cleanItems[0].qty : null;
+        satuanTop = cleanItems.length === 1 ? cleanItems[0].satuan : "item";
+        hargaTop = cleanItems.length === 1 ? cleanItems[0].harga_satuan : null;
+        const summary = cleanItems.map((x) => `${x.nama} ${x.qty} ${x.satuan} @Rp${x.harga_satuan.toLocaleString("id-ID")}`).join(", ");
+        autoKet = note ? `${summary} (${note})` : summary;
+      } else {
+        jumlah = Math.max(0, Math.floor(Number(b.jumlah) || 0));
+        if (jumlah < 1) return err(422, "invalid_amount", "Isi rincian item atau nominal pengeluaran minimal Rp 1.");
+      }
+      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      const { data: ins, error: eErr } = await db.from("expenses").insert({
+        shift_id: sh?.id || null, kategori, jumlah,
+        keterangan: autoKet ? autoKet.slice(0, 300) : null,
+        sumber, status: "aktif", created_by: String(u.username),
+        nama_item: namaItem, qty: qtyTop, satuan: satuanTop, harga_satuan: hargaTop,
+        supplier, items_json: cleanItems.length ? cleanItems : null,
+      }).select().single();
+      if (eErr) return err(400, "expense_error", eErr.message);
+      await recordAudit(String(u.username), "expense_create", `${EXPENSE_LABELS[kategori]} Rp${jumlah.toLocaleString("id-ID")}`, `${autoKet || "-"}${supplier ? ` · ${supplier}` : ""}`, 0);
+      return json({ expense: decorateExpense(ins) }, 201);
+    }
+    const expBatM = path.match(/^\/api\/expenses\/(\d+)\/batal$/);
+    if (expBatM && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const b = await rBody(req), alasan = String(b.alasan || "Dibatalkan owner").trim().slice(0, 200);
+      const { data: upd, error: uErr } = await db.from("expenses").update({ status: "batal", alasan_batal: alasan }).eq("id", Number(expBatM[1])).eq("status", "aktif").select().maybeSingle();
+      if (uErr) return err(400, "expense_error", uErr.message);
+      if (!upd) return err(404, "not_found", "Pengeluaran aktif tidak ditemukan.");
+      await recordAudit(String(u.username), "expense_cancel", `Expense #${upd.id}`, `Rp${Number(upd.jumlah || 0).toLocaleString("id-ID")} - ${alasan}`, 5);
+      return json({ expense: decorateExpense(upd) });
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di billing-api.`);

@@ -301,14 +301,24 @@
       y -= 20;
     } else {
       exps.forEach((e, idx) => {
-        need(16);
+        const items = Array.isArray(e.items) && e.items.length ? e.items : (Array.isArray(e.items_json) ? e.items_json : []);
         const ep = wibParts(e.created_at);
-        if (idx % 2 === 1) rect(M, y - 14, CW, 14, [0.97, 0.98, 0.99], null);
+        const katLbl = e.kategori_label || e.kategori || "Pengeluaran";
+        const headLine = `${katLbl} (${e.sumber})${e.supplier ? " - " + e.supplier : ""}`;
+        const rowH = items.length ? 15 + items.length * 11 : 15;
+        need(rowH + 2);
+        if (idx % 2 === 1) rect(M, y - rowH, CW, rowH, [0.97, 0.98, 0.99], null);
         text(M + 5, y - 10, `${ep.hh}:${ep.min}`, 7.5, false, [0.30, 0.34, 0.42]);
-        text(M + 58, y - 10, clipStr(`${e.kategori} (${e.sumber}) - ${e.keterangan || "-"}`, 52), 7.5, false, [0.12, 0.14, 0.20]);
+        text(M + 58, y - 10, clipStr(items.length ? headLine : `${headLine} - ${e.keterangan || "-"}`, 58), 7.5, true, [0.12, 0.14, 0.20]);
         text(W - M - 5, y - 10, rp(e.jumlah), 7.5, true, [0.75, 0.15, 0.15], true);
-        line(M, y - 14, W - M, y - 14, [0.90, 0.92, 0.94], 0.3);
-        y -= 14;
+        if (items.length) {
+          items.forEach((it, j) => {
+            const subLine = `- ${it.nama}: ${Number(it.qty)} ${it.satuan} x ${rp(it.harga_satuan)} = ${rp(it.subtotal)}`;
+            text(M + 66, y - 20 - j * 11, clipStr(subLine, 68), 7, false, [0.30, 0.34, 0.42]);
+          });
+        }
+        line(M, y - rowH, W - M, y - rowH, [0.90, 0.92, 0.94], 0.3);
+        y -= rowH;
       });
     }
 

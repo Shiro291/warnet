@@ -600,6 +600,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
   .subtabs{width:100%;overflow-x:auto;flex-wrap:nowrap}
   .subtabs button{flex-shrink:0}
   #toasts{right:12px;left:12px;max-width:none;bottom:68px}
+  .x-item-row{grid-template-columns:1fr 1fr!important}
 }
 @media(max-width:600px){.kv{grid-template-columns:1fr}.actions button{flex:1}}
 </style>
@@ -665,6 +666,7 @@ function apiUrl(path, method) {
       p === "/api/platform/cashier-report" ||
       p === "/api/reports/daily" ||
       p.startsWith("/api/vouchers") ||
+      p.startsWith("/api/expenses") ||
       p === "/api/attendance/check";
     if (isBilling) return base.replace("/functions/v1/portal-api", "/functions/v1/billing-api") + path;
     const isOps =
@@ -2599,17 +2601,37 @@ async function loadKasir() {
       <div id="cart" style="margin-top:12px"></div>
     </div>
     <div>
-      <h3 style="margin:0 0 8px">Pengeluaran</h3>
-  <div class="filters" style="align-items:flex-end">
-    <div style="flex:1 1 130px"><label>Kategori</label><select id="xkat">
-      ${["fnb", "operasional", "sparepart", "utilitas", "gaji", "lainnya"].map(function (k) {
-        return `<option value="${k}">${({ fnb: "F&B / Dapur", operasional: "Operasional", sparepart: "Sparepart & Perbaikan", utilitas: "Listrik, Air & Internet", gaji: "Gaji & Bonus", lainnya: "Lainnya" })[k]}</option>`;
-      }).join("")}</select></div>
-    <div style="flex:1 1 100px"><label>Jumlah (Rp)</label><input id="xjml" type="number" min="1" value="" placeholder="0"></div>
-    <div style="flex:1 1 110px"><label>Sumber</label><select id="xsum"><option value="laci">Kas laci</option><option value="rekening">Transfer</option></select></div>
-  </div>
-      <label>Keterangan</label><input id="xket" placeholder="mis. belanja galon 2">
-      <div class="actions"><button class="primary" id="xgo">Catat pengeluaran</button></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <h3 style="margin:0">Pengeluaran</h3>
+        <button type="button" class="small ghost" id="x-mode-btn" title="Ganti mode input">Mode Nominal Langsung</button>
+      </div>
+      <div style="padding:12px 14px;background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:10px">
+        <div class="filters" style="padding:0;border:none;background:transparent;margin-bottom:10px;align-items:flex-end">
+          <div style="flex:1 1 130px"><label>Kategori</label><select id="xkat">
+            ${["fnb", "operasional", "sparepart", "utilitas", "gaji", "lainnya"].map(function (k) {
+              return `<option value="${k}">${({ fnb: "F&B / Dapur", operasional: "Operasional", sparepart: "Sparepart & Perbaikan", utilitas: "Listrik, Air & Internet", gaji: "Gaji & Bonus", lainnya: "Lainnya" })[k]}</option>`;
+            }).join("")}</select></div>
+          <div style="flex:1 1 115px"><label>Sumber Dana</label><select id="xsum"><option value="laci">Kas laci</option><option value="rekening">Transfer</option></select></div>
+          <div style="flex:1 1 140px"><label>Toko / Supplier (opsional)</label><input id="xsup" placeholder="mis. Indomaret / Pasar"></div>
+        </div>
+        <div id="x-items-mode">
+          <div id="x-rows" style="display:flex;flex-direction:column;gap:8px"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="small" id="x-add-row">+ Tambah Baris Item</button>
+            <span class="small muted">Total dihitung otomatis dari qty x harga satuan</span>
+          </div>
+        </div>
+        <div id="x-flat-mode" hidden>
+          <label style="margin-top:0">Nominal Total (Rp)</label>
+          <input id="xjml" type="number" min="1" placeholder="mis. 200000">
+        </div>
+        <label style="margin-top:10px">Catatan tambahan (opsional)</label>
+        <input id="xket" placeholder="mis. nota #12, beli untuk stok akhir pekan">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+          <div><div class="small muted">Total Pengeluaran</div><div id="x-grand-total" style="font:700 20px/1.2 var(--font-mono);color:var(--text)">Rp 0</div></div>
+          <button type="button" class="primary" id="xgo" style="min-height:40px">Catat Pengeluaran</button>
+        </div>
+      </div>
       <div id="xlist"></div>
       ${admin ? `<hr><details><summary class="muted" style="cursor:pointer">Kelola produk &amp; foto menu (owner)</summary>
         <div class="filters" style="align-items:flex-end;margin-top:10px">
@@ -2635,13 +2657,101 @@ async function loadKasir() {
       renderCart();
     };
   });
+  const X_UNITS = ["pack", "pcs", "dus", "bks", "btl", "kg", "liter", "galon", "tabung", "unit", "paket", "lainnya"];
+  let xMode = "item";
+  const xRowsEl = $("#x-rows"), xItemsWrap = $("#x-items-mode"), xFlatWrap = $("#x-flat-mode"), xModeBtn = $("#x-mode-btn"), xGrandEl = $("#x-grand-total");
+  const syncXTotal = () => {
+    if (!xGrandEl) return 0;
+    if (xMode === "flat") {
+      const v = Math.max(0, Math.floor(+$("#xjml").value || 0));
+      xGrandEl.textContent = fmtMoney(v);
+      return v;
+    }
+    let tot = 0;
+    xRowsEl.querySelectorAll(".x-item-row").forEach(row => {
+      const qty = Math.max(0, parseFloat(row.querySelector(".xi-qty").value) || 0);
+      const prc = Math.max(0, Math.floor(parseFloat(row.querySelector(".xi-prc").value) || 0));
+      const sub = Math.round(qty * prc);
+      row.querySelector(".xi-sub").textContent = fmtMoney(sub);
+      tot += sub;
+    });
+    xGrandEl.textContent = fmtMoney(tot);
+    return tot;
+  };
+  const setXMode = (m) => {
+    xMode = m;
+    if (xItemsWrap) xItemsWrap.hidden = m !== "item";
+    if (xFlatWrap) xFlatWrap.hidden = m !== "flat";
+    if (xModeBtn) xModeBtn.textContent = m === "item" ? "Mode Nominal Langsung" : "Mode Rincian Item";
+    syncXTotal();
+  };
+  const addXRow = () => {
+    const row = document.createElement("div");
+    row.className = "x-item-row";
+    row.style.cssText = "display:grid;grid-template-columns:minmax(115px,1.5fr) 68px 86px minmax(92px,1fr) auto;gap:6px;align-items:end;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:9px";
+    row.innerHTML = `
+      <div><label style="margin:0 0 3px;font-size:11px">Item</label><input class="xi-nm" placeholder="mis. Sosis" style="min-height:34px;padding:5px 8px;font-size:12.5px"></div>
+      <div><label style="margin:0 0 3px;font-size:11px">Jumlah</label><input class="xi-qty" type="number" step="0.01" min="0.01" value="1" style="min-height:34px;padding:5px 6px;font-size:12.5px"></div>
+      <div><label style="margin:0 0 3px;font-size:11px">Satuan</label><select class="xi-sat" style="min-height:34px;padding:5px 6px;font-size:12px">${X_UNITS.map(u => `<option value="${u}">${u}</option>`).join("")}</select></div>
+      <div><label style="margin:0 0 3px;font-size:11px">Harga / Satuan</label><input class="xi-prc" type="number" min="1" placeholder="Rp" style="min-height:34px;padding:5px 8px;font-size:12.5px"></div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:3px">
+        <span class="xi-sub" style="font:600 12px var(--font-mono);color:#7dd3fc;white-space:nowrap">Rp 0</span>
+        <button type="button" class="ghost small xi-del" title="Hapus baris" style="min-height:24px;padding:0 6px;font-size:11px">x</button>
+      </div>`;
+    row.querySelectorAll("input,select").forEach(inp => inp.addEventListener("input", syncXTotal));
+    row.querySelector(".xi-del").onclick = () => {
+      if (xRowsEl.querySelectorAll(".x-item-row").length <= 1) {
+        row.querySelector(".xi-nm").value = "";
+        row.querySelector(".xi-qty").value = "1";
+        row.querySelector(".xi-prc").value = "";
+        syncXTotal();
+        return;
+      }
+      row.remove();
+      syncXTotal();
+    };
+    xRowsEl.appendChild(row);
+    syncXTotal();
+  };
+  addXRow();
+  if ($("#x-add-row")) $("#x-add-row").onclick = addXRow;
+  if ($("#xjml")) $("#xjml").oninput = syncXTotal;
+  if (xModeBtn) xModeBtn.onclick = () => setXMode(xMode === "item" ? "flat" : "item");
+  if ($("#xkat")) $("#xkat").onchange = () => {
+    const k = $("#xkat").value;
+    if (k === "utilitas" || k === "gaji") setXMode("flat");
+    else setXMode("item");
+  };
   $("#xgo").onclick = async function () {
-    const jumlah = +$("#xjml").value || 0;
-    if (jumlah < 1) return toast("Isi jumlah pengeluaran", "err");
+    const kat = $("#xkat").value, sumber = $("#xsum").value;
+    const supplier = ($("#xsup") && $("#xsup").value.trim()) || null;
+    const ket = ($("#xket") && $("#xket").value.trim()) || null;
+    const payload = { kategori: kat, sumber: sumber, supplier: supplier, keterangan: ket };
+    if (xMode === "flat") {
+      const jumlah = Math.max(0, Math.floor(+$("#xjml").value || 0));
+      if (jumlah < 1) return toast("Isi nominal pengeluaran", "err");
+      payload.jumlah = jumlah;
+    } else {
+      const items = [];
+      for (const row of xRowsEl.querySelectorAll(".x-item-row")) {
+        const nama = row.querySelector(".xi-nm").value.trim();
+        const qty = parseFloat(row.querySelector(".xi-qty").value) || 0;
+        const satuan = row.querySelector(".xi-sat").value;
+        const harga = Math.floor(parseFloat(row.querySelector(".xi-prc").value) || 0);
+        if (!nama && harga <= 0) continue;
+        if (!nama) return toast("Isi nama item pengeluaran.", "err");
+        if (qty <= 0) return toast("Jumlah untuk " + nama + " harus > 0.", "err");
+        if (harga <= 0) return toast("Harga satuan untuk " + nama + " wajib diisi.", "err");
+        items.push({ nama, qty, satuan, harga_satuan: harga });
+      }
+      if (!items.length) return toast("Isi minimal 1 item pengeluaran (nama + harga satuan).", "err");
+      payload.items = items;
+    }
     try {
-      await api("/api/expenses", { method: "POST", body: JSON.stringify({
-        kategori: $("#xkat").value, jumlah: jumlah, keterangan: $("#xket").value || null, sumber: $("#xsum").value }) });
-      toast("Pengeluaran dicatat", "ok"); loadShift();
+      const res = await api("/api/expenses", { method: "POST", body: JSON.stringify(payload) });
+      const totalSaved = (res && res.expense && res.expense.jumlah) || 0;
+      toast("Pengeluaran dicatat: " + fmtMoney(totalSaved), "ok");
+      loadShift();
       loadKasir();
     } catch (e) { toast(e.message, "err"); }
   };
@@ -2739,13 +2849,31 @@ function renderCart() {
 function renderXlist(expenses) {
   const box = $("#xlist"); if (!box) return;
   const admin = isOwnerRole();
-  box.innerHTML = expenses.length ? `<table><tbody>${expenses.map(function (x) {
-    return `<tr ${x.status === "batal" ? 'style="opacity:.5"' : ""}>
-      <td>${esc(x.kategori_label)}${x.sumber === "rekening" ? ' <span class="badge offline">transfer</span>' : ""}<div class="muted small">${esc(x.keterangan || "")}${x.alasan_batal ? " · batal: " + esc(x.alasan_batal) : ""}</div></td>
-      <td class="num">${fmtMoney(x.jumlah)}</td>
+  const KAT_FALLBACK = { fnb: "F&B / Dapur", operasional: "Operasional", sparepart: "Sparepart & Perbaikan", utilitas: "Listrik, Air & Internet", gaji: "Gaji & Bonus", lainnya: "Lainnya" };
+  box.innerHTML = expenses.length ? `<div class="table-wrap"><table><tbody>${expenses.map(function (x) {
+    const katLbl = x.kategori_label || KAT_FALLBACK[x.kategori] || x.kategori || "Pengeluaran";
+    const items = Array.isArray(x.items) && x.items.length ? x.items : (Array.isArray(x.items_json) ? x.items_json : []);
+    const itemsHtml = items.length
+      ? items.map(it => `<div class="small" style="color:var(--text);margin-top:2px">• ${esc(it.nama)}: <b>${Number(it.qty)} ${esc(it.satuan)}</b> x ${fmtMoney(it.harga_satuan)} = <span style="color:#7dd3fc">${fmtMoney(it.subtotal)}</span></div>`).join("")
+      : (x.keterangan ? `<div class="muted small">${esc(x.keterangan)}</div>` : "");
+    const metaParts = [];
+    if (x.supplier) metaParts.push("Toko: " + x.supplier);
+    if (x.created_by) metaParts.push("oleh " + x.created_by);
+    if (x.alasan_batal) metaParts.push("batal: " + x.alasan_batal);
+    return `<tr ${x.status === "batal" ? 'style="opacity:.48"' : ""}>
+      <td>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <b>${esc(katLbl)}</b>
+          ${x.sumber === "rekening" ? '<span class="badge offline">transfer</span>' : '<span class="badge available">laci</span>'}
+          ${x.status === "batal" ? '<span class="badge warn">BATAL</span>' : ""}
+        </div>
+        ${itemsHtml}
+        ${metaParts.length ? `<div class="muted small" style="margin-top:2px">${esc(metaParts.join(" · "))}</div>` : ""}
+      </td>
+      <td class="num" style="white-space:nowrap"><b>${fmtMoney(x.jumlah)}</b></td>
       ${admin && x.status === "aktif" ? `<td><button class="ghost small" data-batal="${x.id}">batal</button></td>` : "<td></td>"}
     </tr>`;
-  }).join("")}</tbody></table>` : `<p class="muted small">Belum ada pengeluaran.</p>`;
+  }).join("")}</tbody></table></div>` : `<p class="muted small">Belum ada pengeluaran.</p>`;
   box.querySelectorAll("[data-batal]").forEach(function (b) {
     b.onclick = async function () {
       const alasan = prompt("Alasan pembatalan (diarsipkan, tidak hilang dari buku):");
