@@ -219,62 +219,58 @@
     const discAmt = Math.round(Number(data.discount_amount) || 0);
     const totalSavings = Math.max(0, Math.round(Number(data.total_savings) || Math.max(0, normalTotal - total)));
 
-    const out = []; // { text, bold?, center?, big?, invert? }
+    const out = []; // { text, bold?, center?, big?, sep?, kv?, social?, saveBox?, total? }
     out.push({ text: cafe, bold: true, center: true, big: cafe.length <= Math.floor(W / 2) });
     if (tagline) out.push({ text: tagline, center: true });
     if (addr) wrapText(addr, W).forEach(l => out.push({ text: l, center: true }));
     if (phone) out.push({ text: `WA: ${phone}`, center: true });
-    out.push({ text: sepEq, bold: true });
-    out.push({ text: padLine("No", data.invoice_no || "-", W) });
-    out.push({ text: padLine("Tgl", txTs, W) });
-    if (prtTs !== txTs) out.push({ text: padLine("Ctk", prtTs, W) });
-    if (data.unit_name) out.push({ text: padLine("Unit", asciiSafe(data.unit_name), W), bold: true });
-    out.push({ text: padLine("Ksr", kasir, W) });
+    out.push({ text: sepEq, bold: true, sep: "thick" });
+    out.push({ text: padLine("No", data.invoice_no || "-", W), kv: ["No", data.invoice_no || "-"] });
+    out.push({ text: padLine("Tanggal", txTs, W), kv: ["Tanggal", txTs] });
+    if (prtTs !== txTs) out.push({ text: padLine("Dicetak", prtTs, W), kv: ["Dicetak", prtTs] });
+    if (data.unit_name) out.push({ text: padLine("Unit", asciiSafe(data.unit_name), W), bold: true, kv: ["Unit", asciiSafe(data.unit_name)] });
+    out.push({ text: padLine("Kasir", kasir, W), kv: ["Kasir", kasir] });
     if (data.is_void) {
-      out.push({ text: centerLine("** VOID / BATAL **", W), bold: true });
+      out.push({ text: centerLine("** VOID / BATAL **", W), bold: true, center: true });
     }
-    out.push({ text: sepDash });
+    out.push({ text: sepDash, sep: "thin" });
 
     const items = Array.isArray(data.items) ? data.items : [];
     if (!items.length) {
-      out.push({ text: centerLine("(Tanpa rincian)", W) });
+      out.push({ text: centerLine("(Tanpa rincian)", W), center: true });
     } else {
       for (const it of items) {
         const isPromo = Boolean(it.is_promo) || String(it.kind || "") === "bonus";
         wrapText(shortItemName(it), W).forEach(l => out.push({ text: l, bold: true }));
         const leftDet = "  " + parseShortQtyPrice(it);
         const rightAmt = isPromo ? "Rp0" : rp(it.subtotal || 0);
-        out.push({ text: padLine(leftDet, rightAmt, W) });
+        out.push({ text: padLine(leftDet, rightAmt, W), kv: [leftDet.trim(), rightAmt], indent: true });
         const normP = Number(it.normal_unit_price || 0), curP = Number(it.unit_price || 0);
         if (!isPromo && Number(it.subtotal || 0) >= 0 && normP > curP && curP > 0) {
-          out.push({ text: padLine(`  Norm ${rpShort(normP)}/j`, `-${rpShort(it.savings || 0)}`, W) });
+          out.push({ text: padLine(`  Normal ${rpShort(normP)}/j`, `-${rpShort(it.savings || 0)}`, W), kv: [`Normal ${rpShort(normP)}/j`, `-${rpShort(it.savings || 0)}`], indent: true, muted: true });
         }
       }
     }
 
-    out.push({ text: sepEq, bold: true });
-    if (data.total_qty_label) out.push({ text: padLine("Tot", compactTotalQty(data.total_qty_label), W) });
-    if (totalSavings > 0 && normalTotal > total) out.push({ text: padLine("Normal", rp(normalTotal), W) });
-    if (discAmt > 0) out.push({ text: padLine("Diskon", "-" + rp(discAmt), W) });
-    out.push({ text: padLine("TOTAL", rp(total), W), bold: true, total: true });
-    out.push({ text: padLine("Bayar", pay, W), bold: true });
+    out.push({ text: sepEq, bold: true, sep: "thick" });
+    if (data.total_qty_label) out.push({ text: padLine("Total", compactTotalQty(data.total_qty_label), W), kv: ["Total", compactTotalQty(data.total_qty_label)] });
+    if (totalSavings > 0 && normalTotal > total) out.push({ text: padLine("Normal", rp(normalTotal), W), kv: ["Normal", rp(normalTotal)] });
+    if (discAmt > 0) out.push({ text: padLine("Diskon", "-" + rp(discAmt), W), kv: ["Diskon", "-" + rp(discAmt)] });
+    out.push({ text: padLine("TOTAL", rp(total), W), bold: true, total: true, kv: ["TOTAL", rp(total)] });
+    out.push({ text: padLine("Bayar", pay, W), bold: true, kv: ["Bayar", pay] });
     if (totalSavings > 0) {
-      out.push({ text: sepDash });
+      out.push({ text: sepDash, sep: "thin" });
       out.push({ text: `HEMAT ${rp(totalSavings)}`, bold: true, center: true, saveBox: true });
     }
     if ((data.note || "").trim()) {
-      wrapText("Ket: " + data.note.trim(), W).forEach(l => out.push({ text: l }));
+      wrapText("Catatan: " + data.note.trim(), W).forEach(l => out.push({ text: l }));
     }
-    out.push({ text: sepDash });
+    out.push({ text: sepDash, sep: "thin" });
     if ((cfg.thanks_line || "").trim()) wrapText(cfg.thanks_line, W).forEach(l => out.push({ text: l, bold: true, center: true }));
     if ((cfg.sub_thanks || "").trim()) wrapText(cfg.sub_thanks, W).forEach(l => out.push({ text: l, center: true }));
     if ((cfg.footer_note || "").trim()) wrapText(cfg.footer_note, W).forEach(l => out.push({ text: l, center: true }));
-    const soc = [];
-    if ((cfg.instagram || "").trim()) soc.push(`IG: ${cfg.instagram.trim()}`);
-    if ((cfg.tiktok || "").trim()) soc.push(`TT: ${cfg.tiktok.trim()}`);
-    if (soc.length) {
-      soc.forEach(s => out.push({ text: asciiSafe(s), bold: true, center: true }));
-    }
+    if ((cfg.instagram || "").trim()) out.push({ text: asciiSafe(`IG: ${cfg.instagram.trim()}`), bold: true, center: true, social: "ig", handle: cfg.instagram.trim() });
+    if ((cfg.tiktok || "").trim()) out.push({ text: asciiSafe(`TikTok: ${cfg.tiktok.trim()}`), bold: true, center: true, social: "tt", handle: cfg.tiktok.trim() });
     return out;
   }
 
@@ -445,33 +441,63 @@
     return res;
   }
 
+  const IG_SVG = `<svg class="tic" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="19" height="19" rx="5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.5" cy="6.5" r="1.2" fill="#000" stroke="none"/></svg>`;
+  const TT_SVG = `<svg class="tic" viewBox="0 0 24 24" fill="#000"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>`;
+
   function buildBrowserHtml(data, cfg) {
     const mm = safePaperMm(cfg.paper_mm);
-    const W = colsForMm(mm);
     const lines = buildLines(data, cfg);
-    const padMm = mm >= 74 ? 3.5 : 2;
-    const fpx = mm >= 76 ? 10.5 : 9.4;
+    const padMm = mm >= 74 ? 4 : 3.5;
+    const fpx = mm >= 76 ? 11 : 10.2;
     const rawLogo = data.logo_url || "/static/logo.png";
     const logoSrc = rawLogo.startsWith("http") || rawLogo.startsWith("data:") ? rawLogo : (rawLogo.startsWith("/") ? rawLogo : "/static/logo.png");
-    const bodyLines = lines.map(l => {
-      const cls = ["tl", l.bold ? "b" : "", l.big ? "big" : "", l.center ? "c" : "", l.total ? "tot" : "", l.saveBox ? "sbox" : ""].filter(Boolean).join(" ");
-      return `<div class="${cls}">${esc(l.text)}</div>`;
-    }).join("");
+    const socItems = [];
+    const bodyParts = [];
+    for (const l of lines) {
+      if (l.social) {
+        socItems.push(`<span class="tsoc">${l.social === "ig" ? IG_SVG : TT_SVG}<span>${esc(l.handle)}</span></span>`);
+        continue;
+      }
+      if (l.sep === "thick") { bodyParts.push(`<div class="tsep thick"></div>`); continue; }
+      if (l.sep === "thin") { bodyParts.push(`<div class="tsep thin"></div>`); continue; }
+      if (l.kv) {
+        const cls = ["tkv", l.bold ? "b" : "", l.total ? "tot" : "", l.indent ? "ind" : "", l.muted ? "mut" : ""].filter(Boolean).join(" ");
+        bodyParts.push(`<div class="${cls}"><span>${esc(l.kv[0])}</span><span>${esc(l.kv[1])}</span></div>`);
+        continue;
+      }
+      const cls = ["tl", l.bold ? "b" : "", l.big ? "big" : "", l.center ? "c" : "", l.saveBox ? "sbox" : ""].filter(Boolean).join(" ");
+      bodyParts.push(`<div class="${cls}">${esc(l.text)}</div>`);
+    }
+    if (socItems.length) {
+      bodyParts.push(`<div class="tsoc-wrap">${socItems.join("")}</div>`);
+    }
     return {
       css: `
         @page{size:${mm}mm auto;margin:0}
         *{box-sizing:border-box}
         html,body{margin:0;padding:0;background:#fff;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-        .tp{width:${mm}mm;padding:${padMm}mm ${padMm}mm 6mm;font-family:"Courier New",Courier,monospace;font-size:${fpx}px;line-height:1.34;color:#000;background:#fff}
-        .tl{white-space:pre;overflow:hidden}
-        .tl.c{text-align:center;white-space:normal}
+        .tp{width:${mm}mm;padding:${padMm}mm ${padMm}mm 6mm;font-family:"JetBrains Mono","Courier New",Courier,monospace;font-size:${fpx}px;line-height:1.38;color:#000;background:#fff}
+        .tsep{width:100%;margin:5px 0}
+        .tsep.thick{border-top:2px solid #000}
+        .tsep.thin{border-top:1px dashed #000}
+        .tkv{display:flex;justify-content:space-between;align-items:baseline;gap:8px;width:100%;font-variant-numeric:tabular-nums}
+        .tkv span:first-child{text-align:left}
+        .tkv span:last-child{text-align:right;white-space:nowrap}
+        .tkv.b{font-weight:700}
+        .tkv.ind{padding-left:6px}
+        .tkv.mut{font-size:.9em}
+        .tkv.tot{font-size:1.12em;margin:2px 0;padding-top:2px;border-top:1px dashed #000}
+        .tl{width:100%;word-break:break-word}
+        .tl.c{text-align:center}
         .tl.b{font-weight:700}
         .tl.big{font-size:1.28em;letter-spacing:.5px;margin-bottom:1px}
-        .tl.tot{font-size:1.06em}
-        .tl.sbox{border:1.5px solid #000;padding:2px 4px;margin:2px 0}
-        .tlogo{display:block;width:${mm >= 76 ? 18 : 13}mm;height:${mm >= 76 ? 18 : 13}mm;object-fit:contain;margin:0 auto 2mm;filter:grayscale(1) contrast(2.2) brightness(1.06);border-radius:50%}
+        .tl.sbox{border:1.5px solid #000;padding:3px 4px;margin:2px 0;letter-spacing:.3px}
+        .tsoc-wrap{display:flex;flex-direction:column;align-items:center;gap:3px;margin-top:5px}
+        .tsoc{display:inline-flex;align-items:center;gap:5px;font-weight:700;font-size:.95em}
+        .tic{width:12px;height:12px;flex-shrink:0;display:block}
+        .tlogo{display:block;width:${mm >= 76 ? 18 : 14}mm;height:${mm >= 76 ? 18 : 14}mm;object-fit:contain;margin:0 auto 2.5mm;filter:grayscale(1) contrast(2.2) brightness(1.06);border-radius:50%}
       `,
-      inner: `<div class="tp">${cfg.show_logo !== false ? `<img class="tlogo" src="${esc(logoSrc)}" alt="" onerror="this.style.display='none'">` : ""}${bodyLines}</div>`,
+      inner: `<div class="tp">${cfg.show_logo !== false ? `<img class="tlogo" src="${esc(logoSrc)}" alt="" onerror="this.style.display='none'">` : ""}${bodyParts.join("")}</div>`,
     };
   }
 
@@ -795,7 +821,8 @@
 
     const renderPreview = () => {
       const built = buildBrowserHtml(receiptData, cfg);
-      previewEl.innerHTML = `<style>${built.css.replace(/@page\{[^}]+\}/g, "").replace(/\.tp\{[^}]+\}/g, ".tp{width:100%;font-family:'Courier New',Courier,monospace;font-size:" + (safePaperMm(cfg.paper_mm) >= 76 ? "10px" : "10.5px") + ";line-height:1.34;color:#000;background:#fff}")}</style>${built.inner}`;
+      const isWide = safePaperMm(cfg.paper_mm) >= 76;
+      previewEl.innerHTML = `<style>${built.css.replace(/@page\{[^}]+\}/g, "").replace(/\.tp\{[^}]+\}/g, ".tp{width:100%;font-family:'JetBrains Mono','Courier New',Courier,monospace;font-size:" + (isWide ? "10.5px" : "10.8px") + ";line-height:1.4;color:#000;background:#fff}")}</style>${built.inner}`;
     };
 
     pairBtn.onclick = async () => {
