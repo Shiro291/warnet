@@ -1,6 +1,6 @@
-// Supabase Edge Function: billing-api (v1.0.0)
-// Unified WIB billing, free payment isolation, active-tier extend, auto-promo engine,
-// shift close report + kasir1/kasir2 rename enforcement, and attendance clock-out report.
+// Supabase Edge Function: billing-api (v1.1.0)
+// Unified WIB billing, free payment isolation, active-tier extend, multi-PS auto-promo engine,
+// unit catatan/warning exposure, shift close report + kasir1/kasir2 rename enforcement.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -123,6 +123,8 @@ const pcDict = (p: Record<string, unknown>) => {
     branch_id: p.branch_id, kategori: p.kategori, default_tier_id: p.default_tier_id,
     status: active ? "in_use" : "available", online: true, is_cleaning: cln > now,
     remaining_seconds: rem, is_hidden: p.is_hidden, tv_token: p.tv_token, plug_url: p.plug_url,
+    catatan: p.catatan || null,
+    is_issue: /bermasalah|rusak|non-google/i.test(String(p.catatan || "")),
     session: active ? {
       id: p.id, pc_id: p.id, tier: p.active_tier || cModel.toUpperCase(), tier_id: p.default_tier_id,
       started_at: p.session_started_at, expires_at: p.session_expires_at, remaining_seconds: rem,
@@ -146,6 +148,23 @@ function voucherStatus(v: Record<string, unknown>, nowMs = Date.now()): string {
   if (v.kuota != null && Number(v.terpakai || 0) >= Number(v.kuota)) return "exhausted";
   return "active";
 }
+function normalizeDeviceFilter(raw: unknown): string {
+  const parts = Array.isArray(raw) ? raw.map((x) => String(x || "").toLowerCase().trim()) : String(raw || "all").toLowerCase().split(",").map((x) => x.trim());
+  if (!parts.length || parts.includes("all") || parts.includes("*")) return "all";
+  const picked = Array.from(new Set(parts.filter((x) => x === "ps3" || x === "ps4" || x === "ps5"))).sort();
+  if (!picked.length || picked.length === 3) return "all";
+  return picked.join(",");
+}
+function deviceFilterMatches(dfRaw: unknown, tierName?: string | null, consoleModel?: string | null): boolean {
+  const df = String(dfRaw || "all").toLowerCase().trim();
+  if (!df || df === "all") return true;
+  const allowed = df.split(",").map((x) => x.trim()).filter(Boolean);
+  if (!allowed.length || allowed.includes("all")) return true;
+  // Strictly match active billed tier (so PS4 04 playing PS3 does NOT match PS4 promos!)
+  const tn = String(tierName || "").toLowerCase().trim();
+  const target = tn || String(consoleModel || "").toLowerCase().trim();
+  return allowed.some((a) => target.includes(a));
+}
 async function evalAutoPromos(paidMins: number, tierName?: string | null, consoleModel?: string | null) {
   const empty = { bonus_minutes: 0, bonus_items: [] as Array<Record<string, unknown>>, discount_auto: 0, matched_promos: [] as Array<Record<string, unknown>> };
   if (paidMins <= 0) return empty;
@@ -164,8 +183,7 @@ async function evalAutoPromos(paidMins: number, tierName?: string | null, consol
   const bonusItems: Array<Record<string, unknown>> = [];
   const matched: Array<Record<string, unknown>> = [];
   for (const v of active) {
-    const df = String(v.device_filter || "all").toLowerCase();
-    if (df !== "all" && !tn.includes(df) && !cm.includes(df)) continue;
+    if (!deviceFilterMatches(v.device_filter, tierName, consoleModel)) continue;
     const minM = Number(v.min_minutes || 0);
     const reps = v.kelipatan ? Math.max(1, Math.floor(paidMins / minM)) : 1;
     const jenis = String(v.jenis || "bonus_menit").toLowerCase();
@@ -279,7 +297,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.0.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.1.0" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -534,8 +552,7 @@ Deno.serve(async (req: Request) => {
         if (!prod) return err(404, "product_not_found", "Menu F&B bonus tidak ditemukan.");
       }
       const nilai = jenis === "bonus_menit" ? bonusMinutes : jenis === "bonus_item" ? bonusProductQty : Math.max(1, Math.floor(Number(b.nilai) || 10));
-      const df = String(b.device_filter || "all").toLowerCase();
-      const deviceFilter = ["all", "ps3", "ps4", "ps5"].includes(df) ? df : "all";
+      const deviceFilter = normalizeDeviceFilter(b.device_filter);
       const startsAt = b.starts_at ? new Date(String(b.starts_at)).toISOString() : null;
       const expiresAt = b.expires_at ? new Date(String(b.expires_at)).toISOString() : null;
       if (startsAt && expiresAt && new Date(expiresAt).getTime() <= new Date(startsAt).getTime()) return err(422, "invalid_dates", "Tanggal berakhir harus setelah tanggal mulai.");
@@ -563,7 +580,7 @@ Deno.serve(async (req: Request) => {
       if (b.bonus_minutes !== undefined) { upd.bonus_minutes = Math.max(0, Math.min(1440, Math.floor(Number(b.bonus_minutes) || 0))); upd.nilai = upd.bonus_minutes; }
       if (b.bonus_product_id !== undefined) upd.bonus_product_id = b.bonus_product_id ? Number(b.bonus_product_id) : null;
       if (b.bonus_product_qty !== undefined) upd.bonus_product_qty = Math.max(1, Math.min(20, Math.floor(Number(b.bonus_product_qty) || 1)));
-      if (b.device_filter !== undefined) { const df = String(b.device_filter).toLowerCase(); upd.device_filter = ["all", "ps3", "ps4", "ps5"].includes(df) ? df : "all"; }
+      if (b.device_filter !== undefined) upd.device_filter = normalizeDeviceFilter(b.device_filter);
       if (b.starts_at !== undefined) upd.starts_at = b.starts_at ? new Date(String(b.starts_at)).toISOString() : null;
       if (b.expires_at !== undefined) upd.expires_at = b.expires_at ? new Date(String(b.expires_at)).toISOString() : null;
       if (b.kuota !== undefined) upd.kuota = b.kuota === null || b.kuota === "" ? null : Math.max(1, Math.floor(Number(b.kuota)));

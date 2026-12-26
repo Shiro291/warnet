@@ -987,8 +987,10 @@ async function renderLanding() {
         pBanner.innerHTML = promos.length ? promos.map(pr => {
           const exp = pr.expires_at ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(pr.expires_at)) : "";
           const bonusTxt = pr.bonus_minutes > 0 ? `Gratis ${pr.bonus_minutes} menit` : (pr.bonus_product_nama ? `Gratis ${pr.bonus_product_qty || 1}x ${pr.bonus_product_nama}` : "Bonus spesial");
+          const df = String(pr.device_filter || "all").toLowerCase();
+          const unitTxt = df === "all" ? "Semua PS" : "Khusus " + df.split(",").map(s => s.trim().toUpperCase()).join(" & ");
           return `<div class="lp-price-card" style="border-color:rgba(168,85,247,.45);background:rgba(168,85,247,.1)">
-            <div class="name-wrap"><span class="name" style="color:#e9d5ff">${esc(pr.nama)} <span class="promo-chip" style="background:var(--purple-soft);border-color:rgba(168,85,247,.45);color:#d8b4fe">PROMO</span></span><span class="small muted">Min. main ${Math.round(pr.min_minutes / 60 * 10) / 10} jam${pr.kelipatan ? " (berlaku kelipatan)" : ""}${exp ? " · Berlaku s/d sebelum " + esc(exp) : ""}</span></div>
+            <div class="name-wrap"><span class="name" style="color:#e9d5ff">${esc(pr.nama)} <span class="promo-chip" style="background:var(--purple-soft);border-color:rgba(168,85,247,.45);color:#d8b4fe">PROMO</span></span><span class="small muted">${esc(unitTxt)} · Min. main ${Math.round(pr.min_minutes / 60 * 10) / 10} jam${pr.kelipatan ? " (berlaku kelipatan)" : ""}${exp ? " · Berlaku s/d sebelum " + esc(exp) : ""}</span></div>
             <div class="val-wrap"><span class="val" style="color:#d8b4fe;font-size:15px">${esc(bonusTxt)}</span></div>
           </div>`;
         }).join("") : "";
@@ -1649,6 +1651,13 @@ function updateGrid() {
     const kind = p.device_type || "pc";
     const isConsole = kind !== "pc";
     const typeTag = isConsole ? `<span class="typetag ${kind}">${esc((p.console_model || kind).toUpperCase())}</span>` : "";
+    const isIssue = Boolean(p.is_issue || /bermasalah|rusak|non-google/i.test(String(p.catatan || "")));
+    const isSharing = !isIssue && /sharing/i.test(String(p.catatan || ""));
+    const noteBadge = isIssue
+      ? `<span class="badge warn" title="${esc(p.catatan || "")}">Bermasalah</span>`
+      : isSharing
+      ? `<span class="typetag ps" title="${esc(p.catatan || "")}">PS3/PS4</span>`
+      : "";
     const statusText = isExp ? "Habis" : st === "in_use" ? "Main" : st === "available" ? "Siap" : "Offline";
     const statusCls = isExp ? "warn" : st;
     const tInfo = tierRateForUnit(p);
@@ -1660,9 +1669,9 @@ function updateGrid() {
       ? `<span class="uc-cta manage">${isExp ? "Tangani" : "Kelola"}</span>`
       : `<span class="uc-cta">Detail</span>`;
 
-    return `<div class="card ${st} ${kind}${isExp ? " expired" : (isWarn ? " warn" : "")}" data-pc="${p.id}" role="button" tabindex="0">
+    return `<div class="card ${st} ${kind}${isExp ? " expired" : (isWarn || isIssue ? " warn" : "")}" data-pc="${p.id}" role="button" tabindex="0">
       <div class="uc-top">
-        <div class="uc-name-wrap"><h3>${esc(p.name)}</h3>${typeTag}</div>
+        <div class="uc-name-wrap"><h3>${esc(p.name)}</h3>${typeTag}${noteBadge}</div>
         <span class="badge ${statusCls}">${statusText}</span>
       </div>
       <div class="uc-mid">
@@ -1671,8 +1680,8 @@ function updateGrid() {
           <div class="uc-prog"><div class="uc-prog-fill ${isExp || rem <= 60 ? "low" : (isWarn ? "warn" : "")}" data-rem-bar="${p.id}" style="width:${pctLeft.toFixed(1)}%"></div></div>
           <div class="uc-sub">${esc(p.session.tier || "PS")} · ${p.session.total_minutes} mnt · ${fmtMoney(p.session.total_paid)}${p.session.member_name ? " · " + esc(p.session.member_name) : ""}</div>
         ` : st === "available" ? `
-          <div class="uc-idle-txt">Siap disewakan</div>
-          <div class="uc-sub">${tInfo ? fmtMoney(tInfo.price_per_hour) + " / jam (" + esc(tInfo.tier_name) + ")" : "Klik untuk mulai sesi baru"}</div>
+          <div class="uc-idle-txt">${isIssue ? "Bisa dipakai (Manual)" : "Siap disewakan"}</div>
+          <div class="uc-sub">${isIssue ? "Non-Google TV · matikan/HDMI manual" : (tInfo ? fmtMoney(tInfo.price_per_hour) + " / jam (" + esc(tInfo.tier_name) + ")" : "Klik untuk mulai sesi baru")}</div>
         ` : `
           <div class="uc-sub">Unit offline atau belum terhubung</div>
         `}
@@ -1702,6 +1711,7 @@ function openPc(id) {
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>${esc(p.name)} ${isConsole ? `<span class="typetag ${kind}">${esc((p.console_model || kind).toUpperCase())}</span>` : ""} <span class="badge ${st}">${st === "in_use" ? "Main" : (st === "available" ? "Siap" : esc(st))}</span><button class="close" id="dclose" aria-label="Tutup">${IC.x}</button></h2>
     ${p.desynced && !isConsole ? `<div class="warnbox">The agent's lock state disagrees with the server (a command may still be pending). It resolves on the next heartbeat.</div>` : ""}
+    ${p.catatan ? `<div class="warnbox" style="${/bermasalah|rusak|non-google/i.test(p.catatan) ? "border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.14);color:#fde68a" : "border-color:rgba(14,165,233,.4);background:rgba(14,165,233,.1);color:#bae6fd"}"><b>${/bermasalah|rusak|non-google/i.test(p.catatan) ? "PERHATIAN UNIT BERMASALAH:" : "Catatan Unit:"}</b> ${esc(p.catatan)}</div>` : ""}
     ${isConsole ? `<div class="warnbox">Unit ${kind.toUpperCase()}: waktu dihitung server dan alarm berbunyi saat habis.${isOwnerRole() ? (p.plug_url ? " Colokan pintar otomatis memutus daya saat habis." : " Pengaturan Layar TV Kiosk & colokan pintar tersedia di bawah (khusus owner/dev).") : ""}</div>` : ""}
     <dl class="kv">
       <dt>ID Unit</dt><dd>${esc(p.identity)}</dd>
@@ -1933,7 +1943,7 @@ function wireDialogButtons(p) {
       if (awrap) awrap.style.display = pv === "free" ? "none" : "flex";
       const actTier = (S.tiers || []).find(t => p.session.tier && String(t.tier_name).toUpperCase() === String(p.session.tier).toUpperCase());
       const tid = actTier ? actTier.id : (p.session.tier_id || p.default_tier_id || "");
-      const q = new URLSearchParams({ minutes: m, pay_method: pv, console_model: p.console_model || "" }); if (tid) q.set("tier_id", tid);
+      const q = new URLSearchParams({ minutes: m, pay_method: pv, console_model: p.session.tier || p.console_model || "" }); if (tid) q.set("tier_id", tid);
       try {
         const r = await api("/api/pricing/quote?" + q);
         renderPromoTxt(ap, achk, r);

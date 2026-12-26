@@ -373,6 +373,11 @@ window.loadPromosTab = async function () {
       if (st === "exhausted") return `<span class="badge offline">HABIS</span>`;
       return `<span class="badge offline">NONAKTIF</span>`;
     };
+    const fmtDeviceFilter = (df) => {
+      const s = String(df || "all").toLowerCase().trim();
+      if (!s || s === "all") return "Semua PS (PS3, PS4, PS5)";
+      return s.split(",").map(x => x.trim().toUpperCase()).filter(Boolean).join(", ");
+    };
     const ruleText = (v) => {
       const minLbl = v.min_minutes ? `Min. main ${v.min_minutes >= 60 ? (Math.round(v.min_minutes / 6) / 10) + " jam" : v.min_minutes + " mnt"}` : "Tanpa minimum";
       let bonus = "";
@@ -380,7 +385,7 @@ window.loadPromosTab = async function () {
       else if (v.bonus_product_id) bonus = `Gratis ${v.bonus_product_qty || 1}x ${v.bonus_product_nama || "Item F&B"}`;
       else if (v.jenis === "persen") bonus = `Diskon ${v.nilai}%`;
       else bonus = `Diskon ${fmtMoney(v.nilai)}`;
-      const extra = [v.kelipatan ? "kelipatan" : "sekali", v.device_filter && v.device_filter !== "all" ? v.device_filter.toUpperCase() : "Semua PS", v.auto_apply ? "otomatis" : "kode manual"].join(" · ");
+      const extra = [v.kelipatan ? "kelipatan" : "sekali", v.auto_apply ? "otomatis" : "kode manual"].join(" · ");
       return `${minLbl} -> ${bonus} (${extra})`;
     };
     const defExp = "2027-01-01T00:00";
@@ -388,12 +393,12 @@ window.loadPromosTab = async function () {
       <div class="panel-head">
         <div>
           <h3>Promo &amp; Paket Bonus</h3>
-          <p>Bonus menit atau gratis makanan/minuman otomatis diterapkan saat mulai sesi / tambah waktu. Promo lewat batas waktu otomatis hilang.</p>
+          <p>Pilih unit PS mana saja yang dapat promo (mis. hanya PS4 &amp; PS5, tidak termasuk PS3). Promo lewat batas waktu otomatis hilang.</p>
         </div>
       </div>
       <div class="chip-row" style="margin-bottom:14px">
         <span class="small muted" style="margin-right:4px">Template cepat:</span>
-        <button type="button" class="chip-btn" data-pr="2j30m">2 Jam Gratis 30 mnt</button>
+        <button type="button" class="chip-btn" data-pr="2j30m">2 Jam Gratis 30 mnt (PS4 &amp; PS5)</button>
         <button type="button" class="chip-btn" data-pr="3j60m">3 Jam Gratis 1 Jam</button>
         <button type="button" class="chip-btn" data-pr="2jfries">2 Jam Gratis French Fries</button>
         <button type="button" class="chip-btn" data-pr="2jteh">2 Jam Gratis Es Teh M</button>
@@ -411,9 +416,14 @@ window.loadPromosTab = async function () {
         <div id="pr-val-wrap" style="flex:0 1 120px"><label id="pr-val-lbl">Bonus Menit</label><input id="pr-val" type="number" min="1" value="30"></div>
         <div id="pr-item-wrap" style="flex:1 1 190px;display:none"><label>Pilih Menu Gratis</label><select id="pr-prod">${products.map(p => `<option value="${p.id}" data-nm="${esc(p.nama)}">${esc(p.nama)} (${fmtMoney(p.harga)})</option>`).join("")}</select></div>
         <div id="pr-qty-wrap" style="flex:0 1 70px;display:none"><label>Qty</label><input id="pr-qty" type="number" min="1" max="20" value="1"></div>
-        <div style="flex:0 1 120px"><label>Berlaku Unit</label><select id="pr-dev">
-          <option value="all">Semua PS</option><option value="ps3">PS3</option><option value="ps4">PS4</option><option value="ps5">PS5</option>
-        </select></div>
+        <div style="flex:0 1 210px">
+          <label>Berlaku untuk Unit</label>
+          <div style="display:flex;gap:12px;align-items:center;min-height:38px;padding:0 10px;background:var(--bg);border:1px solid var(--line-strong);border-radius:var(--radius-sm)">
+            <label style="display:flex;gap:5px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" class="pr-dev-chk" value="ps3"> PS3</label>
+            <label style="display:flex;gap:5px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" class="pr-dev-chk" value="ps4" checked> PS4</label>
+            <label style="display:flex;gap:5px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" class="pr-dev-chk" value="ps5" checked> PS5</label>
+          </div>
+        </div>
         <div style="flex:0 1 190px"><label>Berakhir (WIB, kosong = selamanya)</label><input id="pr-exp" type="datetime-local" value="${defExp}"></div>
         <div style="width:100%;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;padding-top:4px">
           <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">
@@ -425,18 +435,20 @@ window.loadPromosTab = async function () {
         </div>
       </form>
       <div class="table-wrap"><table>
-        <thead><tr><th>Promo</th><th>Aturan</th><th>Berakhir</th><th>Status</th><th class="num">Terpakai</th><th>Aksi</th></tr></thead>
+        <thead><tr><th>Promo</th><th>Berlaku Unit</th><th>Aturan</th><th>Berakhir</th><th>Status</th><th class="num">Terpakai</th><th>Aksi</th></tr></thead>
         <tbody>${vouchers.length ? vouchers.map(v => `<tr>
           <td><b>${esc(v.nama)}</b><div class="small muted">${esc(v.kode)}${v.created_by ? " · oleh " + esc(v.created_by) : ""}</div></td>
+          <td><span class="badge available">${esc(fmtDeviceFilter(v.device_filter))}</span></td>
           <td>${esc(ruleText(v))}</td>
           <td class="small">${esc(fmtExp(v.expires_at))}</td>
           <td>${statusBadge(v.status || (v.is_active ? "active" : "inactive"))}</td>
           <td class="num">${Number(v.terpakai || 0)}${v.kuota ? "/" + v.kuota : ""}</td>
           <td style="white-space:nowrap">
+            <button type="button" class="small" data-pedit="${v.id}" data-pdev="${esc(v.device_filter || "all")}" data-pname="${esc(v.nama)}">Unit</button>
             <button type="button" class="small" data-ptog="${v.id}" data-pact="${v.is_active ? 0 : 1}">${v.is_active ? "Matikan" : "Aktifkan"}</button>
             <button type="button" class="danger small" data-pdel="${v.id}">Hapus</button>
           </td>
-        </tr>`).join("") : `<tr><td colspan="6" class="muted">Belum ada promo. Klik template cepat di atas untuk mulai.</td></tr>`}</tbody>
+        </tr>`).join("") : `<tr><td colspan="7" class="muted">Belum ada promo. Klik template cepat di atas untuk mulai.</td></tr>`}</tbody>
       </table></div>`;
 
     const syncJenis = () => {
@@ -450,18 +462,27 @@ window.loadPromosTab = async function () {
     $("#pr-jenis").onchange = syncJenis;
     syncJenis();
     el.querySelectorAll("[data-qm]").forEach(a => a.onclick = ev => { ev.preventDefault(); $("#pr-min").value = a.dataset.qm; });
+    const setDevChecks = (vals) => {
+      el.querySelectorAll(".pr-dev-chk").forEach(c => { c.checked = vals.includes(c.value); });
+    };
+    const getDevChecks = () => {
+      const picked = Array.from(el.querySelectorAll(".pr-dev-chk:checked")).map(c => c.value);
+      return picked.length ? picked.join(",") : "all";
+    };
     el.querySelectorAll("[data-pr]").forEach(btn => btn.onclick = () => {
       const k = btn.dataset.pr;
       const pickProd = (kw) => products.find(p => String(p.nama || "").toLowerCase().includes(kw));
-      if (k === "2j30m") { $("#pr-nama").value = "Main 2 Jam Gratis 30 Menit"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_menit"; $("#pr-val").value = 30; }
-      if (k === "3j60m") { $("#pr-nama").value = "Main 3 Jam Gratis 1 Jam"; $("#pr-min").value = 180; $("#pr-jenis").value = "bonus_menit"; $("#pr-val").value = 60; }
-      if (k === "2jfries") { const pr = pickProd("fries"); $("#pr-nama").value = "Main 2 Jam Gratis French Fries"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_item"; if (pr) $("#pr-prod").value = pr.id; $("#pr-qty").value = 1; }
-      if (k === "2jteh") { const pr = pickProd("es teh manis m") || pickProd("es teh"); $("#pr-nama").value = "Main 2 Jam Gratis Es Teh Manis"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_item"; if (pr) $("#pr-prod").value = pr.id; $("#pr-qty").value = 1; }
+      if (k === "2j30m") { $("#pr-nama").value = "Main 2 Jam Gratis 30 Menit"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_menit"; $("#pr-val").value = 30; setDevChecks(["ps4", "ps5"]); }
+      if (k === "3j60m") { $("#pr-nama").value = "Main 3 Jam Gratis 1 Jam"; $("#pr-min").value = 180; $("#pr-jenis").value = "bonus_menit"; $("#pr-val").value = 60; setDevChecks(["ps4", "ps5"]); }
+      if (k === "2jfries") { const pr = pickProd("fries"); $("#pr-nama").value = "Main 2 Jam Gratis French Fries"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_item"; if (pr) $("#pr-prod").value = pr.id; $("#pr-qty").value = 1; setDevChecks(["ps4", "ps5"]); }
+      if (k === "2jteh") { const pr = pickProd("es teh manis m") || pickProd("es teh"); $("#pr-nama").value = "Main 2 Jam Gratis Es Teh Manis"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_item"; if (pr) $("#pr-prod").value = pr.id; $("#pr-qty").value = 1; setDevChecks(["ps4", "ps5"]); }
       syncJenis();
     });
     $("#pr-form").onsubmit = async (ev) => {
       ev.preventDefault();
       const j = $("#pr-jenis").value;
+      const picked = Array.from(el.querySelectorAll(".pr-dev-chk:checked")).map(c => c.value);
+      if (!picked.length) return toast("Pilih minimal 1 jenis unit (PS3 / PS4 / PS5).", "err");
       const expRaw = $("#pr-exp").value;
       const payload = {
         nama: $("#pr-nama").value.trim(),
@@ -472,7 +493,7 @@ window.loadPromosTab = async function () {
         nilai: j === "bonus_item" ? (+$("#pr-qty").value || 1) : (+$("#pr-val").value || 10),
         bonus_product_id: j === "bonus_item" ? +$("#pr-prod").value : null,
         bonus_product_qty: +$("#pr-qty").value || 1,
-        device_filter: $("#pr-dev").value,
+        device_filter: getDevChecks(),
         auto_apply: $("#pr-auto").checked,
         kelipatan: $("#pr-kel").checked,
         expires_at: expRaw ? `${expRaw}:00+07:00` : null,
@@ -483,6 +504,35 @@ window.loadPromosTab = async function () {
         window.loadPromosTab();
       } catch (e) { toast(e.message, "err"); }
     };
+    el.querySelectorAll("[data-pedit]").forEach(b => b.onclick = () => {
+      const curRaw = String(b.dataset.pdev || "all").toLowerCase();
+      const curList = curRaw === "all" ? ["ps3", "ps4", "ps5"] : curRaw.split(",").map(s => s.trim());
+      const m = document.createElement("div"); m.className = "back";
+      m.innerHTML = `<div class="modal" style="max-width:380px" onclick="event.stopPropagation()">
+        <h2>Atur Unit Promo<button class="close" id="pe-x">x</button></h2>
+        <p class="small muted">${esc(b.dataset.pname || "")}</p>
+        <div style="display:flex;gap:14px;padding:12px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;margin:10px 0">
+          <label style="display:flex;gap:6px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" class="pe-chk" value="ps3" ${curList.includes("ps3") ? "checked" : ""}> PS3</label>
+          <label style="display:flex;gap:6px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" class="pe-chk" value="ps4" ${curList.includes("ps4") ? "checked" : ""}> PS4</label>
+          <label style="display:flex;gap:6px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" class="pe-chk" value="ps5" ${curList.includes("ps5") ? "checked" : ""}> PS5</label>
+        </div>
+        <div class="actions"><button type="button" class="primary" id="pe-save">Simpan Unit</button><button type="button" class="ghost" id="pe-cancel">Batal</button></div>
+      </div>`;
+      m.onclick = ev => { if (ev.target === m) m.remove(); };
+      document.body.appendChild(m);
+      m.querySelector("#pe-x").onclick = m.querySelector("#pe-cancel").onclick = () => m.remove();
+      m.querySelector("#pe-save").onclick = async () => {
+        const picked = Array.from(m.querySelectorAll(".pe-chk:checked")).map(c => c.value);
+        if (!picked.length) return toast("Pilih minimal 1 unit PS.", "err");
+        const val = picked.length === 3 ? "all" : picked.join(",");
+        try {
+          await api(`/api/vouchers/${b.dataset.pedit}`, { method: "PATCH", body: JSON.stringify({ device_filter: val }) });
+          toast("Unit promo diperbarui: " + fmtDeviceFilter(val), "ok");
+          m.remove();
+          window.loadPromosTab();
+        } catch (e) { toast(e.message, "err"); }
+      };
+    });
     el.querySelectorAll("[data-ptog]").forEach(b => b.onclick = async () => {
       try {
         await api(`/api/vouchers/${b.dataset.ptog}`, { method: "PATCH", body: JSON.stringify({ is_active: b.dataset.pact === "1" }) });
