@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Premium Gaming - PS Rental</title>
 <link rel="icon" type="image/png" href="/static/favicon.png">
+<script src="/static/ui_modal.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -659,7 +660,7 @@ function apiUrl(path, method) {
       p === "/api/pcs" ||
       p === "/api/pricing/quote" ||
       /^\/api\/pcs\/\d+\/sessions$/.test(p) ||
-      /^\/api\/sessions\/\d+\/extend$/.test(p) ||
+      /^\/api\/sessions\/\d+\/(end|extend|reduce|pause|resume|bonus|save-time)$/.test(p) ||
       p.startsWith("/api/shifts") ||
       /^\/api\/self-orders\/\d+\/approve$/.test(p) ||
       p === "/api/transactions" ||
@@ -789,10 +790,13 @@ function initAlarmBar() {
 /* ---------- API ---------- */
 async function api(path, opts) {
   opts = opts || {};
-  const headers = {};
-  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  const headers = Object.assign({}, opts.headers || {});
+  if (opts.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+  if (opts.idempotencyKey) headers["X-Idempotency-Key"] = String(opts.idempotencyKey);
   if (S.token) headers["Authorization"] = "Bearer " + S.token;
-  const res = await fetch(apiUrl(path, opts.method), Object.assign({}, opts, { headers: headers }));
+  const fetchOpts = Object.assign({}, opts, { headers: headers });
+  delete fetchOpts.idempotencyKey;
+  const res = await fetch(apiUrl(path, opts.method), fetchOpts);
   if (res.status === 401) { doLogout("Session expired - please sign in again."); throw new Error("unauthorized"); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const err = new Error(data.detail || ("HTTP " + res.status)); err.code = data.code; throw err; }
@@ -1138,7 +1142,7 @@ function renderLogin(message, startMode) {
               const gr = await fetch(apiUrl("/api/auth/google", "POST"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ credential: resp.credential }) });
               let gd = await gr.json().catch(() => ({}));
               if (gd.needs_whatsapp) {
-                const wa = prompt(`Halo ${gd.name || gd.email}! Masukkan nomor WhatsApp aktif Anda untuk menyelesaikan pendaftaran member:`);
+                const wa = await uiPrompt(`Halo ${gd.name || gd.email}! Masukkan nomor WhatsApp aktif Anda untuk menyelesaikan pendaftaran member:`, "", { title: "Lengkapi Nomor WhatsApp", placeholder: "08xxxxxxxxxx", inputType: "tel", okText: "Lanjutkan", required: true });
                 if (!wa) return;
                 const gr2 = await fetch(apiUrl("/api/auth/google", "POST"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ credential: resp.credential, whatsapp: wa }) });
                 gd = await gr2.json().catch(() => ({}));
@@ -1768,9 +1772,11 @@ function openPc(id) {
   if (isConsole && isOwnerRole()) wireConsoleBlock(p);
   const endBtn = $("#dend");
   if (endBtn) endBtn.onclick = async function () {
-    if (!confirm("End the session on " + p.name + "? The PC locks immediately.")) return;
-    try { await api("/api/sessions/" + p.session.id + "/end", { method: "POST", body: "{}" }); toast("Session ended on " + p.name, "ok"); }
-    catch (e) { toast(e.message, "err"); }
+    if (!(await uiConfirm("Akhiri sesi di " + p.name + "? Unit akan langsung dikunci.", { title: "Akhiri Sesi", danger: true, okText: "Akhiri Sesi" }))) return;
+    await uiWithLock(endBtn, async function () {
+      try { await api("/api/sessions/" + p.session.id + "/end", { method: "POST", body: "{}" }); toast("Sesi diakhiri di " + p.name, "ok"); closeDialog(); }
+      catch (e) { toast(e.message, "err"); }
+    }, "Mengakhiri...");
   };
   const sd = $("#dshutdown");
   if (sd) sd.onclick = function () { $("#dshutdownbox").hidden = false; sd.disabled = true; };
@@ -1833,7 +1839,7 @@ function wireConsoleBlock(p) {
     else toast(url, "ok", 8000);
   };
   if (tvnew) tvnew.onclick = async function () {
-    if (p.tv_token && !confirm("Ganti token? TV yang sedang memakai alamat lama harus pairing ulang.")) return;
+    if (p.tv_token && !(await uiConfirm("Ganti token? TV yang sedang memakai alamat lama harus pairing ulang.", { title: "Ganti Token TV", danger: true, okText: "Ganti Token" }))) return;
     try { const r = await api("/api/pcs/" + p.id + "/tv-token", { method: "POST" }); p = r.pc; toast("Token TV baru dibuat", "ok"); openPc(p.id); }
     catch (e) { toast(e.message, "err"); }
   };
@@ -1982,40 +1988,50 @@ function refreshDialog(pc) {
 }
 
 async function startSession(p) {
+  const btn = $("#dstart");
+  if (btn && btn.dataset.pgBusy === "1") return;
   const tierId = $("#newtier").value, minutes = +$("#newmin").value || 0;
   let note = $("#newnote").value.trim();
   const checks = document.querySelectorAll("#pclist .pcchk");
   if (checks.length) {
     const done = document.querySelectorAll("#pclist .pcchk:checked").length;
-    if (done < checks.length && !confirm("Checklist parental control belum lengkap (" + done + "/" + checks.length + ").\nTetap mulai sesi di " + p.name + "?")) return;
+    if (done < checks.length && !(await uiConfirm("Checklist parental control belum lengkap (" + done + "/" + checks.length + ").\nTetap mulai sesi di " + p.name + "?", { title: "Konfirmasi Mulai Sesi", okText: "Tetap Mulai" }))) return;
     const tag = " [parental " + done + "/" + checks.length + "]";
     if ((note + tag).length <= 255) note = note + tag;
   }
-  if (minutes < 1) return toast("Enter the number of minutes", "err");
-  try {
-    const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
-    const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: ($("#newpay") || {}).value || "tunai", apply_promo: applyPromo }) });
-    const bonusParts = [];
-    if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
-    if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
-    toast("Sesi dimulai di " + p.name + ": " + minutes + " mnt, " + fmtMoney(r.transaction.amount_paid) + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
-    refreshToday(); loadShift();
-    closeDialog();
-  } catch (e) { toast(e.message, "err"); }
+  if (minutes < 1) return toast("Masukkan jumlah menit minimal 1", "err");
+  await uiWithLock(btn, async function () {
+    try {
+      const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
+      const reqId = uiGenReqId();
+      const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: ($("#newpay") || {}).value || "tunai", apply_promo: applyPromo, client_req_id: reqId }) });
+      const bonusParts = [];
+      if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
+      if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
+      toast("Sesi dimulai di " + p.name + ": " + minutes + " mnt, " + fmtMoney(r.transaction.amount_paid) + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
+      refreshToday(); loadShift();
+      closeDialog();
+    } catch (e) { toast(e.message, "err"); }
+  }, "Memproses...");
 }
 async function addTime(p) {
+  const btn = $("#dadd");
+  if (btn && btn.dataset.pgBusy === "1") return;
   const minutes = +$("#addmin").value || 0;
-  if (minutes < 1) return toast("Enter the number of minutes", "err");
-  try {
-    const applyPromo = $("#add-apply-promo") ? $("#add-apply-promo").checked : true;
-    const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", body: JSON.stringify({ minutes: minutes, pay_method: ($("#addpay") || {}).value || "tunai", apply_promo: applyPromo }) });
-    const bonusParts = [];
-    if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
-    if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
-    toast("Tambah " + minutes + " mnt di " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
-    refreshToday(); loadShift();
-    closeDialog();
-  } catch (e) { toast(e.message, "err"); }
+  if (minutes < 1) return toast("Masukkan jumlah menit minimal 1", "err");
+  await uiWithLock(btn, async function () {
+    try {
+      const applyPromo = $("#add-apply-promo") ? $("#add-apply-promo").checked : true;
+      const reqId = uiGenReqId();
+      const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: minutes, pay_method: ($("#addpay") || {}).value || "tunai", apply_promo: applyPromo, client_req_id: reqId }) });
+      const bonusParts = [];
+      if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
+      if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
+      toast("Tambah " + minutes + " mnt di " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
+      refreshToday(); loadShift();
+      closeDialog();
+    } catch (e) { toast(e.message, "err"); }
+  }, "Memproses...");
 }
 
 async function loadEvents(id) {
@@ -2086,7 +2102,7 @@ function renderTiers(tiers, admin) {
   });
   el.querySelectorAll("[data-off]").forEach(function (b) {
     b.onclick = async function () {
-      if (!confirm("Disable this tier? It disappears from the menus; the ledger keeps it.")) return;
+      if (!(await uiConfirm("Nonaktifkan paket harga ini? Paket akan hilang dari menu, tetapi riwayat transaksi tetap aman.", { title: "Nonaktifkan Paket", danger: true, okText: "Nonaktifkan" }))) return;
       try { await api("/api/pricing/" + b.dataset.off, { method: "DELETE" }); toast("Tier disabled", "ok"); loadPricing(); }
       catch (e) { toast(e.message, "err"); }
     };
@@ -2747,13 +2763,15 @@ async function loadKasir() {
       if (!items.length) return toast("Isi minimal 1 item pengeluaran (nama + harga satuan).", "err");
       payload.items = items;
     }
-    try {
-      const res = await api("/api/expenses", { method: "POST", body: JSON.stringify(payload) });
-      const totalSaved = (res && res.expense && res.expense.jumlah) || 0;
-      toast("Pengeluaran dicatat: " + fmtMoney(totalSaved), "ok");
-      loadShift();
-      loadKasir();
-    } catch (e) { toast(e.message, "err"); }
+    await uiWithLock($("#xgo"), async function () {
+      try {
+        const res = await api("/api/expenses", { method: "POST", body: JSON.stringify(payload) });
+        const totalSaved = (res && res.expense && res.expense.jumlah) || 0;
+        toast("Pengeluaran dicatat: " + fmtMoney(totalSaved), "ok");
+        loadShift();
+        loadKasir();
+      } catch (e) { toast(e.message, "err"); }
+    }, "Menyimpan...");
   };
   const npgo = $("#np-go");
   if (npgo) {
@@ -2834,15 +2852,17 @@ function renderCart() {
     b.onclick = function () { const i = +b.dataset.dec; CART[i].qty -= 1; if (CART[i].qty <= 0) CART.splice(i, 1); renderCart(); };
   });
   $("#cgo").onclick = async function () {
-    try {
-      const r = await api("/api/pos/sale", { method: "POST", body: JSON.stringify({
-        items: CART.map(function (l) { return { product_id: l.id, qty: l.qty }; }),
-        pay_method: $("#cpay").value, seat: $("#cseat").value || null }) });
-      if (r && r.invoice_url && window.showInvoiceToast) window.showInvoiceToast("Penjualan F&B dicatat", r.invoice_url);
-      else toast("Penjualan F&B dicatat", "ok");
-      CART = [];
-      refreshToday(); loadShift(); loadKasir();
-    } catch (e) { toast(e.message, "err"); }
+    await uiWithLock($("#cgo"), async function () {
+      try {
+        const r = await api("/api/pos/sale", { method: "POST", body: JSON.stringify({
+          items: CART.map(function (l) { return { product_id: l.id, qty: l.qty }; }),
+          pay_method: $("#cpay").value, seat: $("#cseat").value || null }) });
+        if (r && r.invoice_url && window.showInvoiceToast) window.showInvoiceToast("Penjualan F&B dicatat", r.invoice_url);
+        else toast("Penjualan F&B dicatat", "ok");
+        CART = [];
+        refreshToday(); loadShift(); loadKasir();
+      } catch (e) { toast(e.message, "err"); }
+    }, "Memproses...");
   };
 }
 
@@ -2876,9 +2896,9 @@ function renderXlist(expenses) {
   }).join("")}</tbody></table></div>` : `<p class="muted small">Belum ada pengeluaran.</p>`;
   box.querySelectorAll("[data-batal]").forEach(function (b) {
     b.onclick = async function () {
-      const alasan = prompt("Alasan pembatalan (diarsipkan, tidak hilang dari buku):");
+      const alasan = await uiPrompt("Alasan pembatalan (diarsipkan, tidak hilang dari buku):", "", { title: "Batalkan Pengeluaran", tone: "danger", placeholder: "mis. salah input nominal", okText: "Batalkan Pengeluaran", required: true });
       if (!alasan) return;
-      try { await api("/api/expenses/" + b.dataset.batal + "/batal", { method: "POST", body: JSON.stringify({ alasan: alasan }) }); toast("Pengeluaran dibatalkan", "ok"); loadShift(); loadKasir(); }
+      try { await api("/api/expenses/" + b.dataset.batal + "/batal", { method: "POST", body: JSON.stringify({ alasan: alasan.trim() }) }); toast("Pengeluaran dibatalkan", "ok"); loadShift(); loadKasir(); }
       catch (e) { toast(e.message, "err"); }
     };
   });
@@ -2945,7 +2965,7 @@ function renderNpList(products) {
   }).join("")}</tbody></table>` : "";
   box.querySelectorAll("[data-desc-ed]").forEach(function (b) {
     b.onclick = async function () {
-      const val = prompt("Deskripsi menu (tampil saat pelanggan ketuk kartu menu):", b.dataset.curDesc || "");
+      const val = await uiPrompt("Deskripsi menu (tampil saat pelanggan ketuk kartu menu):", b.dataset.curDesc || "", { title: "Edit Deskripsi Menu", inputType: "textarea", placeholder: "mis. porsi besar, bisa request pedas", okText: "Simpan" });
       if (val === null) return;
       try { await api("/api/products/" + b.dataset.descEd, { method: "PATCH", body: JSON.stringify({ deskripsi: val.trim() }) }); toast("Deskripsi disimpan", "ok"); loadKasir(); }
       catch (e) { toast(e.message, "err"); }
@@ -2983,7 +3003,7 @@ function renderNpList(products) {
   });
   box.querySelectorAll("[data-off]").forEach(function (b) {
     b.onclick = async function () {
-      if (!confirm("Hapus produk dari menu? Riwayat penjualan tetap aman.")) return;
+      if (!(await uiConfirm("Hapus produk dari menu? Riwayat penjualan tetap aman.", { title: "Hapus Produk Menu", danger: true, okText: "Hapus" }))) return;
       try { await api("/api/products/" + b.dataset.off, { method: "DELETE" }); toast("Produk dihapus dari menu", "ok"); loadKasir(); }
       catch (e) { toast(e.message, "err"); }
     };

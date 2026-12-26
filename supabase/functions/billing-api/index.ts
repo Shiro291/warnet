@@ -1,5 +1,6 @@
-// Supabase Edge Function: billing-api (v1.3.0)
-// Unified WIB billing, free payment isolation, active-tier extend, multi-PS auto-promo engine,
+// Supabase Edge Function: billing-api (v1.4.0)
+// Unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
+// session controls (end/pause/resume/bonus/save-time), idempotency lock, multi-PS auto-promo engine,
 // unit flags, shift owner lock, rename enforcement, and itemized multi-line expenses CRUD.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -10,7 +11,7 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret, X-Idempotency-Key",
 };
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
@@ -303,11 +304,36 @@ function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number)
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+async function claimIdempotency(req: Request, body: Record<string, unknown>, scope: string): Promise<{ key: string | null; cached: Response | null }> {
+  const raw = String(req.headers.get("x-idempotency-key") || body.client_req_id || "").trim();
+  if (!raw || raw.length < 8 || raw.length > 128) return { key: null, cached: null };
+  const key = `${scope}:${raw}`;
+  const { error } = await db.from("idempotency_keys").insert({ key, scope, status_code: 0, response_json: { pending: true } });
+  if (!error) return { key, cached: null };
+  if (error.code !== "23505") return { key: null, cached: null };
+  const { data: ex } = await db.from("idempotency_keys").select("status_code,response_json").eq("key", key).maybeSingle();
+  if (ex && Number(ex.status_code) > 0) return { key: null, cached: json(ex.response_json, Number(ex.status_code)) };
+  return { key: null, cached: err(409, "duplicate_in_flight", "Permintaan sedang diproses, jangan klik dua kali.") };
+}
+async function finishIdempotency(key: string | null, status: number, payload: unknown) {
+  if (!key) return;
+  try { await db.from("idempotency_keys").update({ status_code: status, response_json: payload }).eq("key", key); } catch { /* noop */ }
+}
+async function clearIdempotency(key: string | null) {
+  if (!key) return;
+  try { await db.from("idempotency_keys").delete().eq("key", key); } catch { /* noop */ }
+}
+async function hasRecentDupTx(pcId: number, cashier: string, kind: string, durMin: number, pay: string, windowMs = 3000): Promise<boolean> {
+  const since = new Date(Date.now() - windowMs).toISOString();
+  const { data } = await db.from("transactions").select("id").eq("pc_id", pcId).eq("cashier", cashier).eq("kind", kind).eq("duration_minutes", durMin).eq("pay_method", pay).eq("is_void", false).gte("sold_at", since).limit(1);
+  return Boolean(data && data.length > 0);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.3.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.4.0" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -361,71 +387,202 @@ Deno.serve(async (req: Request) => {
     const ssM = path.match(/^\/api\/pcs\/(\d+)\/sessions$/);
     if (ssM && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
-      const body = await rBody(req), { data: pc } = await db.from("pcs").select("*").eq("id", Number(ssM[1])).maybeSingle();
-      if (!pc) return err(404, "pc_not_found", "Unit tidak ditemukan.");
-      const useS = Math.max(0, Math.floor(Number(body.use_saved_minutes) || 0)), mins = Math.max(0, Math.floor(Number(body.minutes) || 0));
-      const tid = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
-      const tier = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
-      const pay = String(body.pay_method || "tunai").toLowerCase();
-      const tierName = tier?.tier_name || String(pc.console_model || "PS").toUpperCase();
-      const applyPromo = pay !== "free" && !body.is_open_billing && body.apply_promo !== false && mins > 0;
-      const promo = applyPromo ? await evalAutoPromos(mins, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
-      const totM = mins + useS + promo.bonus_minutes;
-      const manualDisc = Math.max(0, Math.floor(Number(body.discount_amount) || 0));
-      const disc = pay === "free" ? 0 : (manualDisc > 0 ? manualDisc : promo.discount_auto);
-      const amt = pay === "free" ? 0 : Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
-      let mName: string | null = null, mWa: string | null = null;
-      if (body.member_id) {
-        const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
-        if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
-        mName = m.nama; mWa = m.hp || null;
-        if (useS > 0) { const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - useS }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle(); if (!dM) return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username }); }
-        if (pay === "saldo" && amt > 0) { const { data: dM } = await db.from("members").update({ saldo: m.saldo - amt }).eq("id", m.id).gte("saldo", amt).select().maybeSingle(); if (!dM) return err(409, "saldo_insufficient", "Saldo member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amt, saldo_akhir: dM.saldo, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username }); }
-      }
-      const rTok = randHex(12), b = await getBrand(), invUrl = invoiceUrl(String(b.public_url), rTok);
-      const expIso = body.is_open_billing ? new Date(Date.now() + 86400_000).toISOString() : new Date(Date.now() + totM * 60_000).toISOString();
-      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-      await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "replaced" }).eq("pc_id", pc.id).eq("status", "active");
-      const { data: sess } = await db.from("sessions").insert({ pc_id: pc.id, tier_id: tier?.id || null, tier_name: tierName, status: "active", started_at: nowIso(), expires_at: expIso, minutes_purchased: totM, total_paid: amt, created_by: u.id, cashier: u.username, is_open_billing: Boolean(body.is_open_billing), member_id: body.member_id ? Number(body.member_id) : null }).select().single();
-      const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tierName, price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), start_time: nowIso(), end_time: expIso, duration_minutes: mins + useS, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
-      if (promo.matched_promos.length) await applyAutoPromos(pc, sess?.id || null, tierName, expIso, sh?.id || null, String(u.username), body.member_id ? Number(body.member_id) : null, promo);
-      await db.from("pcs").update({ status: "in_use", active_tier: tierName, session_started_at: nowIso(), session_expires_at: expIso, session_cashier: u.username, session_minutes: totM, session_total_paid: amt, session_member_id: body.member_id ? Number(body.member_id) : null, session_member_name: mName, is_open_billing: Boolean(body.is_open_billing), is_paused: false }).eq("id", pc.id);
-      if (mWa) await sendFonnte(mWa, `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
-      return json({ session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos }, 201);
+      const body = await rBody(req);
+      const idem = await claimIdempotency(req, body, `start:${ssM[1]}:${u.id}`);
+      if (idem.cached) return idem.cached;
+      try {
+        const { data: pc } = await db.from("pcs").select("*").eq("id", Number(ssM[1])).maybeSingle();
+        if (!pc) { await clearIdempotency(idem.key); return err(404, "pc_not_found", "Unit tidak ditemukan."); }
+        const useS = Math.max(0, Math.floor(Number(body.use_saved_minutes) || 0)), mins = Math.max(0, Math.floor(Number(body.minutes) || 0));
+        const tid = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
+        const tier = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
+        const pay = String(body.pay_method || "tunai").toLowerCase();
+        if (!idem.key && await hasRecentDupTx(Number(pc.id), String(u.username), useS > 0 && mins === 0 ? "saved_minutes" : "sale", mins + useS, pay, 3500)) {
+          return err(409, "duplicate_request", "Sesi baru saja dibuat beberapa detik lalu. Cek status unit terlebih dahulu.");
+        }
+        const tierName = tier?.tier_name || String(pc.console_model || "PS").toUpperCase();
+        const applyPromo = pay !== "free" && !body.is_open_billing && body.apply_promo !== false && mins > 0;
+        const promo = applyPromo ? await evalAutoPromos(mins, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
+        const totM = mins + useS + promo.bonus_minutes;
+        const manualDisc = Math.max(0, Math.floor(Number(body.discount_amount) || 0));
+        const disc = pay === "free" ? 0 : (manualDisc > 0 ? manualDisc : promo.discount_auto);
+        const amt = pay === "free" ? 0 : Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
+        let mName: string | null = null, mWa: string | null = null;
+        if (body.member_id) {
+          const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
+          if (!m) { await clearIdempotency(idem.key); return err(404, "member_not_found", "Member tidak ditemukan."); }
+          mName = m.nama; mWa = m.hp || null;
+          if (useS > 0) { const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - useS }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle(); if (!dM) { await clearIdempotency(idem.key); return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); } await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username }); }
+          if (pay === "saldo" && amt > 0) { const { data: dM } = await db.from("members").update({ saldo: m.saldo - amt }).eq("id", m.id).gte("saldo", amt).select().maybeSingle(); if (!dM) { await clearIdempotency(idem.key); return err(409, "saldo_insufficient", "Saldo member tidak cukup."); } await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amt, saldo_akhir: dM.saldo, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username }); }
+        }
+        const rTok = randHex(12), b = await getBrand(), invUrl = invoiceUrl(String(b.public_url), rTok);
+        const expIso = body.is_open_billing ? new Date(Date.now() + 86400_000).toISOString() : new Date(Date.now() + totM * 60_000).toISOString();
+        const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "replaced" }).eq("pc_id", pc.id).eq("status", "active");
+        const { data: sess } = await db.from("sessions").insert({ pc_id: pc.id, tier_id: tier?.id || null, tier_name: tierName, status: "active", started_at: nowIso(), expires_at: expIso, minutes_purchased: totM, total_paid: amt, created_by: u.id, cashier: u.username, is_open_billing: Boolean(body.is_open_billing), member_id: body.member_id ? Number(body.member_id) : null }).select().single();
+        const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tierName, price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), start_time: nowIso(), end_time: expIso, duration_minutes: mins + useS, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
+        if (promo.matched_promos.length) await applyAutoPromos(pc, sess?.id || null, tierName, expIso, sh?.id || null, String(u.username), body.member_id ? Number(body.member_id) : null, promo);
+        await db.from("pcs").update({ status: "in_use", active_tier: tierName, session_started_at: nowIso(), session_expires_at: expIso, session_cashier: u.username, session_minutes: totM, session_total_paid: amt, session_member_id: body.member_id ? Number(body.member_id) : null, session_member_name: mName, is_open_billing: Boolean(body.is_open_billing), is_paused: false }).eq("id", pc.id);
+        if (mWa) await sendFonnte(mWa, `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+        const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos };
+        await finishIdempotency(idem.key, 201, out);
+        return json(out, 201);
+      } catch (e) { await clearIdempotency(idem.key); throw e; }
     }
 
     const extM = path.match(/^\/api\/sessions\/(\d+)\/extend$/);
     if (extM && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
       const body = await rBody(req), sid = Number(extM[1]);
+      const idem = await claimIdempotency(req, body, `extend:${sid}:${u.id}`);
+      if (idem.cached) return idem.cached;
+      try {
+        const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle();
+        if (!pc) { await clearIdempotency(idem.key); return err(404, "not_found", "Sesi/unit tidak ditemukan."); }
+        const addM = parsePosInt(body.minutes ?? 30, 1, 1440);
+        if (addM === null) { await clearIdempotency(idem.key); return err(422, "invalid_minutes", "Menit tambahan 1-1440."); }
+        const pay = String(body.pay_method || "tunai").toLowerCase();
+        if (!idem.key && await hasRecentDupTx(Number(pc.id), String(u.username), "add_time", addM, pay, 3500)) {
+          return err(409, "duplicate_request", `Penambahan ${addM} mnt di ${pc.name} baru saja tercatat. Tunggu beberapa detik jika ingin menambah lagi.`);
+        }
+        const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
+        const { data: allTiers } = await db.from("pricing").select("*").eq("is_active", true);
+        const tier = (allTiers || []).find((t: Record<string, unknown>) => pc.active_tier && String(t.tier_name).toUpperCase() === String(pc.active_tier).toUpperCase())
+          || (allTiers || []).find((t: Record<string, unknown>) => pc.default_tier_id && t.id === pc.default_tier_id) || null;
+        const tierName = tier?.tier_name || String(pc.active_tier || pc.console_model || "PS").toUpperCase();
+        const applyPromo = pay !== "free" && body.apply_promo !== false;
+        const promo = applyPromo ? await evalAutoPromos(addM, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
+        const amt = pay === "free" ? 0 : Math.max(0, (tier ? computePrice(tier.price_per_hour, addM) : 0) - promo.discount_auto);
+        const totalAddM = addM + promo.bonus_minutes;
+        const newExpIso = new Date(Math.max(Date.now(), ce) + totalAddM * 60_000).toISOString();
+        const rTok = randHex(12), b = await getBrand();
+        const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: (pc.session_minutes || 0) + totalAddM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
+        const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+        if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: (actSess.minutes_added || 0) + totalAddM, total_paid: (actSess.total_paid || 0) + amt }).eq("id", actSess.id);
+        const { data: tx } = await db.from("transactions").insert({
+          pc_id: pc.id, pc_name: pc.name, session_id: actSess?.id || null, kind: "add_time", tier: tierName,
+          price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), duration_minutes: addM,
+          amount_paid: amt, discount_amount: pay === "free" ? 0 : promo.discount_auto, pay_method: pay,
+          shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null,
+          member_id: pc.session_member_id || null, receipt_token: rTok,
+        }).select().single();
+        if (promo.matched_promos.length) await applyAutoPromos(pc, actSess?.id || null, tierName, newExpIso, sh?.id || null, String(u.username), pc.session_member_id || null, promo);
+        const out = { transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos };
+        await finishIdempotency(idem.key, 200, out);
+        return json(out);
+      } catch (e) { await clearIdempotency(idem.key); throw e; }
+    }
+
+    const redM = path.match(/^\/api\/sessions\/(\d+)\/reduce$/);
+    if (redM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), sid = Number(redM[1]);
+      const idem = await claimIdempotency(req, body, `reduce:${sid}:${u.id}`);
+      if (idem.cached) return idem.cached;
+      try {
+        const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle();
+        if (!pc || pc.status !== "in_use") { await clearIdempotency(idem.key); return err(404, "not_found", "Sesi aktif tidak ditemukan."); }
+        if (pc.is_open_billing) { await clearIdempotency(idem.key); return err(409, "open_billing", "Pengurangan waktu tidak tersedia untuk mode Open Billing."); }
+        const reqMin = parsePosInt(body.minutes ?? 30, 1, 1440);
+        if (reqMin === null) { await clearIdempotency(idem.key); return err(422, "invalid_minutes", "Menit pengurangan harus 1-1440."); }
+        const expMs = pc.session_expires_at ? new Date(String(pc.session_expires_at)).getTime() : 0;
+        const nowMs = Date.now();
+        const remMin = Math.max(0, Math.floor((expMs - nowMs) / 60_000));
+        if (remMin < 1) { await clearIdempotency(idem.key); return err(422, "no_remaining_time", "Sisa waktu sudah habis."); }
+        if (reqMin > remMin) { await clearIdempotency(idem.key); return err(422, "exceeds_remaining", `Sisa waktu hanya ${remMin} menit (maksimal kurangi ${remMin} mnt).`); }
+        const { data: allTiers } = await db.from("pricing").select("*").eq("is_active", true);
+        const tier = (allTiers || []).find((t: Record<string, unknown>) => pc.active_tier && String(t.tier_name).toUpperCase() === String(pc.active_tier).toUpperCase())
+          || (allTiers || []).find((t: Record<string, unknown>) => pc.default_tier_id && t.id === pc.default_tier_id) || null;
+        const tierName = tier?.tier_name || String(pc.active_tier || pc.console_model || "PS").toUpperCase();
+        const rawPay = String(body.pay_method || "tunai").toLowerCase();
+        const sessPaid = Math.max(0, Number(pc.session_total_paid || 0));
+        const calcRefund = rawPay === "free" || sessPaid <= 0 ? 0 : Math.min(sessPaid, tier ? computePrice(Number(tier.price_per_hour), reqMin) : 0);
+        const pay = calcRefund <= 0 ? "free" : (rawPay === "qris" ? "qris" : "tunai");
+        const reason = String(body.reason || "Pulang awal").trim().slice(0, 180);
+        const newExpMs = expMs - reqMin * 60_000;
+        const endedNow = newExpMs <= nowMs + 30_000 || reqMin >= remMin;
+        const newExpIso = endedNow ? nowIso() : new Date(newExpMs).toISOString();
+        const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+        if (endedNow) {
+          await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
+          await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "reduced_to_zero" }).eq("pc_id", pc.id).eq("status", "active");
+        } else {
+          await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: Math.max(0, Number(pc.session_minutes || 0) - reqMin), session_total_paid: Math.max(0, sessPaid - calcRefund) }).eq("id", pc.id);
+          if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: Number(actSess.minutes_added || 0) - reqMin, total_paid: Math.max(0, Number(actSess.total_paid || 0) - calcRefund) }).eq("id", actSess.id);
+        }
+        const { data: tx } = await db.from("transactions").insert({
+          pc_id: pc.id, pc_name: pc.name, session_id: actSess?.id || null, kind: "refund", tier: tierName,
+          price_per_hour: pay === "free" ? 0 : Number(tier?.price_per_hour || 0),
+          duration_minutes: -reqMin, amount_paid: -calcRefund, discount_amount: 0,
+          pay_method: pay, shift_id: sh?.id || null, cashier: u.username,
+          note: `Kurangi ${reqMin} mnt: ${reason}`.slice(0, 250), member_id: pc.session_member_id || null, receipt_token: randHex(12),
+        }).select().single();
+        await recordAudit(String(u.username), "session_reduce", String(pc.name), `-${reqMin} mnt, refund Rp${calcRefund.toLocaleString("id-ID")} (${pay}) - ${reason}`, calcRefund >= 20000 ? 3 : 0);
+        const out = { status: endedNow ? "ended" : "reduced", reduced_minutes: reqMin, refund_amount: calcRefund, pay_method: pay, ended: endedNow, new_expires_at: endedNow ? null : newExpIso, transaction: tx };
+        await finishIdempotency(idem.key, 200, out);
+        return json(out);
+      } catch (e) { await clearIdempotency(idem.key); throw e; }
+    }
+
+    const sesActM = path.match(/^\/api\/sessions\/(\d+)\/(end|pause|resume|bonus|save-time)$/);
+    if (sesActM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), sid = Number(sesActM[1]), act = sesActM[2];
       const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle();
       if (!pc) return err(404, "not_found", "Sesi/unit tidak ditemukan.");
-      const addM = parsePosInt(body.minutes ?? 30, 1, 1440); if (addM === null) return err(422, "invalid_minutes", "Menit tambahan 1-1440.");
-      const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
-      const { data: allTiers } = await db.from("pricing").select("*").eq("is_active", true);
-      const tier = (allTiers || []).find((t: Record<string, unknown>) => pc.active_tier && String(t.tier_name).toUpperCase() === String(pc.active_tier).toUpperCase())
-        || (allTiers || []).find((t: Record<string, unknown>) => pc.default_tier_id && t.id === pc.default_tier_id) || null;
-      const tierName = tier?.tier_name || String(pc.active_tier || pc.console_model || "PS").toUpperCase();
-      const pay = String(body.pay_method || "tunai").toLowerCase();
-      const applyPromo = pay !== "free" && body.apply_promo !== false;
-      const promo = applyPromo ? await evalAutoPromos(addM, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
-      const amt = pay === "free" ? 0 : Math.max(0, (tier ? computePrice(tier.price_per_hour, addM) : 0) - promo.discount_auto);
-      const totalAddM = addM + promo.bonus_minutes;
-      const newExpIso = new Date(Math.max(Date.now(), ce) + totalAddM * 60_000).toISOString();
-      const rTok = randHex(12), b = await getBrand();
-      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-      await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: (pc.session_minutes || 0) + totalAddM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
-      const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
-      if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: (actSess.minutes_added || 0) + totalAddM, total_paid: (actSess.total_paid || 0) + amt }).eq("id", actSess.id);
-      const { data: tx } = await db.from("transactions").insert({
-        pc_id: pc.id, pc_name: pc.name, session_id: actSess?.id || null, kind: "add_time", tier: tierName,
-        price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), duration_minutes: addM,
-        amount_paid: amt, discount_amount: pay === "free" ? 0 : promo.discount_auto, pay_method: pay,
-        shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null,
-        member_id: pc.session_member_id || null, receipt_token: rTok,
-      }).select().single();
-      if (promo.matched_promos.length) await applyAutoPromos(pc, actSess?.id || null, tierName, newExpIso, sh?.id || null, String(u.username), pc.session_member_id || null, promo);
-      return json({ transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos });
+      if (act === "end") {
+        await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
+        await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "admin_lock" }).eq("pc_id", pc.id).eq("status", "active");
+        await recordAudit(String(u.username), "session_end", String(pc.name), "Sesi diakhiri manual", 0);
+        return json({ status: "ended" });
+      }
+      if (act === "pause" || act === "resume") {
+        await db.from("pcs").update({ is_paused: act === "pause" }).eq("id", pc.id);
+        return json({ status: act === "pause" ? "paused" : "resumed" });
+      }
+      if (act === "bonus") {
+        const idem = await claimIdempotency(req, body, `bonus:${sid}:${u.id}`);
+        if (idem.cached) return idem.cached;
+        try {
+          const bm = parsePosInt(body.minutes ?? 10, 1, 240);
+          if (bm === null) { await clearIdempotency(idem.key); return err(422, "invalid_minutes", "Bonus harus 1-240 menit."); }
+          if (!idem.key && await hasRecentDupTx(Number(pc.id), String(u.username), "bonus", bm, "free", 3500)) {
+            return err(409, "duplicate_request", `Bonus ${bm} mnt di ${pc.name} baru saja ditambahkan.`);
+          }
+          const reason = String(body.reason || "Kompensasi").trim().slice(0, 180);
+          const baseMs = pc.session_expires_at ? Math.max(Date.now(), new Date(String(pc.session_expires_at)).getTime()) : Date.now();
+          const newExpIso = new Date(baseMs + bm * 60_000).toISOString();
+          const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+          const { data: actSess } = await db.from("sessions").select("id,minutes_added").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+          await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: Number(pc.session_minutes || 0) + bm }).eq("id", pc.id);
+          if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: Number(actSess.minutes_added || 0) + bm }).eq("id", actSess.id);
+          const { data: tx } = await db.from("transactions").insert({
+            pc_id: pc.id, pc_name: pc.name, session_id: actSess?.id || null, kind: "bonus",
+            tier: String(pc.active_tier || pc.console_model || "PS").toUpperCase(), price_per_hour: 0,
+            duration_minutes: bm, amount_paid: 0, discount_amount: 0, pay_method: "free",
+            shift_id: sh?.id || null, cashier: u.username, note: `Bonus manual: ${reason}`.slice(0, 250),
+            member_id: pc.session_member_id || null, receipt_token: randHex(12),
+          }).select().single();
+          await recordAudit(String(u.username), "session_bonus", String(pc.name), `+${bm} mnt - ${reason}`, 0);
+          const out = { status: "ok", bonus_minutes: bm, new_expires_at: newExpIso, transaction: tx };
+          await finishIdempotency(idem.key, 200, out);
+          return json(out);
+        } catch (e) { await clearIdempotency(idem.key); throw e; }
+      }
+      if (act === "save-time") {
+        const remM = pc.session_expires_at ? Math.max(0, Math.floor((new Date(String(pc.session_expires_at)).getTime() - Date.now()) / 60_000)) : 0;
+        if (remM < 1) return err(422, "no_remaining_time", "Tidak ada sisa waktu untuk disimpan.");
+        const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
+        if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
+        await db.from("members").update({ saved_minutes: Number(m.saved_minutes || 0) + remM }).eq("id", m.id);
+        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "simpan_waktu", jumlah: remM, saldo_akhir: m.saldo, keterangan: `Simpan ${remM}m dari ${pc.name}`, created_by: u.username });
+        await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
+        await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "saved_to_member" }).eq("pc_id", pc.id).eq("status", "active");
+        await recordAudit(String(u.username), "session_save_time", String(pc.name), `${remM} mnt -> ${m.nama} (${m.kode})`, 0);
+        return json({ saved_minutes: remM, member_saved_total: Number(m.saved_minutes || 0) + remM, member_name: m.nama });
+      }
     }
 
     if (path === "/api/shifts/active" && method === "GET") {
@@ -518,7 +675,7 @@ Deno.serve(async (req: Request) => {
       if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) { const { startIso, endIso } = wibDayBounds(dateStr); q = q.gte("sold_at", startIso).lte("sold_at", endIso); }
       if (pcId) q = q.eq("pc_id", Number(pcId));
       if (kind === "free") q = q.eq("pay_method", "free");
-      else if (["sale", "add_time", "bonus", "saved_minutes"].includes(kind)) q = q.eq("kind", kind);
+      else if (["sale", "add_time", "bonus", "refund", "saved_minutes"].includes(kind)) q = q.eq("kind", kind);
       const [{ data }, b] = await Promise.all([q, getBrand()]);
       const items = (data || []).map((t: Record<string, unknown>) => ({ ...t, invoice_url: t.receipt_token ? invoiceUrl(String(b.public_url), String(t.receipt_token)) : null }));
       return json({ items, total: items.length });

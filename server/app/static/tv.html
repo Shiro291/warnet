@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Premium Gaming - Layar TV</title>
 <link rel="icon" type="image/png" href="/static/favicon.png">
+<script src="/static/ui_modal.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -419,13 +420,13 @@ async function pair() {
     } catch (e) {}
   };
   $("#pinbtn").onclick = async () => {
-    const pin = prompt("Masukkan PIN Staf atau Kode Darurat 6 digit:");
+    const pin = await uiPrompt("Masukkan PIN Staf atau Kode Darurat 6 digit:", "", { title: "Buka Kunci Staf", inputType: "password", inputmode: "numeric", placeholder: "PIN / Kode 6 digit", okText: "Verifikasi", required: true });
     if (!pin) return;
     try {
       await api("/tv/" + encodeURIComponent(ST.token) + "/verify-pin", { method: "POST", body: JSON.stringify({ pin }) });
       if (window.WarnetTvBridge && window.WarnetTvBridge.unlockByStaff) window.WarnetTvBridge.unlockByStaff();
-      alert("PIN diterima.");
-    } catch (e) { alert("PIN salah: " + e.message); }
+      await uiAlert("PIN diterima. Kunci layar dibuka.", { title: "Berhasil", tone: "ok" });
+    } catch (e) { await uiAlert("PIN salah: " + e.message, { title: "Verifikasi Gagal", tone: "danger" }); }
   };
 
   await poll();

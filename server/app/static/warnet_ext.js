@@ -277,28 +277,114 @@ window.openPc = async function (id) {
       try { const q = new URLSearchParams({ minutes: m }); if (s.tier_id) q.set("tier_id", s.tier_id); amt = (await api("/api/pricing/quote?" + q)).amount || 0; } catch (e) {}
       openQrisModal(amt, `Tambah ${m} mnt - ${p.name}`);
     };
-    $("#x-pause").onclick = async () => {
-      try { await api(`/api/sessions/${s.id}/${s.is_paused ? "resume" : "pause"}`, { method: "POST" }); toast(s.is_paused ? "Sesi dilanjutkan" : "Sesi dijeda", "ok"); closeDialog(); }
-      catch (e) { toast(e.message, "err"); }
+    const pauseBtn = $("#x-pause");
+    pauseBtn.onclick = async () => {
+      await uiWithLock(pauseBtn, async () => {
+        try { await api(`/api/sessions/${s.id}/${s.is_paused ? "resume" : "pause"}`, { method: "POST" }); toast(s.is_paused ? "Sesi dilanjutkan" : "Sesi dijeda", "ok"); closeDialog(); }
+        catch (e) { toast(e.message, "err"); }
+      });
     };
-    $("#x-bonus").onclick = async () => {
-      const m = +prompt("Tambah bonus menit gratis:", "10"); if (!m) return;
-      const rsn = prompt("Alasan bonus:", "Kompensasi") || "";
-      try { await api(`/api/sessions/${s.id}/bonus`, { method: "POST", body: JSON.stringify({ minutes: m, reason: rsn }) }); toast(`+${m} menit bonus`, "ok"); closeDialog(); }
-      catch (e) { toast(e.message, "err"); }
+    const bonusBtn = $("#x-bonus");
+    bonusBtn.onclick = async () => {
+      const form = await uiFormModal({
+        title: `Tambah Bonus Menit - ${p.name}`,
+        message: "Bonus dicatat otomatis sebagai metode FREE (Rp 0) dan masuk laporan shift.",
+        okText: "Tambah Bonus",
+        fields: [
+          { name: "minutes", label: "Jumlah Bonus (menit)", type: "number", value: "10", min: 1, max: 240, step: 1, inputmode: "numeric" },
+          { name: "reason", label: "Alasan Bonus", type: "text", value: "Kompensasi", placeholder: "mis. kendala stik / promo" },
+        ],
+        validateFn: (v) => {
+          const m = Math.floor(Number(v.minutes));
+          if (!Number.isFinite(m) || m < 1 || m > 240) return "Bonus menit harus 1 sampai 240 menit.";
+          return "";
+        },
+      });
+      if (!form) return;
+      const m = Math.floor(Number(form.minutes));
+      const rsn = String(form.reason || "Kompensasi").trim();
+      await uiWithLock(bonusBtn, async () => {
+        try {
+          const reqId = uiGenReqId();
+          await api(`/api/sessions/${s.id}/bonus`, { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: m, reason: rsn, client_req_id: reqId }) });
+          toast(`+${m} menit bonus ditambahkan`, "ok");
+          refreshToday(); loadShift(); closeDialog();
+        } catch (e) { toast(e.message, "err"); }
+      }, "Memproses...");
     };
-    if ($("#x-reduce")) $("#x-reduce").onclick = async () => {
-      const m = +prompt("Kurangi berapa menit (refund proporsional)?", "30"); if (!m) return;
-      try { await api(`/api/sessions/${s.id}/reduce`, { method: "POST", body: JSON.stringify({ minutes: m, reason: "Pulang awal" }) }); toast(`Dikurangi ${m} menit`, "ok"); refreshToday(); loadShift(); closeDialog(); }
-      catch (e) { toast(e.message, "err"); }
+    const redBtn = $("#x-reduce");
+    if (redBtn) redBtn.onclick = async () => {
+      const remSec = s.expires_at ? Math.max(0, Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000)) : Math.max(0, Number(s.remaining_seconds || 0));
+      const remMin = Math.max(0, Math.floor(remSec / 60));
+      if (remMin < 1) return toast("Sisa waktu sudah habis, tidak bisa dikurangi.", "err");
+      const actTier = (S.tiers || []).find(t => s.tier && String(t.tier_name).toUpperCase() === String(s.tier).toUpperCase())
+        || (S.tiers || []).find(t => (s.tier_id && t.id === s.tier_id) || (p.default_tier_id && t.id === p.default_tier_id));
+      const ratePerHour = actTier ? Number(actTier.price_per_hour || 0) : 0;
+      const sessPaid = Math.max(0, Number(s.total_paid || 0));
+      const defMin = Math.min(30, remMin);
+      const calcEst = (m) => (sessPaid <= 0 || ratePerHour <= 0 ? 0 : Math.min(sessPaid, Math.round(((ratePerHour * m) / 60) / 100) * 100));
+      const form = await uiFormModal({
+        title: `Kurangi Menit - ${p.name}`,
+        message: `Sisa waktu aktif saat ini: ${remMin} menit (paket ${s.tier || "PS"}, dibayar ${fmtMoney(sessPaid)}).`,
+        tone: "warn",
+        okText: "Kurangi Waktu",
+        fields: [
+          { name: "minutes", label: `Kurangi berapa menit (maks ${remMin})`, type: "number", value: String(defMin), min: 1, max: remMin, step: 1, inputmode: "numeric" },
+          { name: "pay_method", label: "Metode Refund", type: "select", value: sessPaid > 0 ? "tunai" : "free", options: sessPaid > 0 ? [{ value: "tunai", label: "Refund Tunai (potong laci)" }, { value: "qris", label: "Refund QRIS / Transfer" }, { value: "free", label: "Tanpa Refund (koreksi waktu saja)" }] : [{ value: "free", label: "Tanpa Refund (sesi gratis)" }] },
+          { name: "reason", label: "Alasan", type: "text", value: "Pulang awal", placeholder: "mis. pulang awal / salah input" },
+        ],
+        previewFn: (v) => {
+          const m = Math.floor(Number(v.minutes) || 0);
+          if (m < 1 || m > remMin) return { error: true, text: `Masukkan angka 1 sampai ${remMin} menit.` };
+          const rf = v.pay_method === "free" ? 0 : calcEst(m);
+          const left = remMin - m;
+          return left <= 0
+            ? `Sesi akan diakhiri & unit dikunci. Refund: ${fmtMoney(rf)} (${v.pay_method.toUpperCase()}).`
+            : `Sisa waktu menjadi ~${left} menit. Estimasi refund: ${fmtMoney(rf)} (${v.pay_method.toUpperCase()}).`;
+        },
+        validateFn: (v) => {
+          const m = Math.floor(Number(v.minutes));
+          if (!Number.isFinite(m) || m < 1) return "Minimal kurangi 1 menit.";
+          if (m > remMin) return `Maksimal kurangi ${remMin} menit (sesuai sisa waktu).`;
+          return "";
+        },
+      });
+      if (!form) return;
+      const m = Math.floor(Number(form.minutes));
+      await uiWithLock(redBtn, async () => {
+        try {
+          const reqId = uiGenReqId();
+          const r = await api(`/api/sessions/${s.id}/reduce`, { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: m, reason: String(form.reason || "Pulang awal").trim(), pay_method: form.pay_method || "tunai", client_req_id: reqId }) });
+          toast(r.ended ? `Sesi diakhiri (-${m} mnt, refund ${fmtMoney(r.refund_amount || 0)})` : `Dikurangi ${m} mnt (refund ${fmtMoney(r.refund_amount || 0)})`, "ok", 6000);
+          refreshToday(); loadShift(); closeDialog();
+        } catch (e) { toast(e.message, "err"); }
+      }, "Memproses...");
     };
-    if ($("#x-save")) $("#x-save").onclick = async () => {
-      const mems = (await api("/api/members")).members;
-      if (!mems.length) return toast("Belum ada member terdaftar", "err");
-      const list = mems.map(m => `${m.id}: ${m.nama} (${m.kode})`).join("\n");
-      const mid = +prompt("Masukkan ID Member untuk simpan sisa waktu:\n" + list); if (!mid) return;
-      try { const r = await api(`/api/sessions/${s.id}/save-time`, { method: "POST", body: JSON.stringify({ member_id: mid }) }); toast(`Tersimpan ${r.saved_minutes} menit ke member`, "ok"); closeDialog(); }
-      catch (e) { toast(e.message, "err"); }
+    const saveBtn = $("#x-save");
+    if (saveBtn) saveBtn.onclick = async () => {
+      try {
+        const mems = (await api("/api/members")).members || [];
+        if (!mems.length) return toast("Belum ada member terdaftar", "err");
+        const form = await uiFormModal({
+          title: `Simpan Sisa Waktu - ${p.name}`,
+          message: "Pilih akun member untuk menyimpan sisa menit sesi ini. Unit akan langsung dikunci setelah disimpan.",
+          okText: "Simpan Waktu",
+          fields: [{
+            name: "member_id",
+            label: "Pilih Member",
+            type: "select",
+            value: String(s.member_id || mems[0].id),
+            options: mems.map(m => ({ value: String(m.id), label: `${m.nama} (${m.kode}) - sisa ${m.saved_minutes || 0} mnt` })),
+          }],
+        });
+        if (!form) return;
+        const mid = +form.member_id; if (!mid) return;
+        await uiWithLock(saveBtn, async () => {
+          const r = await api(`/api/sessions/${s.id}/save-time`, { method: "POST", body: JSON.stringify({ member_id: mid }) });
+          toast(`Tersimpan ${r.saved_minutes} menit ke member ${r.member_name || ""}`.trim(), "ok");
+          refreshToday(); loadShift(); closeDialog();
+        }, "Menyimpan...");
+      } catch (e) { toast(e.message, "err"); }
     };
     $("#x-move").onclick = async () => {
       openMoveUnitModal(p);
@@ -325,33 +411,38 @@ window.openPc = async function (id) {
     const dstart = $("#dstart");
     if (dstart) {
       dstart.onclick = async function () {
+        if (dstart.dataset.pgBusy === "1") return;
         const tierId = $("#newtier").value, minutes = +$("#newmin").value || 60;
         const isOpen = !!($("#newopen") && $("#newopen").checked);
         let note = $("#newnote").value.trim();
         const checks = document.querySelectorAll("#pclist .pcchk");
         if (checks.length) {
           const done = document.querySelectorAll("#pclist .pcchk:checked").length;
-          if (done < checks.length && !confirm(`Checklist parental control (${done}/${checks.length}). Tetap mulai?`)) return;
+          if (done < checks.length && !(await uiConfirm(`Checklist parental control (${done}/${checks.length}). Tetap mulai sesi di ${p.name}?`, { title: "Konfirmasi Mulai Sesi", okText: "Tetap Mulai" }))) return;
           note = note + ` [parental ${done}/${checks.length}]`;
         }
-        try {
-          const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
-          const r = await api(`/api/pcs/${p.id}/sessions`, { method: "POST", body: JSON.stringify({
-            tier_id: tierId ? +tierId : null, minutes, note: note || null,
-            pay_method: ($("#newpay") || {}).value || "tunai",
-            is_open_billing: isOpen,
-            apply_promo: applyPromo,
-            voucher_code: ($("#newvoucher") || {}).value || null,
-            discount_amount: +($("#newdisc") || {}).value || 0,
-          }) });
-          const bonusParts = [];
-          if (r && r.bonus_minutes > 0) bonusParts.push(`+${r.bonus_minutes} mnt GRATIS`);
-          if (r && Array.isArray(r.bonus_items) && r.bonus_items.length) bonusParts.push(`Bonus F&B: ${r.bonus_items.map(i => `${i.qty}x ${i.product_nama}`).join(", ")} GRATIS`);
-          const msgTxt = (isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`) + (bonusParts.length ? ` | ${bonusParts.join(" + ")}` : "");
-          if (r && r.invoice_url) showInvoiceToast(msgTxt, r.invoice_url);
-          else toast(msgTxt, "ok", bonusParts.length ? 8000 : 4000);
-          refreshToday(); loadShift(); closeDialog();
-        } catch (e) { toast(e.message, "err"); }
+        await uiWithLock(dstart, async () => {
+          try {
+            const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
+            const reqId = uiGenReqId();
+            const r = await api(`/api/pcs/${p.id}/sessions`, { method: "POST", idempotencyKey: reqId, body: JSON.stringify({
+              tier_id: tierId ? +tierId : null, minutes, note: note || null,
+              pay_method: ($("#newpay") || {}).value || "tunai",
+              is_open_billing: isOpen,
+              apply_promo: applyPromo,
+              voucher_code: ($("#newvoucher") || {}).value || null,
+              discount_amount: +($("#newdisc") || {}).value || 0,
+              client_req_id: reqId,
+            }) });
+            const bonusParts = [];
+            if (r && r.bonus_minutes > 0) bonusParts.push(`+${r.bonus_minutes} mnt GRATIS`);
+            if (r && Array.isArray(r.bonus_items) && r.bonus_items.length) bonusParts.push(`Bonus F&B: ${r.bonus_items.map(i => `${i.qty}x ${i.product_nama}`).join(", ")} GRATIS`);
+            const msgTxt = (isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`) + (bonusParts.length ? ` | ${bonusParts.join(" + ")}` : "");
+            if (r && r.invoice_url) showInvoiceToast(msgTxt, r.invoice_url);
+            else toast(msgTxt, "ok", bonusParts.length ? 8000 : 4000);
+            refreshToday(); loadShift(); closeDialog();
+          } catch (e) { toast(e.message, "err"); }
+        }, "Memproses...");
       };
     }
   }
@@ -541,7 +632,7 @@ window.loadPromosTab = async function () {
       } catch (e) { toast(e.message, "err"); }
     });
     el.querySelectorAll("[data-pdel]").forEach(b => b.onclick = async () => {
-      if (!confirm("Hapus promo ini?")) return;
+      if (!(await uiConfirm("Hapus promo ini secara permanen?", { title: "Hapus Promo", danger: true, okText: "Hapus" }))) return;
       try { await api(`/api/vouchers/${b.dataset.pdel}`, { method: "DELETE" }); window.loadPromosTab(); }
       catch (e) { toast(e.message, "err"); }
     });
@@ -595,12 +686,22 @@ async function loadMembersTab() {
     toast("Member ditambahkan", "ok"); loadMembersTab();
   };
   el.querySelectorAll("[data-topup]").forEach(b => b.onclick = async () => {
-    const amt = +prompt("Nominal top-up saldo (Rp):", "50000"); if (!amt) return;
-    if (confirm("Bayar via QRIS? (OK = tampilkan QRIS dulu, Cancel = langsung Tunai)")) {
-      await openQrisModal(amt, "Top-up Saldo Member");
-    }
-    await api(`/api/members/${b.dataset.topup}/topup`, { method: "POST", body: JSON.stringify({ amount: amt }) });
-    toast("Saldo ditambahkan", "ok"); loadMembersTab();
+    const form = await uiFormModal({
+      title: "Top-up Saldo Member",
+      okText: "Lanjut Top-up",
+      fields: [
+        { name: "amount", label: "Nominal Top-up (Rp)", type: "number", value: "50000", min: 1000, step: 1000, inputmode: "numeric" },
+        { name: "method", label: "Metode Pembayaran", type: "select", value: "tunai", options: [{ value: "tunai", label: "Tunai (langsung masuk saldo)" }, { value: "qris", label: "QRIS (tampilkan QRIS dulu)" }] },
+      ],
+      validateFn: (v) => (Math.floor(Number(v.amount)) >= 1000 ? "" : "Nominal minimal Rp 1.000."),
+    });
+    if (!form) return;
+    const amt = Math.floor(Number(form.amount));
+    if (form.method === "qris") await openQrisModal(amt, "Top-up Saldo Member");
+    try {
+      await api(`/api/members/${b.dataset.topup}/topup`, { method: "POST", body: JSON.stringify({ amount: amt }) });
+      toast("Saldo ditambahkan", "ok"); loadMembersTab();
+    } catch (e) { toast(e.message, "err"); }
   });
   const op = $("#vc-open-promos"); if (op) op.onclick = () => switchTab("promos");
   el.querySelectorAll("[data-vdel]").forEach(b => b.onclick = async () => {
@@ -719,8 +820,11 @@ async function loadOpsTab() {
     $("#pb-uadd").onclick = async () => { await api("/api/playbox/units", { method: "POST", body: JSON.stringify({ kode: $("#pb-kode").value, nama: $("#pb-nama").value, tarif_hari: +$("#pb-hari").value || 120000 }) }); loadOpsTab(); };
     $("#pb-rent").onclick = async () => { await api("/api/playbox/rentals", { method: "POST", body: JSON.stringify({ playbox_id: +$("#pb-uid").value, penyewa_nama: $("#pb-p").value, penyewa_hp: $("#pb-hp").value, durasi_jam: +$("#pb-jam").value || 24, total_biaya: +$("#pb-biaya").value || 0 }) }); loadOpsTab(); };
     body.querySelectorAll("[data-pbret]").forEach(b => b.onclick = async () => {
-      const denda = +prompt("Denda keterlambatan (Rp, 0 jika tepat waktu):", "0") || 0;
-      await api(`/api/playbox/rentals/${b.dataset.pbret}/return?denda=${denda}`, { method: "POST" }); loadOpsTab();
+      const raw = await uiPrompt("Denda keterlambatan (Rp, isi 0 jika tepat waktu):", "0", { title: "Pengembalian Playbox", inputType: "number", min: 0, inputmode: "numeric", okText: "Proses Kembali" });
+      if (raw === null) return;
+      const denda = Math.max(0, Math.floor(+raw || 0));
+      try { await api(`/api/playbox/rentals/${b.dataset.pbret}/return?denda=${denda}`, { method: "POST" }); loadOpsTab(); }
+      catch (e) { toast(e.message, "err"); }
     });
   } else if (OPS_SUB === "booking") {
     const [bRes, qRes] = await Promise.all([api("/api/bookings"), api("/api/queue")]);
@@ -753,8 +857,9 @@ async function loadOpsTab() {
       </tr>`).join("")}</tbody></table>`;
     $("#tr-add").onclick = async () => { await api("/api/tournaments", { method: "POST", body: JSON.stringify({ nama: $("#tr-nm").value, game: $("#tr-gm").value, hadiah: $("#tr-hd").value }) }); loadOpsTab(); };
     body.querySelectorAll("[data-trpart]").forEach(b => b.onclick = async () => {
-      const nm = prompt("Nama peserta:"); if (!nm) return;
-      await api(`/api/tournaments/${b.dataset.trpart}/participants`, { method: "POST", body: JSON.stringify({ nama: nm }) }); toast("Peserta ditambahkan", "ok");
+      const nm = await uiPrompt("Nama peserta turnamen:", "", { title: "Tambah Peserta", placeholder: "mis. Tim Garuda", okText: "Tambahkan", required: true }); if (!nm) return;
+      try { await api(`/api/tournaments/${b.dataset.trpart}/participants`, { method: "POST", body: JSON.stringify({ nama: nm.trim() }) }); toast("Peserta ditambahkan", "ok"); }
+      catch (e) { toast(e.message, "err"); }
     });
     body.querySelectorAll("[data-trgen]").forEach(b => b.onclick = async () => {
       try { await api(`/api/tournaments/${b.dataset.trgen}/generate-bracket`, { method: "POST" }); toast("Bagan turnamen dibuat!", "ok"); loadOpsTab(); }
@@ -924,7 +1029,7 @@ async function loadOpsTab() {
     body.querySelectorAll("[data-actview]").forEach(b => b.onclick = () => { window._ACT_VIEW = b.dataset.actview; loadOpsTab(); });
     if ($("#em-add")) $("#em-add").onclick = async () => { await api("/api/employees", { method: "POST", body: JSON.stringify({ nama: $("#em-nm").value, pin_code: $("#em-pin").value, gaji_pokok: +$("#em-gj").value || 0 }) }); loadOpsTab(); };
     body.querySelectorAll("[data-absen]").forEach(b => b.onclick = async () => {
-      const pin = prompt("Masukkan PIN karyawan:"); if (!pin) return;
+      const pin = await uiPrompt("Masukkan PIN karyawan:", "", { title: "Absensi Karyawan", inputType: "password", inputmode: "numeric", placeholder: "PIN 4-12 angka", okText: "Verifikasi", required: true }); if (!pin) return;
       try {
         const g = await readGps();
         const res = await api("/api/employees/absen", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.absen, pin_code: pin, lat: g.lat, lng: g.lng }) });
@@ -933,8 +1038,10 @@ async function loadOpsTab() {
       } catch (e) { toast(e.message, "err", 6000); }
     });
     body.querySelectorAll("[data-kasbon]").forEach(b => b.onclick = async () => {
-      const amt = +prompt("Nominal kasbon (Rp):", "200000"); if (!amt) return;
-      await api("/api/employees/kasbon", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.kasbon, jumlah: amt }) }); toast("Kasbon dicatat", "ok");
+      const raw = await uiPrompt("Nominal kasbon (Rp):", "200000", { title: "Catat Kasbon", inputType: "number", min: 1000, step: 1000, inputmode: "numeric", okText: "Simpan Kasbon", required: true });
+      const amt = Math.floor(+raw || 0); if (!raw || amt < 1) return;
+      try { await api("/api/employees/kasbon", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.kasbon, jumlah: amt }) }); toast("Kasbon dicatat", "ok"); }
+      catch (e) { toast(e.message, "err"); }
     });
     body.querySelectorAll("[data-gaji]").forEach(b => b.onclick = async () => {
       const per = new Date().toISOString().slice(0, 7);
@@ -1202,7 +1309,7 @@ window.loadSetup = async function () {
     $("#st-qpreview").onclick = () => { openQrisModal(0, $("#st-qm").value.trim() || "PREMIUM GAMING - GAME"); };
     $("#st-bkp").onclick = () => { window.open(apiBase() + "/api/backup/download", "_blank"); };
     $("#st-pin").onclick = async () => {
-      const pin = prompt("Masukkan PIN baru (4-12 angka):"); if (!pin) return;
+      const pin = await uiPrompt("Masukkan PIN baru (4-12 angka):", "", { title: "Atur PIN Staf", inputType: "password", inputmode: "numeric", minLength: 4, okText: "Simpan PIN", required: true }); if (!pin) return;
       try { await api("/api/auth/pin", { method: "POST", body: JSON.stringify({ pin }) }); toast("PIN staf disimpan", "ok"); }
       catch (e) { toast(e.message, "err"); }
     };
@@ -1731,7 +1838,7 @@ function renderMemberBody() {
       </tbody></table>`;
     box.querySelectorAll("[data-mqpay]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.mqpay, `Order ${b.dataset.mqc}`));
     box.querySelectorAll("[data-mcan]").forEach(b => b.onclick = async () => {
-      if (!confirm("Batalkan pesanan pending ini?")) return;
+      if (!(await uiConfirm("Batalkan pesanan pending ini?", { title: "Batalkan Pesanan", danger: true, okText: "Ya, Batalkan" }))) return;
       try { await api(`/api/member/orders/${b.dataset.mcan}/cancel`, { method: "POST" }); toast("Pesanan dibatalkan", "ok"); loadMemberData(false); }
       catch (e) { toast(e.message, "err"); }
     });
@@ -2026,9 +2133,9 @@ window.loadOwnerTab = async function () {
       toast("Status staf diperbarui", "ok"); window.loadOwnerTab();
     });
     body.querySelectorAll("[data-spw]").forEach(b => b.onclick = async () => {
-      const pw = prompt("Password baru (min. 6 karakter):"); if (!pw || pw.length < 6) return;
-      await api(`/api/platform/staff/${b.dataset.spw}`, { method: "PATCH", body: JSON.stringify({ new_password: pw }) });
-      toast("Password berhasil direset", "ok");
+      const pw = await uiPrompt("Password baru (minimal 6 karakter):", "", { title: "Reset Password Staf", inputType: "password", minLength: 6, okText: "Reset Password", required: true }); if (!pw || pw.length < 6) return;
+      try { await api(`/api/platform/staff/${b.dataset.spw}`, { method: "PATCH", body: JSON.stringify({ new_password: pw }) }); toast("Password berhasil direset", "ok"); }
+      catch (e) { toast(e.message, "err"); }
     });
   } else if (OWN_SUB === "branches") {
     const r = await api("/api/platform/branches");
@@ -2061,9 +2168,9 @@ window.loadOwnerTab = async function () {
       window.loadOwnerTab();
     });
     body.querySelectorAll("[data-bdel]").forEach(b => b.onclick = async () => {
-      if (!confirm("Hapus cabang ini?")) return;
-      await api(`/api/platform/branches/${b.dataset.bdel}`, { method: "DELETE" });
-      window.loadOwnerTab();
+      if (!(await uiConfirm("Hapus cabang ini?", { title: "Hapus Cabang", danger: true, okText: "Hapus" }))) return;
+      try { await api(`/api/platform/branches/${b.dataset.bdel}`, { method: "DELETE" }); window.loadOwnerTab(); }
+      catch (e) { toast(e.message, "err"); }
     });
   } else if (OWN_SUB === "brand") {
     const b = await api("/api/platform/branding");
@@ -2200,15 +2307,15 @@ window.loadDevTab = async function () {
     toast(act ? "Akses owner DIBUKA" : "Akses owner DITUTUP (beserta kasirnya)", "ok"); window.loadDevTab();
   });
   el.querySelectorAll("[data-dbrand]").forEach(b => b.onclick = async () => {
-    const bn = prompt("Custom nama brand owner:", b.dataset.dbn || "");
+    const bn = await uiPrompt("Custom nama brand owner:", b.dataset.dbn || "", { title: "Ubah Nama Brand", placeholder: "mis. Premium Gaming", okText: "Simpan" });
     if (bn === null) return;
-    await api(`/api/developer/owners/${b.dataset.dbrand}`, { method: "PATCH", body: JSON.stringify({ brand_name: bn.trim() }) });
-    toast("Brand owner diperbarui", "ok"); window.loadDevTab();
+    try { await api(`/api/developer/owners/${b.dataset.dbrand}`, { method: "PATCH", body: JSON.stringify({ brand_name: bn.trim() }) }); toast("Brand owner diperbarui", "ok"); window.loadDevTab(); }
+    catch (e) { toast(e.message, "err"); }
   });
   el.querySelectorAll("[data-dpw]").forEach(b => b.onclick = async () => {
-    const pw = prompt("Password baru owner (min. 6 kar):"); if (!pw || pw.length < 6) return;
-    await api(`/api/developer/owners/${b.dataset.dpw}`, { method: "PATCH", body: JSON.stringify({ new_password: pw }) });
-    toast("Password owner direset", "ok");
+    const pw = await uiPrompt("Password baru owner (minimal 6 karakter):", "", { title: "Reset Password Owner", inputType: "password", minLength: 6, okText: "Reset Password", required: true }); if (!pw || pw.length < 6) return;
+    try { await api(`/api/developer/owners/${b.dataset.dpw}`, { method: "PATCH", body: JSON.stringify({ new_password: pw }) }); toast("Password owner direset", "ok"); }
+    catch (e) { toast(e.message, "err"); }
   });
 };
 

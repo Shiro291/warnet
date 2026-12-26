@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Premium Gaming - Login TV</title>
 <link rel="icon" type="image/png" href="/static/favicon.png">
+<script src="/static/ui_modal.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -241,7 +242,7 @@ function renderActive(res) {
   startTimer(res.remaining_seconds);
   $("#go-order").onclick = () => { location.href = "/member"; };
   $("#btn-stop").onclick = async () => {
-    if (!confirm("Akhiri sesi di TV ini? Sisa menit akan otomatis dikembalikan ke akun member Anda.")) return;
+    if (!(await uiConfirm("Akhiri sesi di TV ini? Sisa menit akan otomatis dikembalikan ke akun member Anda.", { title: "Berhenti & Simpan Sisa Waktu", danger: true, okText: "Ya, Akhiri Sesi" }))) return;
     $("#btn-stop").disabled = true;
     try {
       const out = await api(`/api/tv/${encodeURIComponent(tvToken)}/checkout`, { method: "POST" });
@@ -253,7 +254,7 @@ function renderActive(res) {
         <a href="/member" style="text-decoration:none"><button class="btn primary" type="button">Buka Portal Member</button></a>
       </div>`;
     } catch (ex) {
-      alert(ex.message);
+      await uiAlert(ex.message, { title: "Gagal Mengakhiri Sesi", tone: "danger" });
       $("#btn-stop").disabled = false;
     }
   };
