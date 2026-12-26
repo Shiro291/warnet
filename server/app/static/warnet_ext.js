@@ -268,6 +268,7 @@ window.openPc = async function (id) {
       <button id="x-bonus">+ Bonus Menit</button>
       ${!s.is_open_billing ? `<button id="x-reduce">− Kurangi Menit</button><button id="x-save">Simpan Sisa Waktu</button>` : ""}
       <button id="x-move">⇄ Pindah Unit</button>
+      <button id="x-print">Cetak Struk</button>
       <button id="x-qris" class="qris-btn">QRIS Tambah Waktu</button>
     </div>`;
     dsession.appendChild(ext);
@@ -364,10 +365,10 @@ window.openPc = async function (id) {
     if (saveBtn) saveBtn.onclick = async () => {
       try {
         const mems = (await api("/api/members")).members || [];
-        if (!mems.length) return toast("Belum ada member terdaftar", "err");
+        if (!mems.length) return toast("Belum ada member terdaftar. Fitur Simpan Sisa Waktu wajib punya akun member (daftarkan dulu di tab Member).", "err", 7000);
         const form = await uiFormModal({
           title: `Simpan Sisa Waktu - ${p.name}`,
-          message: "Pilih akun member untuk menyimpan sisa menit sesi ini. Unit akan langsung dikunci setelah disimpan.",
+          message: "Khusus akun member: sisa menit akan dipindahkan ke akun member yang dipilih, lalu unit langsung dikunci.\nJika pelanggan belum jadi member, daftarkan dulu di tab Member.",
           okText: "Simpan Waktu",
           fields: [{
             name: "member_id",
@@ -388,6 +389,11 @@ window.openPc = async function (id) {
     };
     $("#x-move").onclick = async () => {
       openMoveUnitModal(p);
+    };
+    const prtBtn = $("#x-print");
+    if (prtBtn) prtBtn.onclick = () => {
+      if (window.ThermalReceipt) window.ThermalReceipt.openBySession(p.id);
+      else toast("Modul cetak struk belum dimuat.", "err");
     };
   } else {
     const ext = document.createElement("div");

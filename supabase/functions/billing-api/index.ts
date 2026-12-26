@@ -1,7 +1,7 @@
-// Supabase Edge Function: billing-api (v1.4.0)
+// Supabase Edge Function: billing-api (v1.5.0)
 // Unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
-// session controls (end/pause/resume/bonus/save-time), idempotency lock, multi-PS auto-promo engine,
-// unit flags, shift owner lock, rename enforcement, and itemized multi-line expenses CRUD.
+// session controls (end/pause/resume/bonus/save-time), idempotency lock, thermal receipt endpoints,
+// multi-PS auto-promo engine, unit flags, shift owner lock, rename enforcement, and itemized expenses CRUD.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -333,7 +333,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.4.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.0" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -891,6 +891,204 @@ Deno.serve(async (req: Request) => {
       if (!upd) return err(404, "not_found", "Pengeluaran aktif tidak ditemukan.");
       await recordAudit(String(u.username), "expense_cancel", `Expense #${upd.id}`, `Rp${Number(upd.jumlah || 0).toLocaleString("id-ID")} - ${alasan}`, 5);
       return json({ expense: decorateExpense(upd) });
+    }
+
+    // Thermal Receipt Settings & Structured Receipt Endpoints
+    if (path === "/api/receipt/settings" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const saved = await getSet("thermal_receipt_cfg", null);
+      return json({ settings: saved && typeof saved === "object" ? saved : null });
+    }
+    if (path === "/api/receipt/settings" && method === "POST") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      const clean = {
+        paper_mm: Math.max(48, Math.min(120, Math.round(Number(b.paper_mm) || 58))),
+        font_size: ["sm", "md", "lg"].includes(String(b.font_size)) ? String(b.font_size) : "md",
+        show_logo: b.show_logo !== false,
+        thanks_line: String(b.thanks_line ?? "Terima kasih atas kunjungan Anda!").slice(0, 140),
+        sub_thanks: String(b.sub_thanks ?? "Play More, Feel Premium!").slice(0, 100),
+        instagram: String(b.instagram ?? "").trim().slice(0, 80),
+        tiktok: String(b.tiktok ?? "").trim().slice(0, 80),
+        whatsapp: String(b.whatsapp ?? "").trim().slice(0, 40),
+        address_override: String(b.address_override ?? "").trim().slice(0, 160),
+        footer_note: String(b.footer_note ?? "").trim().slice(0, 160),
+      };
+      await db.from("app_settings").upsert({ key: "thermal_receipt_cfg", value_json: JSON.stringify(clean) }, { onConflict: "key" });
+      await recordAudit(String(u.username), "receipt_settings_update", "Struk Thermal", `${clean.paper_mm}mm / ${clean.font_size}`, 0);
+      return json({ settings: clean });
+    }
+
+    const fmtDurLabel = (mins: number) => {
+      const m = Math.round(Math.abs(mins));
+      const h = Math.floor(m / 60), rem = m % 60;
+      const sign = mins < 0 ? "-" : "";
+      if (h > 0 && rem > 0) return `${sign}${h} jam ${rem} mnt`;
+      if (h > 0) return `${sign}${h} jam`;
+      return `${sign}${rem} mnt`;
+    };
+    const buildTxReceiptItems = (txList: Array<Record<string, unknown>>, pricingMap: Map<string, { price_per_hour: number; normal_price_per_hour: number }>) => {
+      const items: Array<Record<string, unknown>> = [];
+      let totalMin = 0, totalAmt = 0, normalTotal = 0, totalDisc = 0, promoVal = 0;
+      for (const tx of txList) {
+        if (tx.is_void) continue;
+        const kind = String(tx.kind || "sale").toLowerCase();
+        const dur = Number(tx.duration_minutes || 0);
+        const amt = Number(tx.amount_paid || 0);
+        const disc = Number(tx.discount_amount || 0);
+        const tierKey = String(tx.tier || "").toUpperCase();
+        const pr = pricingMap.get(tierKey);
+        const pph = Number(tx.price_per_hour || pr?.price_per_hour || 0);
+        const normalPph = Math.max(pph, Number(pr?.normal_price_per_hour || pph));
+        const isFree = String(tx.pay_method || "").toLowerCase() === "free";
+        totalMin += dur;
+        totalAmt += amt;
+        totalDisc += disc;
+        if (kind === "bonus") {
+          const val = normalPph > 0 ? Math.round(((normalPph * Math.max(0, dur)) / 60) / 100) * 100 : 0;
+          promoVal += val;
+          items.push({
+            kind: "bonus", nama: tx.note ? String(tx.note) : `Bonus Waktu (${tx.tier || "PS"})`,
+            qty_label: `${fmtDurLabel(dur)} GRATIS`, unit_price: 0, subtotal: 0, savings: val, is_promo: true,
+          });
+        } else if (kind === "refund") {
+          normalTotal += amt;
+          items.push({
+            kind: "refund", nama: `Kurangi Waktu (${tx.pc_name || "-"} / ${tx.tier || "PS"})`,
+            qty_label: `${fmtDurLabel(Math.abs(dur))}`, unit_price: pph > 0 ? -pph : 0,
+            detail_line: `${fmtDurLabel(dur)}${pph > 0 ? ` x ${pph.toLocaleString("id-ID")}/jam` : ""}`,
+            subtotal: amt, normal_subtotal: amt, savings: 0,
+          });
+        } else {
+          const normalSub = isFree ? 0 : Math.round(((normalPph * Math.max(0, dur)) / 60) / 100) * 100;
+          const actualSub = amt;
+          const lineSave = Math.max(0, normalSub - actualSub);
+          normalTotal += Math.max(normalSub, actualSub + disc);
+          const lblKind = kind === "add_time" ? "Tambah Waktu" : kind === "saved_minutes" ? "Sisa Member" : "Sewa";
+          items.push({
+            kind, nama: `${lblKind} ${tx.pc_name || ""} (${tx.tier || "PS"})`.trim(),
+            qty_label: fmtDurLabel(dur), unit_price: isFree ? 0 : pph,
+            normal_unit_price: isFree ? 0 : normalPph, unit_suffix: "/jam",
+            detail_line: isFree ? `${fmtDurLabel(dur)} x Rp 0 (FREE)` : `${fmtDurLabel(dur)} x Rp ${pph.toLocaleString("id-ID")}/jam`,
+            subtotal: actualSub, normal_subtotal: normalSub, savings: lineSave,
+          });
+        }
+      }
+      const totalSavings = Math.max(0, normalTotal - totalAmt) + promoVal;
+      return { items, totalMin, totalAmt, normalTotal: normalTotal + promoVal, totalDisc, promoVal, totalSavings };
+    };
+
+    const recSesM = path.match(/^\/api\/receipt\/session\/(\d+)$/);
+    if (recSesM && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const pcId = Number(recSesM[1]);
+      const [{ data: pc }, { data: tiers }, br, savedCfg] = await Promise.all([
+        db.from("pcs").select("*").eq("id", pcId).maybeSingle(),
+        db.from("pricing").select("tier_name,price_per_hour,normal_price_per_hour"),
+        getBrand(), getSet("thermal_receipt_cfg", null),
+      ]);
+      if (!pc) return err(404, "pc_not_found", "Unit tidak ditemukan.");
+      const pMap = new Map<string, { price_per_hour: number; normal_price_per_hour: number }>();
+      for (const t of tiers || []) pMap.set(String(t.tier_name).toUpperCase(), { price_per_hour: Number(t.price_per_hour || 0), normal_price_per_hour: Number(t.normal_price_per_hour || t.price_per_hour || 0) });
+      const { data: actSess } = await db.from("sessions").select("*").eq("pc_id", pcId).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+      let txRows: Array<Record<string, unknown>> = [];
+      if (actSess) {
+        const { data: txs } = await db.from("transactions").select("*").or(`session_id.eq.${actSess.id},and(pc_id.eq.${pcId},sold_at.gte.${actSess.started_at})`).eq("is_void", false).order("sold_at", { ascending: true });
+        txRows = txs || [];
+      } else {
+        const { data: txs } = await db.from("transactions").select("*").eq("pc_id", pcId).eq("is_void", false).order("sold_at", { ascending: false }).limit(1);
+        txRows = txs || [];
+      }
+      const calc = buildTxReceiptItems(txRows, pMap);
+      const lastTx = txRows[txRows.length - 1] || null;
+      const firstTx = txRows[0] || null;
+      const paySet = new Set(txRows.filter((x) => String(x.pay_method || "").toLowerCase() !== "free").map((x) => String(x.pay_method || "tunai").toUpperCase()));
+      const payMethod = paySet.size ? Array.from(paySet).join(" + ") : "FREE";
+      return json({
+        ...br, type: "session",
+        invoice_no: actSess ? `SES-${actSess.id}` : (lastTx ? `TX-${lastTx.id}` : `PC-${pc.id}`),
+        sold_at: firstTx?.sold_at || actSess?.started_at || nowIso(), printed_at: nowIso(),
+        printed_by: u.full_name || u.username, printed_by_username: u.username,
+        tx_cashier: String(lastTx?.cashier || actSess?.cashier || u.username),
+        unit_name: pc.name, pay_method: payMethod,
+        is_void: false, items: calc.items,
+        total_qty_label: fmtDurLabel(calc.totalMin), total_minutes: calc.totalMin,
+        normal_total: calc.normalTotal, discount_amount: calc.totalDisc,
+        promo_savings: calc.promoVal, total_savings: calc.totalSavings, total: calc.totalAmt,
+        note: firstTx?.note ? String(firstTx.note) : "",
+        settings: savedCfg && typeof savedCfg === "object" ? savedCfg : null,
+      });
+    }
+
+    const recTxM = path.match(/^\/api\/receipt\/tx\/(\d+)$/);
+    if (recTxM && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const txId = Number(recTxM[1]);
+      const [{ data: tx }, { data: tiers }, br, savedCfg] = await Promise.all([
+        db.from("transactions").select("*").eq("id", txId).maybeSingle(),
+        db.from("pricing").select("tier_name,price_per_hour,normal_price_per_hour"),
+        getBrand(), getSet("thermal_receipt_cfg", null),
+      ]);
+      if (!tx) return err(404, "not_found", "Transaksi tidak ditemukan.");
+      const pMap = new Map<string, { price_per_hour: number; normal_price_per_hour: number }>();
+      for (const t of tiers || []) pMap.set(String(t.tier_name).toUpperCase(), { price_per_hour: Number(t.price_per_hour || 0), normal_price_per_hour: Number(t.normal_price_per_hour || t.price_per_hour || 0) });
+      const rows: Array<Record<string, unknown>> = [tx];
+      if (tx.kind !== "bonus" && tx.session_id) {
+        const txMs = new Date(String(tx.sold_at)).getTime();
+        const winStart = new Date(txMs - 5000).toISOString(), winEnd = new Date(txMs + 5000).toISOString();
+        const { data: bonusRows } = await db.from("transactions").select("*").eq("session_id", tx.session_id).eq("kind", "bonus").eq("is_void", false).gte("sold_at", winStart).lte("sold_at", winEnd);
+        for (const bRow of bonusRows || []) rows.push(bRow);
+      }
+      const calc = buildTxReceiptItems(rows, pMap);
+      return json({
+        ...br, type: "tx", invoice_no: `TX-${tx.id}`,
+        sold_at: tx.sold_at, printed_at: nowIso(),
+        printed_by: u.full_name || u.username, printed_by_username: u.username,
+        tx_cashier: String(tx.cashier || "-"),
+        unit_name: tx.pc_name || "-", pay_method: String(tx.pay_method || "tunai").toUpperCase(),
+        is_void: Boolean(tx.is_void), items: calc.items,
+        total_qty_label: fmtDurLabel(calc.totalMin), total_minutes: calc.totalMin,
+        normal_total: calc.normalTotal, discount_amount: calc.totalDisc,
+        promo_savings: calc.promoVal, total_savings: calc.totalSavings, total: calc.totalAmt,
+        note: tx.note ? String(tx.note) : "",
+        settings: savedCfg && typeof savedCfg === "object" ? savedCfg : null,
+      });
+    }
+
+    const recPosM = path.match(/^\/api\/receipt\/pos\/(\d+)$/);
+    if (recPosM && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const saleId = Number(recPosM[1]);
+      const [{ data: sale }, br, savedCfg] = await Promise.all([
+        db.from("pos_sales").select("*, pos_sale_items(*)").eq("id", saleId).maybeSingle(),
+        getBrand(), getSet("thermal_receipt_cfg", null),
+      ]);
+      if (!sale) return err(404, "not_found", "Struk F&B tidak ditemukan.");
+      const rawItems = Array.isArray(sale.pos_sale_items) ? sale.pos_sale_items : [];
+      let totalQty = 0;
+      const items = rawItems.map((it: Record<string, unknown>) => {
+        const q = Number(it.qty || 1); totalQty += q;
+        const h = Number(it.harga || 0), sub = Number(it.subtotal || 0);
+        const isFree = String(sale.pay_method || "").toLowerCase() === "free" || (sub === 0 && h === 0);
+        return {
+          kind: isFree ? "bonus" : "fnb", nama: String(it.nama || "Item"),
+          qty_label: `${q}x`, unit_price: h, detail_line: isFree ? `${q}x BONUS GRATIS` : `${q} x Rp ${h.toLocaleString("id-ID")}`,
+          subtotal: sub, normal_subtotal: sub, savings: 0, is_promo: isFree,
+        };
+      });
+      return json({
+        ...br, type: "fnb", invoice_no: `FNB-${sale.id}`,
+        sold_at: sale.sold_at, printed_at: nowIso(),
+        printed_by: u.full_name || u.username, printed_by_username: u.username,
+        tx_cashier: String(sale.cashier || "-"),
+        unit_name: sale.seat || "Kasir F&B", pay_method: String(sale.pay_method || "tunai").toUpperCase(),
+        is_void: false, items,
+        total_qty_label: `${totalQty} item`, total_minutes: 0,
+        normal_total: Number(sale.total || 0), discount_amount: 0,
+        promo_savings: 0, total_savings: 0, total: Number(sale.total || 0),
+        note: sale.note ? String(sale.note) : "",
+        settings: savedCfg && typeof savedCfg === "object" ? savedCfg : null,
+      });
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di billing-api.`);

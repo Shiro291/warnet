@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Struk Digital - Premium Gaming</title>
 <link rel="icon" type="image/png" href="/static/favicon.png">
+<script src="/static/thermal_receipt.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -143,10 +144,12 @@ function downloadFile(inv) {
         ${inv.qris_nmid ? `<div style="text-align:center;font-size:11px;color:var(--subtle);margin-top:12px">Merchant QRIS: ${esc(inv.qris_merchant_name || cafe)} · NMID ${esc(inv.qris_nmid)}</div>` : ""}
         <div style="text-align:center;font-size:12px;color:var(--muted);margin-top:14px">Terima kasih sudah bermain di <b>${esc(cafe)}</b>!</div>
       </div>
-      <div class="actions no-print">
-        <button type="button" class="primary" id="btn-pdf">Cetak / Simpan PDF</button>
-        <button type="button" id="btn-dl">Unduh Struk (.html)</button>
+      <div class="actions no-print" style="grid-template-columns:1fr 1fr 1fr">
+        <button type="button" class="primary" id="btn-thermal">Thermal 58/80</button>
+        <button type="button" id="btn-pdf">PDF / Cetak</button>
+        <button type="button" id="btn-dl">Unduh .html</button>
       </div>`;
+    $("#btn-thermal").onclick = () => { if (window.ThermalReceipt) window.ThermalReceipt.openFromInvoice(inv); else window.print(); };
     $("#btn-pdf").onclick = () => window.print();
     $("#btn-dl").onclick = () => downloadFile(inv);
     if (new URLSearchParams(location.search).get("download") === "1") {

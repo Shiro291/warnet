@@ -33,7 +33,7 @@ for (const page of ["tv.html", "play.html", "invoice.html"]) {
   }
   await writeFile(new URL(`../dist/${page}`, import.meta.url), pgHtml);
 }
-for (const asset of ["ui_modal.js", "warnet_ext.js", "help_tour.js", "shift_pdf.js", "jsqr.min.js", "logo.png", "logo.jpg", "favicon.png", "qris.jpg", "tv-bg.jpg"]) {
+for (const asset of ["ui_modal.js", "thermal_receipt.js", "warnet_ext.js", "help_tour.js", "shift_pdf.js", "jsqr.min.js", "logo.png", "logo.jpg", "favicon.png", "qris.jpg", "tv-bg.jpg"]) {
   await copyFile(
     new URL(`../server/app/static/${asset}`, import.meta.url),
     new URL(`../dist/static/${asset}`, import.meta.url),
