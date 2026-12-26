@@ -1,0 +1,629 @@
+// Supabase Edge Function: billing-api (v1.0.0)
+// Unified WIB billing, free payment isolation, active-tier extend, auto-promo engine,
+// shift close report + kasir1/kasir2 rename enforcement, and attendance clock-out report.
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const CORS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
+};
+const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
+const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
+const PUB_DEFAULT = "https://premiumgaming.vercel.app";
+const enc = new TextEncoder();
+
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
+const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
+const toHex = (b: Uint8Array) => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
+const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
+const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return toHex(b); };
+const nowIso = () => new Date().toISOString();
+const computePrice = (pph: number, m: number) => (m <= 0 || pph <= 0 ? 0 : Math.round(((pph * m) / 60) / 100) * 100);
+const parsePosInt = (v: unknown, min: number, max: number): number | null => {
+  const n = Number(v); return Number.isFinite(n) && Number.isInteger(n) && n >= min && n <= max ? n : null;
+};
+const isGenericKasir = (u?: unknown) => /^kasir[\s_-]?[12]$/i.test(String(u || "").trim());
+const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
+const getPath = (u: URL) => {
+  let p = u.pathname;
+  const idx = p.indexOf("/api/");
+  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/billing-api/, "").replace(/^\/billing-api/, "") || "/";
+  return p.length > 1 ? p.replace(/\/+$/, "") : p;
+};
+const normWa = (raw?: string | null) => {
+  if (!raw) return null;
+  let d = raw.replace(/\D+/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.startsWith("08")) d = "62" + d.slice(1);
+  else if (d.startsWith("8") && d.length >= 9) d = "62" + d;
+  return d.startsWith("628") && d.length >= 10 && d.length <= 15 ? d : null;
+};
+const detectConsole = (name: string, deviceType = "ps"): string => {
+  const s = `${name}`.toLowerCase();
+  if (s.includes("ps5") || s.includes("ps 5")) return "ps5";
+  if (s.includes("ps4") || s.includes("ps 4")) return "ps4";
+  if (s.includes("ps3") || s.includes("ps 3")) return "ps3";
+  if (deviceType === "pc") return "pc";
+  return s.includes("vip") ? "ps5" : "ps4";
+};
+const invoiceUrl = (pubUrl: string, tok: string) => `${pubUrl.replace(/\/+$/, "")}/invoice/${tok}`;
+const getSet = async (k: string, fb: unknown = null) => {
+  const { data } = await db.from("app_settings").select("value_json").eq("key", k).maybeSingle();
+  if (!data?.value_json) return fb;
+  try { return JSON.parse(data.value_json); } catch { return fb; }
+};
+
+let cachedSec: string | null = null;
+async function jwtSecret(): Promise<string | null> {
+  const e = Deno.env.get("PORTAL_JWT_SECRET"); if (e) return e;
+  if (cachedSec) return cachedSec;
+  const { data } = await db.from("app_settings").select("value_json").eq("key", "portal_jwt_secret").maybeSingle();
+  if (data?.value_json) { try { cachedSec = JSON.parse(data.value_json); return cachedSec; } catch { /* noop */ } }
+  return null;
+}
+async function verifyJwt(tok: string): Promise<Record<string, unknown> | null> {
+  try {
+    const p = tok.split("."); if (p.length !== 3) return null;
+    const sec = await jwtSecret(); if (!sec) return null;
+    const k = await crypto.subtle.importKey("raw", enc.encode(sec), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("HMAC", k, b64uDec(p[2]), enc.encode(`${p[0]}.${p[1]}`)))) return null;
+    const pl = JSON.parse(new TextDecoder().decode(b64uDec(p[1])));
+    return pl.exp && pl.exp >= Math.floor(Date.now() / 1000) ? pl : null;
+  } catch { return null; }
+}
+async function reqRole(req: Request, role: "staff" | "owner") {
+  const a = req.headers.get("authorization") || "";
+  if (!a.toLowerCase().startsWith("bearer ")) return err(401, "unauthorized", "Sesi berakhir - silakan masuk kembali.");
+  const pl = await verifyJwt(a.slice(7).trim()); if (!pl?.sub) return err(401, "unauthorized", "Sesi berakhir - silakan masuk kembali.");
+  const { data: u } = await db.from("users").select("*").eq("id", Number(pl.sub)).maybeSingle();
+  if (!u || !u.is_active) return err(401, "unauthorized", "Akun tidak aktif.");
+  if (u.owner_id) {
+    const { data: o } = await db.from("users").select("is_active").eq("id", u.owner_id).maybeSingle();
+    if (o && !o.is_active) return err(403, "owner_locked", "Akses pemilik rental ini sedang ditutup.");
+  }
+  const r = String(u.role);
+  if (role === "staff" && !STAFF_ROLES.has(r)) return err(403, "forbidden", "Akses ditolak untuk akun member.");
+  if (role === "owner" && !OWNER_ROLES.has(r)) return err(403, "forbidden", "Khusus pemilik (owner) / admin.");
+  return u;
+}
+async function recordAudit(actor: string, action: string, target?: string | null, detail?: string | null, riskPoints = 0) {
+  try { await db.from("audit_logs").insert({ actor, action, target: target ?? null, detail: detail ?? null, risk_points: riskPoints }); } catch { /* noop */ }
+}
+async function sendFonnte(target: string, message: string) {
+  const wa = normWa(target); if (!wa) return;
+  const en = Boolean(await getSet("fonnte_enabled", false)), tok = String((await getSet("fonnte_token", "")) || "").trim();
+  if (!en || !tok) return;
+  try {
+    await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message, countryCode: "62" }) });
+  } catch { /* noop */ }
+}
+async function getBrand() {
+  const { data: b } = await db.from("app_branding").select("*").eq("id", 1).maybeSingle();
+  return {
+    cafe_name: b?.cafe_name || "Premium Gaming", tagline: b?.tagline || "PS Rental",
+    cafe_address: b?.cafe_address || "", cafe_phone: b?.cafe_phone || "",
+    logo_url: b?.logo_url || "/static/logo.png", qris_merchant_name: b?.qris_merchant_name || "PREMIUM GAMING - GAME",
+    qris_nmid: b?.qris_nmid || "ID1026670759228", running_text: b?.running_text || "", public_url: b?.public_url || PUB_DEFAULT,
+  };
+}
+const pcDict = (p: Record<string, unknown>) => {
+  const now = Date.now(), exp = p.session_expires_at ? new Date(String(p.session_expires_at)).getTime() : 0;
+  const active = p.status === "in_use" && (Boolean(p.is_open_billing) || exp > now);
+  const rem = active && !p.is_open_billing ? Math.max(0, Math.floor((exp - now) / 1000)) : 0;
+  const cln = p.cleaning_until ? new Date(String(p.cleaning_until)).getTime() : 0;
+  const cModel = String(p.console_model || detectConsole(String(p.name || ""), String(p.device_type || "ps")));
+  return {
+    id: p.id, identity: p.identity, name: p.name, device_type: p.device_type,
+    console_model: cModel, console_detect_mode: String(p.console_detect_mode || "auto"),
+    branch_id: p.branch_id, kategori: p.kategori, default_tier_id: p.default_tier_id,
+    status: active ? "in_use" : "available", online: true, is_cleaning: cln > now,
+    remaining_seconds: rem, is_hidden: p.is_hidden, tv_token: p.tv_token, plug_url: p.plug_url,
+    session: active ? {
+      id: p.id, pc_id: p.id, tier: p.active_tier || cModel.toUpperCase(), tier_id: p.default_tier_id,
+      started_at: p.session_started_at, expires_at: p.session_expires_at, remaining_seconds: rem,
+      total_minutes: p.session_minutes || 0, minutes_purchased: p.session_minutes || 0, minutes_added: 0,
+      total_paid: p.session_total_paid || 0, cashier: p.session_cashier,
+      member_id: p.session_member_id || null, member_name: p.session_member_name || null,
+      is_open_billing: Boolean(p.is_open_billing), is_paused: Boolean(p.is_paused),
+    } : null,
+  };
+};
+
+function wibDayBounds(dateStr?: string | null) {
+  const clean = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim()) ? dateStr.trim() : null;
+  const ymd = clean || new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+  return { ymd, startIso: new Date(`${ymd}T00:00:00+07:00`).toISOString(), endIso: new Date(`${ymd}T23:59:59.999+07:00`).toISOString() };
+}
+function voucherStatus(v: Record<string, unknown>, nowMs = Date.now()): string {
+  if (!v.is_active) return "inactive";
+  if (v.starts_at && new Date(String(v.starts_at)).getTime() > nowMs) return "upcoming";
+  if (v.expires_at && new Date(String(v.expires_at)).getTime() <= nowMs) return "expired";
+  if (v.kuota != null && Number(v.terpakai || 0) >= Number(v.kuota)) return "exhausted";
+  return "active";
+}
+async function evalAutoPromos(paidMins: number, tierName?: string | null, consoleModel?: string | null) {
+  const empty = { bonus_minutes: 0, bonus_items: [] as Array<Record<string, unknown>>, discount_auto: 0, matched_promos: [] as Array<Record<string, unknown>> };
+  if (paidMins <= 0) return empty;
+  const nowMs = Date.now();
+  const { data: rows } = await db.from("vouchers").select("*").eq("is_active", true).eq("auto_apply", true).order("id", { ascending: true });
+  const active = (rows || []).filter((v: Record<string, unknown>) => voucherStatus(v, nowMs) === "active" && Number(v.min_minutes || 0) > 0 && paidMins >= Number(v.min_minutes));
+  if (!active.length) return empty;
+  const prodIds = active.map((v: Record<string, unknown>) => v.bonus_product_id).filter(Boolean).map(Number);
+  const prodMap = new Map<number, Record<string, unknown>>();
+  if (prodIds.length) {
+    const { data: prods } = await db.from("products").select("id,nama,harga,stok,is_active").in("id", prodIds);
+    for (const p of prods || []) prodMap.set(Number(p.id), p);
+  }
+  const tn = String(tierName || "").toLowerCase(), cm = String(consoleModel || "").toLowerCase();
+  let bonusMinutes = 0, discountAuto = 0;
+  const bonusItems: Array<Record<string, unknown>> = [];
+  const matched: Array<Record<string, unknown>> = [];
+  for (const v of active) {
+    const df = String(v.device_filter || "all").toLowerCase();
+    if (df !== "all" && !tn.includes(df) && !cm.includes(df)) continue;
+    const minM = Number(v.min_minutes || 0);
+    const reps = v.kelipatan ? Math.max(1, Math.floor(paidMins / minM)) : 1;
+    const jenis = String(v.jenis || "bonus_menit").toLowerCase();
+    let addedMin = 0, addedItem: Record<string, unknown> | null = null, addedDisc = 0;
+    const bmEach = Number(v.bonus_minutes || (jenis === "bonus_menit" || jenis === "gratis_menit" ? v.nilai : 0) || 0);
+    if (bmEach > 0) { addedMin = bmEach * reps; bonusMinutes += addedMin; }
+    if (v.bonus_product_id) {
+      const pr = prodMap.get(Number(v.bonus_product_id));
+      const qtyTot = Math.max(1, Number(v.bonus_product_qty || 1)) * reps;
+      if (pr && pr.is_active && (pr.stok === null || Number(pr.stok) >= qtyTot)) {
+        addedItem = { voucher_id: v.id, kode: v.kode, nama: v.nama, product_id: pr.id, product_nama: pr.nama, qty: qtyTot, harga: pr.harga };
+        bonusItems.push(addedItem);
+      }
+    }
+    if (jenis === "nominal" && Number(v.nilai || 0) > 0) { addedDisc = Number(v.nilai) * reps; discountAuto += addedDisc; }
+    if (addedMin > 0 || addedItem || addedDisc > 0) {
+      matched.push({ id: v.id, kode: v.kode, nama: v.nama, jenis, reps, bonus_minutes: addedMin, bonus_item: addedItem ? `${addedItem.qty}x ${addedItem.product_nama}` : null, discount_auto: addedDisc, terpakai: Number(v.terpakai || 0), expires_at: v.expires_at });
+    }
+  }
+  return { bonus_minutes: bonusMinutes, bonus_items: bonusItems, discount_auto: discountAuto, matched_promos: matched };
+}
+async function applyAutoPromos(pc: Record<string, unknown>, sessId: number | null, tierName: string, expIso: string, shiftId: number | null, cashier: string, memberId: number | null, promo: { bonus_minutes: number; bonus_items: Array<Record<string, unknown>>; matched_promos: Array<Record<string, unknown>> }) {
+  if (promo.bonus_minutes > 0) {
+    const lbl = promo.matched_promos.filter((m) => Number(m.bonus_minutes) > 0).map((m) => `${m.kode} (${m.nama})`).join(", ");
+    await db.from("transactions").insert({
+      pc_id: pc.id, pc_name: pc.name, session_id: sessId, kind: "bonus", tier: tierName || "PS",
+      price_per_hour: 0, start_time: nowIso(), end_time: expIso, duration_minutes: promo.bonus_minutes,
+      amount_paid: 0, discount_amount: 0, pay_method: "free", shift_id: shiftId, cashier,
+      note: `Promo: ${lbl}`.slice(0, 250), member_id: memberId, receipt_token: randHex(12),
+    });
+  }
+  for (const bi of promo.bonus_items) {
+    const { data: sale } = await db.from("pos_sales").insert({
+      shift_id: shiftId, pay_method: "free", seat: String(pc.name),
+      note: `Promo: ${bi.kode} (${bi.nama})`.slice(0, 250), total: 0, cashier, receipt_token: randHex(12),
+    }).select().single();
+    if (sale) await db.from("pos_sale_items").insert({ sale_id: sale.id, product_id: bi.product_id, nama: `${bi.product_nama} (BONUS)`, harga: 0, qty: bi.qty, subtotal: 0 });
+    const { data: pr } = await db.from("products").select("stok").eq("id", Number(bi.product_id)).maybeSingle();
+    if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, Number(pr.stok) - Number(bi.qty)) }).eq("id", Number(bi.product_id));
+  }
+  for (const m of promo.matched_promos) {
+    await db.from("vouchers").update({ terpakai: Number(m.terpakai || 0) + 1 }).eq("id", Number(m.id));
+  }
+}
+async function todaySum(dateStr?: string | null) {
+  const { startIso, endIso } = wibDayBounds(dateStr);
+  const [{ data: txs }, { data: sales }] = await Promise.all([
+    db.from("transactions").select("amount_paid,duration_minutes,is_void,pay_method,kind").gte("sold_at", startIso).lte("sold_at", endIso),
+    db.from("pos_sales").select("total,pay_method").gte("sold_at", startIso).lte("sold_at", endIso),
+  ]);
+  const v = (txs || []).filter((t: Record<string, unknown>) => !t.is_void);
+  const paidTx = v.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() !== "free");
+  const freeTx = v.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() === "free");
+  const paidSales = (sales || []).filter((x: Record<string, unknown>) => String(x.pay_method || "").toLowerCase() !== "free");
+  const sewa = paidTx.reduce((a: number, t: Record<string, unknown>) => a + Number(t.amount_paid || 0), 0);
+  const fnb = paidSales.reduce((a: number, x: Record<string, unknown>) => a + Number(x.total || 0), 0);
+  return {
+    total_amount: sewa + fnb, transaction_count: paidTx.length + paidSales.length,
+    session_count: paidTx.length, minutes_sold: paidTx.reduce((a: number, t: Record<string, unknown>) => a + Number(t.duration_minutes || 0), 0),
+    free_count: freeTx.length, free_minutes: freeTx.reduce((a: number, t: Record<string, unknown>) => a + Number(t.duration_minutes || 0), 0),
+    fnb_amount: fnb, fnb_count: paidSales.length,
+  };
+}
+async function buildShiftReport(sh: Record<string, unknown>) {
+  const [txsR, salesR, expsR, br, openerR] = await Promise.all([
+    db.from("transactions").select("id,pc_name,kind,tier,duration_minutes,amount_paid,discount_amount,pay_method,cashier,note,is_void,sold_at").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
+    db.from("pos_sales").select("id,pay_method,seat,note,total,cashier,sold_at,pos_sale_items(nama,qty,harga,subtotal)").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
+    db.from("expenses").select("id,kategori,jumlah,keterangan,sumber,status,created_by,created_at").eq("shift_id", sh.id).order("created_at", { ascending: true }),
+    getBrand(),
+    sh.opened_by ? db.from("users").select("username,full_name").eq("id", Number(sh.opened_by)).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  const validTx = (txsR.data || []).filter((t: Record<string, unknown>) => !t.is_void);
+  const freeTx = validTx.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() === "free");
+  const paidTx = validTx.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() !== "free");
+  const allSales = salesR.data || [];
+  const freeSales = allSales.filter((s: Record<string, unknown>) => String(s.pay_method || "").toLowerCase() === "free");
+  const paidSales = allSales.filter((s: Record<string, unknown>) => String(s.pay_method || "").toLowerCase() !== "free");
+  const activeExps = (expsR.data || []).filter((e: Record<string, unknown>) => e.status === "aktif");
+  const st = paidTx.filter((t: Record<string, unknown>) => t.pay_method === "tunai").reduce((a: number, t: Record<string, unknown>) => a + Number(t.amount_paid || 0), 0);
+  const sq = paidTx.filter((t: Record<string, unknown>) => t.pay_method === "qris").reduce((a: number, t: Record<string, unknown>) => a + Number(t.amount_paid || 0), 0);
+  const ft = paidSales.filter((s: Record<string, unknown>) => s.pay_method === "tunai").reduce((a: number, s: Record<string, unknown>) => a + Number(s.total || 0), 0);
+  const fq = paidSales.filter((s: Record<string, unknown>) => s.pay_method === "qris").reduce((a: number, s: Record<string, unknown>) => a + Number(s.total || 0), 0);
+  const pl = activeExps.filter((e: Record<string, unknown>) => e.sumber === "laci").reduce((a: number, e: Record<string, unknown>) => a + Number(e.jumlah || 0), 0);
+  const pr = activeExps.filter((e: Record<string, unknown>) => e.sumber !== "laci").reduce((a: number, e: Record<string, unknown>) => a + Number(e.jumlah || 0), 0);
+  const paidMin = paidTx.reduce((a: number, t: Record<string, unknown>) => a + Number(t.duration_minutes || 0), 0);
+  const freeMin = freeTx.reduce((a: number, t: Record<string, unknown>) => a + Number(t.duration_minutes || 0), 0);
+  return {
+    ...sh,
+    cafe_name: br.cafe_name,
+    cafe_phone: br.cafe_phone || "",
+    opened_by_username: openerR?.data?.username || null,
+    opened_by_name: openerR?.data?.full_name || openerR?.data?.username || null,
+    sewa_tunai: st, sewa_qris: sq, sewa_count: paidTx.length, sewa_minutes: paidMin,
+    sewa_free_count: freeTx.length, sewa_free_minutes: freeMin,
+    fnb_tunai: ft, fnb_qris: fq, fnb_count: paidSales.length, fnb_free_count: freeSales.length,
+    pengeluaran_laci: pl, pengeluaran_rekening: pr,
+    kas_seharusnya: Number(sh.kas_awal || 0) + st + ft - pl,
+    transactions: validTx,
+    pos_sales: allSales.map((s: Record<string, unknown>) => ({ ...s, items: s.pos_sale_items || [] })),
+    expenses: activeExps,
+  };
+}
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000, rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const url = new URL(req.url), path = getPath(url), method = req.method;
+  try {
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.0.0" });
+
+    if (path === "/api/public/billboard" && method === "GET") {
+      const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
+        getBrand(), db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
+        db.from("pricing").select("*").eq("is_active", true).order("sort_order"),
+        db.from("lounge_queues").select("id").in("status", ["antre", "ditahan"]),
+        db.from("tournaments").select("slug,nama,game,status,hadiah").in("status", ["pendaftaran", "berjalan"]),
+        db.from("vouchers").select("*").eq("is_active", true).eq("auto_apply", true).order("id"),
+        db.from("products").select("id,nama").eq("is_active", true),
+      ]);
+      const pName = new Map<number, string>((pR.data || []).map((x: { id: number; nama: string }) => [Number(x.id), x.nama]));
+      const promos = (vR.data || []).filter((v: Record<string, unknown>) => voucherStatus(v) === "active").map((v: Record<string, unknown>) => ({
+        kode: v.kode, nama: v.nama, jenis: v.jenis, min_minutes: v.min_minutes || 0,
+        bonus_minutes: v.bonus_minutes || 0, bonus_product_id: v.bonus_product_id || null,
+        bonus_product_nama: v.bonus_product_id ? (pName.get(Number(v.bonus_product_id)) || null) : null,
+        bonus_product_qty: v.bonus_product_qty || 1, kelipatan: Boolean(v.kelipatan),
+        device_filter: v.device_filter || "all", expires_at: v.expires_at || null,
+      }));
+      return json({
+        cafe_name: b.cafe_name, running_text: b.running_text, logo_url: b.logo_url,
+        qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid,
+        pcs: (pcsR.data || []).map((p: Record<string, unknown>) => { const d = pcDict(p); return { id: d.id, name: d.name, device_type: d.device_type, console_model: d.console_model, status: d.status, kategori: d.kategori, is_cleaning: d.is_cleaning, remaining_seconds: d.remaining_seconds }; }),
+        tiers: tiersR.data || [], promos, slides: [], tournaments: tR.data || [], queue_count: (qR.data || []).length, server_time: nowIso(),
+      });
+    }
+
+    if (path === "/api/pcs" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [pcsR, tiersR, today, b] = await Promise.all([
+        db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
+        db.from("pricing").select("*").eq("is_active", true).order("sort_order"),
+        todaySum(), getBrand(),
+      ]);
+      return json({ pcs: (pcsR.data || []).map(pcDict), tiers: tiersR.data || [], today, server_time: nowIso(), meta: { cafe_name: b.cafe_name, currency_symbol: "Rp", currency_thousands_sep: ".", pricing_round_to: 100, timezone: "Asia/Jakarta" } });
+    }
+
+    if (path === "/api/pricing/quote" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const mins = Math.max(1, Math.min(1440, Number(url.searchParams.get("minutes") || 60))), tid = Number(url.searchParams.get("tier_id") || 0);
+      const pay = String(url.searchParams.get("pay_method") || "tunai").toLowerCase();
+      const cModel = url.searchParams.get("console_model") || "";
+      const t = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
+      const baseAmt = pay === "free" ? 0 : (t ? computePrice(t.price_per_hour, mins) : 0);
+      const promo = pay === "free" ? { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] } : await evalAutoPromos(mins, t?.tier_name, cModel);
+      return json({
+        tier: t?.tier_name || "PS", minutes: mins, amount: Math.max(0, baseAmt - promo.discount_auto), base_amount: baseAmt,
+        promo_preview: { ...promo, total_minutes: mins + promo.bonus_minutes },
+      });
+    }
+
+    const ssM = path.match(/^\/api\/pcs\/(\d+)\/sessions$/);
+    if (ssM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), { data: pc } = await db.from("pcs").select("*").eq("id", Number(ssM[1])).maybeSingle();
+      if (!pc) return err(404, "pc_not_found", "Unit tidak ditemukan.");
+      const useS = Math.max(0, Math.floor(Number(body.use_saved_minutes) || 0)), mins = Math.max(0, Math.floor(Number(body.minutes) || 0));
+      const tid = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
+      const tier = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
+      const pay = String(body.pay_method || "tunai").toLowerCase();
+      const tierName = tier?.tier_name || String(pc.console_model || "PS").toUpperCase();
+      const applyPromo = pay !== "free" && !body.is_open_billing && body.apply_promo !== false && mins > 0;
+      const promo = applyPromo ? await evalAutoPromos(mins, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
+      const totM = mins + useS + promo.bonus_minutes;
+      const manualDisc = Math.max(0, Math.floor(Number(body.discount_amount) || 0));
+      const disc = pay === "free" ? 0 : (manualDisc > 0 ? manualDisc : promo.discount_auto);
+      const amt = pay === "free" ? 0 : Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
+      let mName: string | null = null, mWa: string | null = null;
+      if (body.member_id) {
+        const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
+        if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
+        mName = m.nama; mWa = m.hp || null;
+        if (useS > 0) { const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - useS }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle(); if (!dM) return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username }); }
+        if (pay === "saldo" && amt > 0) { const { data: dM } = await db.from("members").update({ saldo: m.saldo - amt }).eq("id", m.id).gte("saldo", amt).select().maybeSingle(); if (!dM) return err(409, "saldo_insufficient", "Saldo member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amt, saldo_akhir: dM.saldo, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username }); }
+      }
+      const rTok = randHex(12), b = await getBrand(), invUrl = invoiceUrl(String(b.public_url), rTok);
+      const expIso = body.is_open_billing ? new Date(Date.now() + 86400_000).toISOString() : new Date(Date.now() + totM * 60_000).toISOString();
+      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "replaced" }).eq("pc_id", pc.id).eq("status", "active");
+      const { data: sess } = await db.from("sessions").insert({ pc_id: pc.id, tier_id: tier?.id || null, tier_name: tierName, status: "active", started_at: nowIso(), expires_at: expIso, minutes_purchased: totM, total_paid: amt, created_by: u.id, cashier: u.username, is_open_billing: Boolean(body.is_open_billing), member_id: body.member_id ? Number(body.member_id) : null }).select().single();
+      const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tierName, price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), start_time: nowIso(), end_time: expIso, duration_minutes: mins + useS, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
+      if (promo.matched_promos.length) await applyAutoPromos(pc, sess?.id || null, tierName, expIso, sh?.id || null, String(u.username), body.member_id ? Number(body.member_id) : null, promo);
+      await db.from("pcs").update({ status: "in_use", active_tier: tierName, session_started_at: nowIso(), session_expires_at: expIso, session_cashier: u.username, session_minutes: totM, session_total_paid: amt, session_member_id: body.member_id ? Number(body.member_id) : null, session_member_name: mName, is_open_billing: Boolean(body.is_open_billing), is_paused: false }).eq("id", pc.id);
+      if (mWa) await sendFonnte(mWa, `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+      return json({ session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos }, 201);
+    }
+
+    const extM = path.match(/^\/api\/sessions\/(\d+)\/extend$/);
+    if (extM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const body = await rBody(req), sid = Number(extM[1]);
+      const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle();
+      if (!pc) return err(404, "not_found", "Sesi/unit tidak ditemukan.");
+      const addM = parsePosInt(body.minutes ?? 30, 1, 1440); if (addM === null) return err(422, "invalid_minutes", "Menit tambahan 1-1440.");
+      const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
+      const { data: allTiers } = await db.from("pricing").select("*").eq("is_active", true);
+      const tier = (allTiers || []).find((t: Record<string, unknown>) => pc.active_tier && String(t.tier_name).toUpperCase() === String(pc.active_tier).toUpperCase())
+        || (allTiers || []).find((t: Record<string, unknown>) => pc.default_tier_id && t.id === pc.default_tier_id) || null;
+      const tierName = tier?.tier_name || String(pc.active_tier || pc.console_model || "PS").toUpperCase();
+      const pay = String(body.pay_method || "tunai").toLowerCase();
+      const applyPromo = pay !== "free" && body.apply_promo !== false;
+      const promo = applyPromo ? await evalAutoPromos(addM, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
+      const amt = pay === "free" ? 0 : Math.max(0, (tier ? computePrice(tier.price_per_hour, addM) : 0) - promo.discount_auto);
+      const totalAddM = addM + promo.bonus_minutes;
+      const newExpIso = new Date(Math.max(Date.now(), ce) + totalAddM * 60_000).toISOString();
+      const rTok = randHex(12), b = await getBrand();
+      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: (pc.session_minutes || 0) + totalAddM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
+      const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+      if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: (actSess.minutes_added || 0) + totalAddM, total_paid: (actSess.total_paid || 0) + amt }).eq("id", actSess.id);
+      const { data: tx } = await db.from("transactions").insert({
+        pc_id: pc.id, pc_name: pc.name, session_id: actSess?.id || null, kind: "add_time", tier: tierName,
+        price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), duration_minutes: addM,
+        amount_paid: amt, discount_amount: pay === "free" ? 0 : promo.discount_auto, pay_method: pay,
+        shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null,
+        member_id: pc.session_member_id || null, receipt_token: rTok,
+      }).select().single();
+      if (promo.matched_promos.length) await applyAutoPromos(pc, actSess?.id || null, tierName, newExpIso, sh?.id || null, String(u.username), pc.session_member_id || null, promo);
+      return json({ transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos });
+    }
+
+    if (path === "/api/shifts/active" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const { data: sh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      if (!sh) return json({ shift: null });
+      return json({ shift: await buildShiftReport(sh) });
+    }
+    if (path === "/api/shifts" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      return json({ shift: (await db.from("shifts").insert({ opened_by: u.id, kas_awal: Math.max(0, Math.floor(Number(b.kas_awal) || 0)), status: "buka" }).select().single()).data }, 201);
+    }
+    if (path === "/api/shifts" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [{ data: list }, { data: us }] = await Promise.all([
+        db.from("shifts").select("*").order("id", { ascending: false }).limit(20),
+        db.from("users").select("id,username,full_name"),
+      ]);
+      const uMap = new Map<number, string>((us || []).map((x: { id: number; username: string }) => [Number(x.id), x.username]));
+      return json({ shifts: (list || []).map((s: Record<string, unknown>) => ({ ...s, opened_by_username: s.opened_by ? (uMap.get(Number(s.opened_by)) || null) : null })) });
+    }
+    const srM = path.match(/^\/api\/shifts\/(\d+)\/report$/);
+    if (srM && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const { data: sh } = await db.from("shifts").select("*").eq("id", Number(srM[1])).maybeSingle();
+      if (!sh) return err(404, "shift_not_found", "Shift tidak ditemukan.");
+      return json({ shift: await buildShiftReport(sh) });
+    }
+    const scM = path.match(/^\/api\/shifts\/(\d+)\/tutup$/);
+    if (scM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      if (isGenericKasir(u.username)) return err(409, "rename_required", "Wajib ganti username dari kasir1/kasir2 ke nama asli sebelum tutup shift.");
+      const b = await rBody(req);
+      const { data: sh } = await db.from("shifts").select("*").eq("id", Number(scM[1])).maybeSingle();
+      if (!sh || sh.status !== "buka") return err(404, "shift_not_open", "Shift aktif tidak ditemukan.");
+      const pre = await buildShiftReport(sh);
+      const seh = Number(pre.kas_seharusnya || 0);
+      const fis = Math.max(0, Math.floor(Number(b.kas_fisik) || 0)), sel = fis - seh, dit = Math.max(0, Math.min(Math.floor(Number(b.kas_ditinggal) || 0), fis));
+      const { data: cl } = await db.from("shifts").update({ status: "tutup", closed_at: nowIso(), kas_fisik: fis, kas_seharusnya: seh, selisih: sel, kas_ditinggal: dit, setoran: fis - dit, catatan: b.catatan ? String(b.catatan) : null, closed_by: u.username }).eq("id", sh.id).select().single();
+      const freeLine = pre.sewa_free_count || pre.fnb_free_count ? `\nGratis/Bonus: ${pre.sewa_free_count} sesi (${pre.sewa_free_minutes} mnt), ${pre.fnb_free_count} item F&B` : "";
+      const waText = `*TUTUP KAS - ${pre.cafe_name} (Shift #${sh.id})*\nKasir: ${u.full_name || u.username} (@${u.username})\nSewa Tunai: Rp${pre.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${pre.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${pre.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${seh.toLocaleString("id-ID")}\nFisik dihitung: Rp${fis.toLocaleString("id-ID")}\nSelisih: Rp${sel.toLocaleString("id-ID")}\nDitinggal: Rp${dit.toLocaleString("id-ID")} | Setoran: Rp${(fis - dit).toLocaleString("id-ID")}`;
+      return json({ ...pre, ...cl, closed_by_name: u.full_name || u.username, wa_text: waText });
+    }
+
+    const oaM = path.match(/^\/api\/self-orders\/(\d+)\/approve$/);
+    if (oaM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const { data: o } = await db.from("self_orders").select("*").eq("id", Number(oaM[1])).eq("status", "pending").maybeSingle();
+      if (!o) return err(404, "not_found", "Order pending tidak ditemukan.");
+      const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
+      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      if (o.order_type === "fnb") {
+        const items = o.items_json ? JSON.parse(o.items_json) : [];
+        const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username, receipt_token: rTok }).select().single();
+        if (sale && items.length) await db.from("pos_sale_items").insert(items.map((i: Record<string, unknown>) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
+      } else if (o.pc_id) {
+        const { data: pc } = await db.from("pcs").select("*").eq("id", o.pc_id).maybeSingle();
+        if (pc) {
+          const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, keep = pc.status === "in_use" && ce > Date.now(), bm = keep ? ce : Date.now();
+          let mName: string | null = pc.session_member_name || null;
+          if (o.member_id && !mName) { const { data: m } = await db.from("members").select("nama").eq("id", o.member_id).maybeSingle(); mName = m?.nama || null; }
+          await db.from("pcs").update({ status: "in_use", session_started_at: keep ? pc.session_started_at : nowIso(), session_expires_at: new Date(bm + o.minutes * 60_000).toISOString(), session_cashier: u.username, session_minutes: (keep ? (pc.session_minutes || 0) : 0) + o.minutes, session_total_paid: (keep ? (pc.session_total_paid || 0) : 0) + (o.base_amount || 0), session_member_id: o.member_id || pc.session_member_id, session_member_name: mName }).eq("id", pc.id);
+          await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: o.minutes, amount_paid: o.base_amount, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, shift_id: sh?.id || null, cashier: u.username, note: o.order_code, member_id: o.member_id, receipt_token: rTok });
+        }
+      }
+      return json({ order: (await db.from("self_orders").update({ status: "approved", approved_by: `manual:${u.username}`, resolved_at: nowIso() }).eq("id", o.id).select().single()).data, invoice_url: invUrl });
+    }
+
+    if (path === "/api/transactions" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const lim = Math.max(1, Math.min(500, Number(url.searchParams.get("limit") || 200)));
+      const dateStr = url.searchParams.get("date"), pcId = url.searchParams.get("pc_id"), kind = String(url.searchParams.get("kind") || "").toLowerCase();
+      let q = db.from("transactions").select("*").order("sold_at", { ascending: false }).limit(lim);
+      if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) { const { startIso, endIso } = wibDayBounds(dateStr); q = q.gte("sold_at", startIso).lte("sold_at", endIso); }
+      if (pcId) q = q.eq("pc_id", Number(pcId));
+      if (kind === "free") q = q.eq("pay_method", "free");
+      else if (["sale", "add_time", "bonus", "saved_minutes"].includes(kind)) q = q.eq("kind", kind);
+      const [{ data }, b] = await Promise.all([q, getBrand()]);
+      const items = (data || []).map((t: Record<string, unknown>) => ({ ...t, invoice_url: t.receipt_token ? invoiceUrl(String(b.public_url), String(t.receipt_token)) : null }));
+      return json({ items, total: items.length });
+    }
+
+    if (path === "/api/platform/cashier-report" && method === "GET") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const fd = url.searchParams.get("from_date"), td = url.searchParams.get("to_date");
+      let tQ = db.from("transactions").select("*"), pQ = db.from("pos_sales").select("*"), eQ = db.from("expenses").select("*"), sQ = db.from("shifts").select("*");
+      if (fd) { const s = wibDayBounds(fd).startIso; tQ = tQ.gte("sold_at", s); pQ = pQ.gte("sold_at", s); eQ = eQ.gte("created_at", s); sQ = sQ.gte("opened_at", s); }
+      if (td) { const e = wibDayBounds(td).endIso; tQ = tQ.lte("sold_at", e); pQ = pQ.lte("sold_at", e); eQ = eQ.lte("created_at", e); sQ = sQ.lte("opened_at", e); }
+      const [txs, sales, exps, shifts] = await Promise.all([tQ, pQ, eQ, sQ]);
+      const map = new Map<string, Record<string, number | string>>();
+      const bk = (n: string | null) => { const k = (n || "system").trim() || "system"; if (!map.has(k)) map.set(k, { cashier: k, sewa_count: 0, sewa_total: 0, fnb_count: 0, fnb_total: 0, free_count: 0, free_minutes: 0, tunai: 0, qris: 0, transfer: 0, saldo: 0, pengeluaran: 0, void_count: 0, shift_count: 0, selisih_total: 0, risk_score: 0, grand_total: 0 }); return map.get(k)!; };
+      for (const t of txs.data || []) { const b = bk(t.cashier); if (t.is_void) { (b.void_count as number)++; continue; } const pm = String(t.pay_method || "").toLowerCase(); if (pm === "free") { (b.free_count as number)++; b.free_minutes = (b.free_minutes as number) + Number(t.duration_minutes || 0); continue; } (b.sewa_count as number)++; b.sewa_total = (b.sewa_total as number) + Number(t.amount_paid || 0); if (["tunai", "qris", "transfer", "saldo"].includes(pm)) b[pm] = (b[pm] as number) + Number(t.amount_paid || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
+      for (const s of sales.data || []) { const b = bk(s.cashier); const pm = String(s.pay_method || "").toLowerCase(); if (pm === "free") { (b.free_count as number)++; continue; } (b.fnb_count as number)++; b.fnb_total = (b.fnb_total as number) + Number(s.total || 0); if (["tunai", "qris", "transfer", "saldo"].includes(pm)) b[pm] = (b[pm] as number) + Number(s.total || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
+      for (const e of exps.data || []) if (e.status === "aktif") bk(e.created_by).pengeluaran = (bk(e.created_by).pengeluaran as number) + Number(e.jumlah || 0);
+      for (const sh of shifts.data || []) if (sh.closed_by) { const b = bk(sh.closed_by); (b.shift_count as number)++; b.selisih_total = (b.selisih_total as number) + Number(sh.selisih || 0); }
+      const rows = Array.from(map.values()).sort((a, b) => Number(b.grand_total) - Number(a.grand_total));
+      return json({ cashiers: rows, totals: { sewa_total: rows.reduce((a, r) => a + Number(r.sewa_total), 0), fnb_total: rows.reduce((a, r) => a + Number(r.fnb_total), 0), grand_total: rows.reduce((a, r) => a + Number(r.grand_total), 0), pengeluaran: rows.reduce((a, r) => a + Number(r.pengeluaran), 0) } });
+    }
+
+    if (path === "/api/reports/daily" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const qDate = url.searchParams.get("date"), { ymd } = wibDayBounds(qDate), t = await todaySum(qDate);
+      return json({ date: ymd, ...t, grand_total: t.total_amount, by_tier: [], by_pc: [], by_hour: Array(24).fill(0), timezone: "Asia/Jakarta" });
+    }
+
+    // Vouchers / Promo Paket CRUD (both Kasir & Owner!)
+    if (path === "/api/vouchers" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const [vR, pR] = await Promise.all([
+        db.from("vouchers").select("*").order("is_active", { ascending: false }).order("id", { ascending: false }),
+        db.from("products").select("id,nama,harga"),
+      ]);
+      const pMap = new Map<number, { id: number; nama: string; harga: number }>((pR.data || []).map((p: { id: number; nama: string; harga: number }) => [Number(p.id), p]));
+      return json({ vouchers: (vR.data || []).map((v: Record<string, unknown>) => ({ ...v, bonus_product_nama: v.bonus_product_id ? (pMap.get(Number(v.bonus_product_id))?.nama || null) : null, status: voucherStatus(v) })) });
+    }
+    if (path === "/api/vouchers" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      const rawJenis = String(b.jenis || "bonus_menit").toLowerCase();
+      const jenis = rawJenis === "gratis_menit" ? "bonus_menit" : rawJenis;
+      if (!["bonus_menit", "bonus_item", "persen", "nominal"].includes(jenis)) return err(422, "invalid_jenis", "Jenis promo tidak valid.");
+      const rawKode = String(b.kode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+      const kode = rawKode || `PROMO-${randHex(2).toUpperCase()}`;
+      const nama = String(b.nama || "").trim();
+      if (!nama) return err(422, "invalid_name", "Nama promo wajib diisi.");
+      const minMinutes = Math.max(0, Math.min(1440, Math.floor(Number(b.min_minutes) || 0)));
+      const bonusMinutes = jenis === "bonus_menit" ? Math.max(1, Math.min(1440, Math.floor(Number(b.bonus_minutes ?? b.nilai) || 30))) : Math.max(0, Math.min(1440, Math.floor(Number(b.bonus_minutes) || 0)));
+      const bonusProductId = b.bonus_product_id ? Number(b.bonus_product_id) : null;
+      const bonusProductQty = Math.max(1, Math.min(20, Math.floor(Number(b.bonus_product_qty) || 1)));
+      if (jenis === "bonus_item") {
+        if (!bonusProductId) return err(422, "product_required", "Pilih item makanan/minuman bonus.");
+        const { data: prod } = await db.from("products").select("id").eq("id", bonusProductId).eq("is_active", true).maybeSingle();
+        if (!prod) return err(404, "product_not_found", "Menu F&B bonus tidak ditemukan.");
+      }
+      const nilai = jenis === "bonus_menit" ? bonusMinutes : jenis === "bonus_item" ? bonusProductQty : Math.max(1, Math.floor(Number(b.nilai) || 10));
+      const df = String(b.device_filter || "all").toLowerCase();
+      const deviceFilter = ["all", "ps3", "ps4", "ps5"].includes(df) ? df : "all";
+      const startsAt = b.starts_at ? new Date(String(b.starts_at)).toISOString() : null;
+      const expiresAt = b.expires_at ? new Date(String(b.expires_at)).toISOString() : null;
+      if (startsAt && expiresAt && new Date(expiresAt).getTime() <= new Date(startsAt).getTime()) return err(422, "invalid_dates", "Tanggal berakhir harus setelah tanggal mulai.");
+      const kuota = b.kuota === null || b.kuota === undefined || b.kuota === "" ? null : Math.max(1, Math.floor(Number(b.kuota)));
+      const { data, error } = await db.from("vouchers").insert({
+        kode, nama, jenis, nilai, auto_apply: b.auto_apply !== undefined ? Boolean(b.auto_apply) : (jenis === "bonus_menit" || jenis === "bonus_item"),
+        min_minutes: minMinutes, bonus_minutes: bonusMinutes, bonus_product_id: jenis === "bonus_item" ? bonusProductId : null,
+        bonus_product_qty: bonusProductQty, kelipatan: b.kelipatan !== undefined ? Boolean(b.kelipatan) : true,
+        device_filter: deviceFilter, starts_at: startsAt, expires_at: expiresAt, kuota, is_active: b.is_active !== undefined ? Boolean(b.is_active) : true,
+        created_by: String(u.username),
+      }).select().single();
+      if (error) return err(400, "voucher_error", error.message);
+      await recordAudit(String(u.username), "promo_create", kode, `${nama} (${jenis})`, 0);
+      return json({ voucher: data }, 201);
+    }
+    const vcPatchM = path.match(/^\/api\/vouchers\/(\d+)$/);
+    if (vcPatchM && method === "PATCH") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const b = await rBody(req), upd: Record<string, unknown> = {};
+      if (b.nama !== undefined) upd.nama = String(b.nama).trim();
+      if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
+      if (b.auto_apply !== undefined) upd.auto_apply = Boolean(b.auto_apply);
+      if (b.kelipatan !== undefined) upd.kelipatan = Boolean(b.kelipatan);
+      if (b.min_minutes !== undefined) upd.min_minutes = Math.max(0, Math.min(1440, Math.floor(Number(b.min_minutes) || 0)));
+      if (b.bonus_minutes !== undefined) { upd.bonus_minutes = Math.max(0, Math.min(1440, Math.floor(Number(b.bonus_minutes) || 0))); upd.nilai = upd.bonus_minutes; }
+      if (b.bonus_product_id !== undefined) upd.bonus_product_id = b.bonus_product_id ? Number(b.bonus_product_id) : null;
+      if (b.bonus_product_qty !== undefined) upd.bonus_product_qty = Math.max(1, Math.min(20, Math.floor(Number(b.bonus_product_qty) || 1)));
+      if (b.device_filter !== undefined) { const df = String(b.device_filter).toLowerCase(); upd.device_filter = ["all", "ps3", "ps4", "ps5"].includes(df) ? df : "all"; }
+      if (b.starts_at !== undefined) upd.starts_at = b.starts_at ? new Date(String(b.starts_at)).toISOString() : null;
+      if (b.expires_at !== undefined) upd.expires_at = b.expires_at ? new Date(String(b.expires_at)).toISOString() : null;
+      if (b.kuota !== undefined) upd.kuota = b.kuota === null || b.kuota === "" ? null : Math.max(1, Math.floor(Number(b.kuota)));
+      const { data, error } = await db.from("vouchers").update(upd).eq("id", Number(vcPatchM[1])).select().single();
+      if (error) return err(400, "voucher_error", error.message);
+      await recordAudit(String(u.username), "promo_update", String(data.kode), JSON.stringify(Object.keys(upd)), 0);
+      return json({ voucher: data });
+    }
+    if (vcPatchM && method === "DELETE") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const vid = Number(vcPatchM[1]);
+      const { data: old } = await db.from("vouchers").select("kode,nama").eq("id", vid).maybeSingle();
+      await db.from("vouchers").delete().eq("id", vid);
+      await recordAudit(String(u.username), "promo_delete", String(old?.kode || vid), String(old?.nama || ""), 0);
+      return new Response(null, { status: 204, headers: CORS });
+    }
+
+    // Geofenced Attendance check (enforces kasir1/kasir2 rename on clock-out + returns shift_report for PDF)
+    if (path === "/api/attendance/check" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      const lat = Number(b.lat), lng = Number(b.lng);
+      if (b.lat == null || b.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        return err(422, "gps_required", "Izin lokasi GPS wajib aktif untuk absen di area rental.");
+      }
+      const [latV, lngV, radV] = await Promise.all([getSet("attendance_lat", -6.165182), getSet("attendance_lng", 106.864307), getSet("attendance_radius_m", 50)]);
+      const gf = { lat: Number.isFinite(Number(latV)) ? Number(latV) : -6.165182, lng: Number.isFinite(Number(lngV)) ? Number(lngV) : 106.864307, radius_m: Math.max(10, Math.min(5000, Number(radV) || 50)) };
+      const dist = Math.round(haversineMeters(lat, lng, gf.lat, gf.lng));
+      const uname = String(u.username || ""), fname = String(u.full_name || uname);
+      if (dist > gf.radius_m) {
+        await recordAudit(uname, "attendance_rejected_geofence", `Absen GPS (${dist}m)`, `Ditolak di luar radius rental (${dist}m > ${gf.radius_m}m)`, 5);
+        return json({ code: "outside_geofence", detail: `Di luar area rental (${dist} m dari titik rental, maksimal ${gf.radius_m} m).`, distance_m: dist, radius_m: gf.radius_m }, 403);
+      }
+      const { data: openAtt } = await db.from("attendances").select("*").or(`user_id.eq.${u.id},username.eq.${uname}`).is("clock_out", null).order("clock_in", { ascending: false }).limit(1).maybeSingle();
+      if (openAtt) {
+        if (isGenericKasir(uname)) return err(409, "rename_required", "Wajib ganti username dari kasir1/kasir2 ke nama asli sebelum absen pulang (clock out).");
+        const { data: upd, error: uErr } = await db.from("attendances").update({ clock_out: nowIso(), clock_out_lat: lat, clock_out_lng: lng, clock_out_distance_m: dist }).eq("id", openAtt.id).select().single();
+        if (uErr) return err(500, "attendance_error", uErr.message);
+        await recordAudit(uname, "attendance_clock_out", `Absen Pulang (${dist}m)`, `${fname} absen pulang (${dist}m dari rental)`, 0);
+        let { data: sh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        if (!sh) {
+          const cutoff = new Date(Date.now() - 18 * 3600_000).toISOString();
+          sh = (await db.from("shifts").select("*").or(`opened_by.eq.${u.id},closed_by.eq.${uname}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle()).data;
+        }
+        let shiftReport = null;
+        if (sh) {
+          const rep = await buildShiftReport(sh);
+          const freeLine = rep.sewa_free_count || rep.fnb_free_count ? `\nGratis/Bonus: ${rep.sewa_free_count} sesi (${rep.sewa_free_minutes} mnt), ${rep.fnb_free_count} item F&B` : "";
+          const waText = `*LAPORAN SHIFT (CLOCK OUT) - ${rep.cafe_name} (Shift #${sh.id})*\nKasir: ${fname} (@${uname})\nSewa Tunai: Rp${rep.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${rep.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${rep.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${rep.kas_seharusnya.toLocaleString("id-ID")}`;
+          shiftReport = { ...rep, closed_by: sh.closed_by || uname, closed_by_name: fname, wa_text: waText };
+        }
+        return json({ action: "clock_out", distance_m: dist, radius_m: gf.radius_m, attendance: upd, shift_report: shiftReport });
+      }
+      const { data: empMatch } = await db.from("employees").select("id").ilike("nama", `%${uname}%`).eq("is_active", true).limit(1).maybeSingle();
+      const { data: ins, error: iErr } = await db.from("attendances").insert({ employee_id: empMatch ? empMatch.id : null, user_id: u.id, username: uname, full_name: fname, clock_in: nowIso(), clock_in_lat: lat, clock_in_lng: lng, clock_in_distance_m: dist }).select().single();
+      if (iErr) return err(500, "attendance_error", iErr.message);
+      await recordAudit(uname, "attendance_clock_in", `Absen Masuk (${dist}m)`, `${fname} absen masuk (${dist}m dari rental)`, 0);
+      return json({ action: "clock_in", distance_m: dist, radius_m: gf.radius_m, attendance: ins });
+    }
+
+    return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di billing-api.`);
+  } catch (e) { console.error("billing-api error:", e); return err(500, "internal_error", String(e)); }
+});

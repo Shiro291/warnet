@@ -97,6 +97,17 @@
       html: `<ul>
         <li><b>Dot Hijau (Shift Aktif):</b> semua transaksi tunai otomatis dicatat ke shift aktif.</li>
         <li><b>Dot Kuning (Belum Dibuka):</b> klik kartu shift di sidebar untuk <b>buka shift</b> dengan modal awal laci.</li>
+        <li><b>Tutup Shift &amp; PDF:</b> saat tutup shift atau absen pulang (clock out), PDF laporan otomatis terunduh (format <code>username-shift-tgl-bln-thn.pdf</code>) lengkap dengan pengingat kirim ke WhatsApp Owner. Akun <code>kasir1</code> / <code>kasir2</code> wajib ganti ke nama asli terlebih dahulu.</li>
+      </ul>`,
+    },
+    {
+      role: "kasir", tab: "promos", sel: "#tab-promos",
+      title: "Tab Promo & Paket Bonus",
+      short: "Buat promo otomatis seperti 2 jam gratis 30 menit atau gratis makanan/minuman.",
+      html: `<ul>
+        <li><b>Template Cepat:</b> klik 1 tombol untuk promo seperti <i>2 Jam Gratis 30 mnt</i> atau <i>Gratis French Fries / Es Teh</i>.</li>
+        <li><b>Batas Waktu Otomatis:</b> atur tanggal berakhir (WIB); lewat tanggal tersebut promo otomatis berhenti dan hilang.</li>
+        <li><b>Transparan di Ledger:</b> bonus promo tercatat terpisah dengan label <b>BONUS PROMO / FREE</b> bernilai Rp 0 sehingga tidak merusak hitungan uang kas.</li>
       </ul>`,
     },
     {

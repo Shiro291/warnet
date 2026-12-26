@@ -649,6 +649,20 @@ function apiUrl(path, method) {
   const m = String(method || "GET").toUpperCase();
   const p = String(path || "").split("?")[0];
   if (base.includes("/functions/v1/portal-api")) {
+    const isBilling =
+      p === "/api/public/billboard" ||
+      p === "/api/pcs" ||
+      p === "/api/pricing/quote" ||
+      /^\/api\/pcs\/\d+\/sessions$/.test(p) ||
+      /^\/api\/sessions\/\d+\/extend$/.test(p) ||
+      p.startsWith("/api/shifts") ||
+      /^\/api\/self-orders\/\d+\/approve$/.test(p) ||
+      p === "/api/transactions" ||
+      p === "/api/platform/cashier-report" ||
+      p === "/api/reports/daily" ||
+      p.startsWith("/api/vouchers") ||
+      p === "/api/attendance/check";
+    if (isBilling) return base.replace("/functions/v1/portal-api", "/functions/v1/billing-api") + path;
     const isOps =
       p.startsWith("/api/unit-logs") ||
       p.startsWith("/api/audit") ||
@@ -912,6 +926,7 @@ async function renderLanding() {
         <a href="/booking"><button type="button">Booking &amp; Antrean</button></a>
       </div>
       <div class="lp-prices" id="lp-tiers-grid"><div class="muted small">Memuat tarif…</div></div>
+      <div id="lp-promo-banner" style="margin-top:16px"></div>
       ${b.cafe_address ? `<p class="small muted" style="margin-top:18px">${esc(b.cafe_address)}${b.cafe_phone ? " · WA " + esc(b.cafe_phone) : ""}</p>` : ""}
     </section>
 
@@ -966,6 +981,18 @@ async function renderLanding() {
           </div>
         </div>`;
       }).join("") : '<div class="muted small">Tarif belum diatur.</div>';
+      const pBanner = $("#lp-promo-banner");
+      if (pBanner) {
+        const promos = d.promos || [];
+        pBanner.innerHTML = promos.length ? promos.map(pr => {
+          const exp = pr.expires_at ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(pr.expires_at)) : "";
+          const bonusTxt = pr.bonus_minutes > 0 ? `Gratis ${pr.bonus_minutes} menit` : (pr.bonus_product_nama ? `Gratis ${pr.bonus_product_qty || 1}x ${pr.bonus_product_nama}` : "Bonus spesial");
+          return `<div class="lp-price-card" style="border-color:rgba(168,85,247,.45);background:rgba(168,85,247,.1)">
+            <div class="name-wrap"><span class="name" style="color:#e9d5ff">${esc(pr.nama)} <span class="promo-chip" style="background:var(--purple-soft);border-color:rgba(168,85,247,.45);color:#d8b4fe">PROMO</span></span><span class="small muted">Min. main ${Math.round(pr.min_minutes / 60 * 10) / 10} jam${pr.kelipatan ? " (berlaku kelipatan)" : ""}${exp ? " · Berlaku s/d sebelum " + esc(exp) : ""}</span></div>
+            <div class="val-wrap"><span class="val" style="color:#d8b4fe;font-size:15px">${esc(bonusTxt)}</span></div>
+          </div>`;
+        }).join("") : "";
+      }
     } catch (e) {}
   };
   loadLive();
@@ -1170,6 +1197,7 @@ const PAGE_META = {
   grid:      { title: "Unit TV & PS",          sub: "Klik kartu unit untuk mulai sesi, tambah waktu, atau kelola pelanggan." },
   kasir:     { title: "Kasir F&B & Laci",      sub: "Catat pesanan makanan/minuman dan uang keluar selama shift." },
   orders:    { title: "Order Masuk",           sub: "Cek bukti pembayaran pelanggan lalu klik ACC atau Tolak." },
+  promos:    { title: "Promo & Paket",         sub: "Atur bonus menit main atau gratis makanan/minuman otomatis beserta batas waktu." },
   members:   { title: "Member & Promo",        sub: "Cari akun member, isi saldo/menit, dan kelola voucher." },
   ledger:    { title: "Riwayat Transaksi",     sub: "Audit semua transaksi sewa PS, tambah waktu, dan sesi gratis (FREE)." },
   hr:        { title: "Absen GPS",             sub: "Absen masuk dan pulang khusus di area rental (radius 50 m)." },
@@ -1227,6 +1255,7 @@ function renderShell() {
           <button type="button" data-tab="grid" data-nav-key="grid" class="active" aria-current="page">${IC.grid}<span class="sb-lbl">Unit TV &amp; PS</span><span class="sb-count" id="sb-unit-cnt">0/0</span></button>
           <button type="button" data-tab="kasir" data-nav-key="kasir">${IC.cart}<span class="sb-lbl">Kasir F&amp;B</span></button>
           <button type="button" data-tab="ops" data-ops-sub="orders" data-nav-key="orders">${IC.inbox}<span class="sb-lbl">Order Masuk</span></button>
+          <button type="button" data-tab="promos" data-nav-key="promos">${IC.tag}<span class="sb-lbl">Promo &amp; Paket</span></button>
           <button type="button" data-tab="members" data-nav-key="members">${IC.users}<span class="sb-lbl">Member</span></button>
         </div>
 
@@ -1289,6 +1318,7 @@ function renderShell() {
       <div class="workspace">
         <main id="tab-grid" class="panel-plain"><div id="grid-alerts"></div><div id="grid-overview"></div><div id="grid-bar"></div><div class="grid" id="grid"></div></main>
         <main id="tab-kasir" class="panel" hidden></main>
+        <main id="tab-promos" class="panel" hidden></main>
         <main id="tab-members" class="panel" hidden></main>
         <main id="tab-ops" class="panel" hidden></main>
         <main id="tab-analytics" class="panel" hidden></main>
@@ -1348,11 +1378,12 @@ function switchTab(tab, opts) {
     if (isAct) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
   updateHeaderMeta(navKey);
-  ["grid", "kasir", "members", "ops", "analytics", "pricing", "ledger", "reports", "owner", "dev", "setup"].forEach(function (t) {
+  ["grid", "kasir", "promos", "members", "ops", "analytics", "pricing", "ledger", "reports", "owner", "dev", "setup"].forEach(function (t) {
     const el = $("#tab-" + t); if (el) el.hidden = t !== tab;
   });
   if (tab === "grid") updateGrid();
   if (tab === "kasir") loadKasir();
+  if (tab === "promos" && window.loadPromosTab) window.loadPromosTab();
   if (tab === "members") loadMembersTab();
   if (tab === "ops") loadOpsTab();
   if (tab === "analytics") loadAnalyticsTab();
@@ -1825,10 +1856,14 @@ function sessionBlock(p, tiers) {
       <dt>Mulai</dt><dd>${localStamp(s.started_at)} oleh ${esc(s.cashier || "-")}</dd>
       <dt>Selesai</dt><dd>${localStamp(s.expires_at)} · ${s.minutes_purchased + s.minutes_added} menit total</dd>
     </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;padding:12px 14px;background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius)">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;padding:12px 14px;background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius)">
       <div style="flex:1 1 100px"><label style="margin-top:0">Tambah Menit</label><input id="addmin" type="number" min="1" max="1440" value="60"></div>
       <div style="flex:1 1 120px"><label style="margin-top:0">Metode Bayar</label><select id="addpay"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="free">Free</option></select></div>
       <button id="dadd" class="primary">Tambah Waktu</button>
+      <div id="add-promo-wrap" style="width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:12px;margin-top:4px">
+        <label style="display:flex;gap:7px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="add-apply-promo" checked style="width:16px;min-width:16px;height:16px;min-height:16px;margin:0;accent-color:var(--purple)"> <span>Terapkan promo otomatis</span></label>
+        <span id="addpromo" class="small" style="color:#d8b4fe"></span>
+      </div>
     </div>`;
   }
   const opts = tiers.map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} - ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("");
@@ -1851,6 +1886,10 @@ function sessionBlock(p, tiers) {
     <div><label>Metode Bayar</label><select id="newpay" style="width:110px"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="free">Free</option></select></div>
     <button id="dstart" class="primary">Mulai Sesi</button>
     <span class="small muted" id="newquote">${p.status === "offline" ? "Unit sedang offline" : ""}</span>
+    <div id="new-promo-wrap" style="width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:12px;margin-top:4px">
+      <label style="display:flex;gap:7px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="new-apply-promo" checked style="width:16px;min-width:16px;height:16px;min-height:16px;margin:0;accent-color:var(--purple)"> <span>Terapkan promo otomatis</span></label>
+      <span id="newpromo" class="small" style="color:#d8b4fe"></span>
+    </div>
   </div>
   ${parental}
   <label>Catatan (opsional)</label><input id="newnote" placeholder="mis. nama pelanggan">
@@ -1860,14 +1899,50 @@ function sessionBlock(p, tiers) {
 function wireDialogButtons(p) {
   const s = $("#dstart"); if (s) s.onclick = function () { startSession(p); };
   const a = $("#dadd"); if (a) a.onclick = function () { addTime(p); };
-  const min = $("#newmin"), tier = $("#newtier"), out = $("#newquote");
+  const renderPromoTxt = (el, chk, r) => {
+    if (!el) return;
+    const pp = r && r.promo_preview;
+    if (chk && !chk.checked) { el.textContent = "Promo dilewati"; return; }
+    if (!pp || (!pp.bonus_minutes && !(pp.bonus_items && pp.bonus_items.length) && !pp.discount_auto)) { el.textContent = ""; return; }
+    const parts = [];
+    if (pp.bonus_minutes > 0) parts.push("+" + pp.bonus_minutes + " mnt GRATIS");
+    if (pp.bonus_items && pp.bonus_items.length) parts.push("Gratis " + pp.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", "));
+    if (pp.discount_auto > 0) parts.push("Diskon " + fmtMoney(pp.discount_auto));
+    el.textContent = "Bonus Promo: " + parts.join(" + ");
+  };
+  const min = $("#newmin"), tier = $("#newtier"), pay = $("#newpay"), out = $("#newquote"), np = $("#newpromo"), nchk = $("#new-apply-promo"), nwrap = $("#new-promo-wrap");
   if (min && tier && out) {
     const upd = async function () {
       const m = Math.max(1, Math.min(1440, +min.value || 0));
-      const q = new URLSearchParams({ minutes: m }); if (tier.value) q.set("tier_id", tier.value);
-      try { const r = await api("/api/pricing/quote?" + q); out.textContent = m + " min " + r.tier + " → " + fmtMoney(r.amount); } catch (e) {}
+      const pv = pay ? pay.value : "tunai";
+      if (nwrap) nwrap.style.display = pv === "free" ? "none" : "flex";
+      const q = new URLSearchParams({ minutes: m, pay_method: pv, console_model: p.console_model || "" }); if (tier.value) q.set("tier_id", tier.value);
+      try {
+        const r = await api("/api/pricing/quote?" + q);
+        out.textContent = pv === "free" ? (m + " min " + r.tier + " -> Rp 0 (FREE)") : (m + " min " + r.tier + " -> " + fmtMoney(r.amount));
+        renderPromoTxt(np, nchk, r);
+      } catch (e) {}
     };
-    min.oninput = upd; tier.onchange = upd; upd();
+    min.oninput = upd; tier.onchange = upd; if (pay) pay.onchange = upd; if (nchk) nchk.onchange = upd; upd();
+  }
+  const amin = $("#addmin"), apay = $("#addpay"), ap = $("#addpromo"), achk = $("#add-apply-promo"), awrap = $("#add-promo-wrap");
+  if (amin && ap && p.session) {
+    const updAdd = async function () {
+      const m = Math.max(1, Math.min(1440, +amin.value || 0));
+      const pv = apay ? apay.value : "tunai";
+      if (awrap) awrap.style.display = pv === "free" ? "none" : "flex";
+      const actTier = (S.tiers || []).find(t => p.session.tier && String(t.tier_name).toUpperCase() === String(p.session.tier).toUpperCase());
+      const tid = actTier ? actTier.id : (p.session.tier_id || p.default_tier_id || "");
+      const q = new URLSearchParams({ minutes: m, pay_method: pv, console_model: p.console_model || "" }); if (tid) q.set("tier_id", tid);
+      try {
+        const r = await api("/api/pricing/quote?" + q);
+        renderPromoTxt(ap, achk, r);
+        if (pv !== "free" && !(r.promo_preview && (r.promo_preview.bonus_minutes || (r.promo_preview.bonus_items || []).length))) {
+          ap.textContent = fmtMoney(r.amount) + " (" + r.tier + ")";
+        }
+      } catch (e) {}
+    };
+    amin.oninput = updAdd; if (apay) apay.onchange = updAdd; if (achk) achk.onchange = updAdd; updAdd();
   }
 }
 
@@ -1895,8 +1970,12 @@ async function startSession(p) {
   }
   if (minutes < 1) return toast("Enter the number of minutes", "err");
   try {
-    const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: ($("#newpay") || {}).value || "tunai" }) });
-    toast("Session started on " + p.name + ": " + minutes + " min, " + fmtMoney(r.transaction.amount_paid), "ok");
+    const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
+    const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: ($("#newpay") || {}).value || "tunai", apply_promo: applyPromo }) });
+    const bonusParts = [];
+    if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
+    if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
+    toast("Sesi dimulai di " + p.name + ": " + minutes + " mnt, " + fmtMoney(r.transaction.amount_paid) + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
     refreshToday(); loadShift();
     closeDialog();
   } catch (e) { toast(e.message, "err"); }
@@ -1905,8 +1984,12 @@ async function addTime(p) {
   const minutes = +$("#addmin").value || 0;
   if (minutes < 1) return toast("Enter the number of minutes", "err");
   try {
-    const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", body: JSON.stringify({ minutes: minutes, pay_method: ($("#addpay") || {}).value || "tunai" }) });
-    toast("Added " + minutes + " min on " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (r.delivered === false ? " - the agent is offline; it will sync on reconnect" : ""), "ok");
+    const applyPromo = $("#add-apply-promo") ? $("#add-apply-promo").checked : true;
+    const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", body: JSON.stringify({ minutes: minutes, pay_method: ($("#addpay") || {}).value || "tunai", apply_promo: applyPromo }) });
+    const bonusParts = [];
+    if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
+    if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
+    toast("Tambah " + minutes + " mnt di " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
     refreshToday(); loadShift();
     closeDialog();
   } catch (e) { toast(e.message, "err"); }
@@ -1997,7 +2080,7 @@ async function loadLedger() {
     <div class="filters">
       <div><label>Tanggal</label><input id="l-date" type="date"></div>
       <div><label>Unit</label><select id="l-pc"><option value="">Semua Unit</option>${pcs.map(function (p) { return `<option value="${p.id}">${esc(p.name)}</option>`; }).join("")}</select></div>
-      <div><label>Jenis</label><select id="l-kind"><option value="">Semua</option><option value="sale">Sewa Baru</option><option value="add_time">Tambah Waktu</option><option value="free">Free</option></select></div>
+      <div><label>Jenis</label><select id="l-kind"><option value="">Semua</option><option value="sale">Sewa Baru</option><option value="add_time">Tambah Waktu</option><option value="bonus">Bonus Promo</option><option value="free">Free</option></select></div>
       <button class="primary" id="l-go">Terapkan</button><button type="button" class="ghost" id="l-reset">Hari Ini</button>
     </div>
     <div id="l-table"></div>`;
@@ -2025,7 +2108,7 @@ async function loadLedgerRows() {
       <tbody>${rows.map(function (t) {
         const pm = String(t.pay_method || "tunai").toLowerCase();
         const pmLabel = pm === "free" ? `<span class="badge free">FREE</span>` : (pm === "qris" ? `<span class="badge in_use">QRIS</span>` : `<span class="badge">${esc(pm.toUpperCase())}</span>`);
-        const kindLbl = t.kind === "add_time" ? "Tambah Waktu" : t.kind === "saved_minutes" ? "Sisa Member" : "Sewa Baru";
+        const kindLbl = t.kind === "bonus" ? "Bonus Promo" : t.kind === "add_time" ? "Tambah Waktu" : t.kind === "saved_minutes" ? "Sisa Member" : "Sewa Baru";
         return `<tr>
         <td class="small muted">${localStamp(t.sold_at)}</td><td><b>${esc(t.pc_name)}</b></td><td>${esc(kindLbl)}</td><td>${esc(t.tier || "-")}</td><td>${pmLabel}</td>
         <td class="num">${t.duration_minutes} m</td><td class="num"><b>${fmtMoney(t.amount_paid)}</b></td><td>${esc(t.cashier || "-")}</td>
@@ -2098,7 +2181,7 @@ async function loadReportBody() {
     <h3 style="margin-top:0">Riwayat shift (tutup kas)</h3>
     ${shifts.length ? `<div class="table-wrap"><table><thead><tr><th>Shift</th><th>Jam Buka - Tutup</th><th>Ditutup / Dibuka</th><th class="num">Sewa</th><th class="num">F&amp;B</th><th class="num">Pengeluaran</th><th class="num">Selisih</th><th>Struk</th></tr></thead>
     <tbody>${shifts.map(function (s) {
-      const opener = shiftWho(s.opened_by);
+      const opener = shiftWho(s.opened_by_username || s.opened_by);
       const closer = s.closed_by ? esc(s.closed_by) : '<span class="badge available">Aktif</span>';
       return `<tr><td><b>${esc(shiftShortLabel(s))}</b><div class="small muted">ID #${s.id}</div></td>
         <td class="small">${localStamp(s.opened_at)} - ${s.closed_at ? localStamp(s.closed_at) : "sekarang"}</td>
@@ -2257,7 +2340,7 @@ async function loadShift() {
         pill.className = "sb-shift-card open";
         pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot ok"></span>Shift Aktif</span><span>#${b.id}</span></div>
           <div class="sb-shift-title">${esc(shiftShortLabel(b))}</div>
-          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB · Kasir ${esc(shiftWho(b.opened_by))}</div>
+          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB · Kasir ${esc(shiftWho(b.opened_by_username || b.opened_by))}</div>
           <div class="sb-shift-val">${fmtMoney(b.kas_seharusnya)}</div>
           <div class="sb-shift-sub" style="margin-top:-4px">Estimasi uang di laci</div>
           <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup Shift</button>`;
@@ -2304,24 +2387,34 @@ function bukaShiftModal() {
 function shiftRows(r) {
   const sewa = r.sewa_tunai + r.sewa_qris, fnb = r.fnb_tunai + r.fnb_qris;
   const keluar = r.pengeluaran_laci + r.pengeluaran_rekening;
+  const freeCnt = Number(r.sewa_free_count || 0), freeMin = Number(r.sewa_free_minutes || 0), freeFnb = Number(r.fnb_free_count || 0);
   return `<dl class="kv">
     <dt>Sewa (${r.sewa_count} sesi, ${r.sewa_minutes} menit)</dt><dd>${fmtMoney(sewa)}</dd>
-    <dt>F&B (${r.fnb_count} struk)</dt><dd>${fmtMoney(fnb)}</dd>
+    <dt>F&amp;B (${r.fnb_count} struk)</dt><dd>${fmtMoney(fnb)}</dd>
     <dt>QRIS (tidak di laci)</dt><dd>${fmtMoney(r.sewa_qris + r.fnb_qris)}</dd>
+    <dt>Gratis / Bonus Promo</dt><dd><span class="badge free">FREE</span> ${freeCnt} sesi (${freeMin} mnt)${freeFnb ? ` · ${freeFnb} item` : ""} <span class="small muted">(Rp 0, tidak masuk kas)</span></dd>
     <dt>Pengeluaran</dt><dd>${fmtMoney(keluar)}</dd>
     <dt>Kas awal</dt><dd>${fmtMoney(r.kas_awal)}</dd>
-    <dt class="small" style="align-self:center">− pengeluaran laci</dt><dd class="small">${fmtMoney(r.pengeluaran_laci)}</dd>
+    <dt class="small" style="align-self:center">- pengeluaran laci</dt><dd class="small">${fmtMoney(r.pengeluaran_laci)}</dd>
     <dt><b>Seharusnya di laci</b></dt><dd><b>${fmtMoney(r.kas_seharusnya)}</b></dd>
   </dl>`;
 }
 
 function tutupKasModal() {
+  if (window.ensureRealKasirName) {
+    window.ensureRealKasirName(openTutupKasModalBody, "Sebelum tutup kas & unduh PDF laporan shift, wajib ganti username dari kasir1/kasir2 ke nama aslimu.");
+    return;
+  }
+  openTutupKasModalBody();
+}
+function openTutupKasModalBody() {
   const r = S.shift;
+  if (!r) return;
   const d = document.createElement("div"); d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>Tutup Shift (${esc(shiftShortLabel(r))} · #${r.id})<button class="close" id="tclose" aria-label="Tutup">${IC.x}</button></h2>
     <div class="shift-rule">
-      <b>Serah terima / Ganti Kasir:</b> hitung uang fisik di laci sekarang, lalu klik <b>Tutup Shift Sekarang</b>. Setelah shift ini tertutup, kasir berikutnya tinggal klik <b>Buka Shift</b> untuk mulai shift baru yang terpisah.
+      <b>Serah terima / Ganti Kasir:</b> hitung uang fisik di laci sekarang, lalu klik <b>Tutup Shift Sekarang</b>. PDF laporan shift otomatis terunduh dan siap dikirim ke WhatsApp Owner.
     </div>
     ${shiftRows(r)}
     <label>Uang fisik dihitung di laci</label>
@@ -2331,8 +2424,8 @@ function tutupKasModal() {
     <label>Ditinggal di laci untuk kasir/shift berikutnya (opsional)</label>
     <input id="tdit" type="number" min="0" value="0">
     <label>Keterangan (wajib kalau ada selisih)</label>
-    <input id="tnote" placeholder="mis. serah terima ke kasir2, kembalian kurang…">
-    <div class="actions"><button class="danger" id="tgo" style="min-height:42px;font-weight:700">Tutup Shift Sekarang</button><button class="ghost" id="tcancel">Batal</button></div>
+    <input id="tnote" placeholder="mis. serah terima ke kasir berikutnya, kembalian kurang...">
+    <div class="actions"><button class="danger" id="tgo" style="min-height:42px;font-weight:700">Tutup Shift &amp; Unduh PDF</button><button class="ghost" id="tcancel">Batal</button></div>
     <div class="err" id="terr"></div>
   </div>`;
   d.onclick = function (e) { if (e.target === d) d.remove(); };
@@ -2351,11 +2444,22 @@ function tutupKasModal() {
         kas_fisik: +$("#tfisik").value || 0, catatan: $("#tnote").value || null, kas_ditinggal: +$("#tdit").value || 0 }) });
       d.remove(); loadShift(); refreshToday();
       laporanModal(out);
-    } catch (e) { $("#terr").textContent = e.message; }
+    } catch (e) {
+      if (e.code === "rename_required" && window.ensureRealKasirName) {
+        d.remove();
+        window.ensureRealKasirName(openTutupKasModalBody, e.message);
+        return;
+      }
+      $("#terr").textContent = e.message;
+    }
   };
 }
 
 function laporanModal(r) {
+  if (window.showShiftWaReminderCard) {
+    window.showShiftWaReminderCard(r, "Tutup Shift");
+    return;
+  }
   const d = document.createElement("div"); d.className = "back";
   d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
     <h2>Laporan tutup kas - Shift #${r.id}<button class="close" id="lclose" aria-label="Tutup">${IC.x}</button></h2>
@@ -2490,7 +2594,7 @@ function renderKasirShift() {
   }
   const r = S.shift;
   box.innerHTML = `<div class="kasir-shift-bar open">
-      <div><b style="color:#86efac;font-size:14px">Shift Aktif: ${esc(shiftShortLabel(r))} (#${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB oleh <b>${esc(shiftWho(r.opened_by))}</b> · Ganti kasir? Tutup shift ini dulu lalu kasir baru buka shift.</div></div>
+      <div><b style="color:#86efac;font-size:14px">Shift Aktif: ${esc(shiftShortLabel(r))} (#${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB oleh <b>${esc(shiftWho(r.opened_by_username || r.opened_by))}</b> · Ganti kasir? Tutup shift ini dulu lalu kasir baru buka shift.</div></div>
       <button type="button" class="shift-top-btn close-s" id="ks-close">Tutup Shift</button>
     </div>
     <div class="stats">
@@ -2672,6 +2776,7 @@ function renderNpList(products) {
 window.addEventListener("DOMContentLoaded", boot);
 </script>
 <script src="/static/jsqr.min.js"></script>
+<script src="/static/shift_pdf.js"></script>
 <script src="/static/warnet_ext.js"></script>
 <script src="/static/help_tour.js"></script>
 </body>

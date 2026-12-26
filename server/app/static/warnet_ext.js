@@ -335,20 +335,167 @@ window.openPc = async function (id) {
           note = note + ` [parental ${done}/${checks.length}]`;
         }
         try {
+          const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
           const r = await api(`/api/pcs/${p.id}/sessions`, { method: "POST", body: JSON.stringify({
             tier_id: tierId ? +tierId : null, minutes, note: note || null,
             pay_method: ($("#newpay") || {}).value || "tunai",
             is_open_billing: isOpen,
+            apply_promo: applyPromo,
             voucher_code: ($("#newvoucher") || {}).value || null,
             discount_amount: +($("#newdisc") || {}).value || 0,
           }) });
-          if (r && r.invoice_url) showInvoiceToast(isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`, r.invoice_url);
-          else toast(isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`, "ok");
+          const bonusParts = [];
+          if (r && r.bonus_minutes > 0) bonusParts.push(`+${r.bonus_minutes} mnt GRATIS`);
+          if (r && Array.isArray(r.bonus_items) && r.bonus_items.length) bonusParts.push(`Bonus F&B: ${r.bonus_items.map(i => `${i.qty}x ${i.product_nama}`).join(", ")} GRATIS`);
+          const msgTxt = (isOpen ? `Open Billing dimulai di ${p.name}` : `Sesi dimulai di ${p.name}: ${fmtMoney(r.transaction.amount_paid)}`) + (bonusParts.length ? ` | ${bonusParts.join(" + ")}` : "");
+          if (r && r.invoice_url) showInvoiceToast(msgTxt, r.invoice_url);
+          else toast(msgTxt, "ok", bonusParts.length ? 8000 : 4000);
           refreshToday(); loadShift(); closeDialog();
         } catch (e) { toast(e.message, "err"); }
       };
     }
   }
+};
+
+/* ---------- Promo & Paket Bonus Tab (Kasir & Owner) ---------- */
+window.loadPromosTab = async function () {
+  const el = $("#tab-promos"); if (!el) return;
+  el.innerHTML = `<div class="empty">Memuat daftar promo...</div>`;
+  try {
+    const [vRes, pRes] = await Promise.all([api("/api/vouchers"), api("/api/products")]);
+    const vouchers = vRes.vouchers || [];
+    const products = (pRes.products || []).filter(p => p.is_active !== false);
+    const fmtExp = (iso) => iso ? new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso)) + " WIB" : "Tanpa batas";
+    const statusBadge = (st) => {
+      if (st === "active") return `<span class="badge available">AKTIF</span>`;
+      if (st === "expired") return `<span class="badge offline">BERAKHIR</span>`;
+      if (st === "upcoming") return `<span class="badge warn">TERJADWAL</span>`;
+      if (st === "exhausted") return `<span class="badge offline">HABIS</span>`;
+      return `<span class="badge offline">NONAKTIF</span>`;
+    };
+    const ruleText = (v) => {
+      const minLbl = v.min_minutes ? `Min. main ${v.min_minutes >= 60 ? (Math.round(v.min_minutes / 6) / 10) + " jam" : v.min_minutes + " mnt"}` : "Tanpa minimum";
+      let bonus = "";
+      if (v.bonus_minutes > 0) bonus = `Gratis ${v.bonus_minutes} mnt`;
+      else if (v.bonus_product_id) bonus = `Gratis ${v.bonus_product_qty || 1}x ${v.bonus_product_nama || "Item F&B"}`;
+      else if (v.jenis === "persen") bonus = `Diskon ${v.nilai}%`;
+      else bonus = `Diskon ${fmtMoney(v.nilai)}`;
+      const extra = [v.kelipatan ? "kelipatan" : "sekali", v.device_filter && v.device_filter !== "all" ? v.device_filter.toUpperCase() : "Semua PS", v.auto_apply ? "otomatis" : "kode manual"].join(" · ");
+      return `${minLbl} -> ${bonus} (${extra})`;
+    };
+    const defExp = "2027-01-01T00:00";
+    el.innerHTML = `
+      <div class="panel-head">
+        <div>
+          <h3>Promo &amp; Paket Bonus</h3>
+          <p>Bonus menit atau gratis makanan/minuman otomatis diterapkan saat mulai sesi / tambah waktu. Promo lewat batas waktu otomatis hilang.</p>
+        </div>
+      </div>
+      <div class="chip-row" style="margin-bottom:14px">
+        <span class="small muted" style="margin-right:4px">Template cepat:</span>
+        <button type="button" class="chip-btn" data-pr="2j30m">2 Jam Gratis 30 mnt</button>
+        <button type="button" class="chip-btn" data-pr="3j60m">3 Jam Gratis 1 Jam</button>
+        <button type="button" class="chip-btn" data-pr="2jfries">2 Jam Gratis French Fries</button>
+        <button type="button" class="chip-btn" data-pr="2jteh">2 Jam Gratis Es Teh M</button>
+      </div>
+      <form id="pr-form" class="filters" style="align-items:flex-end">
+        <div style="flex:1 1 200px"><label>Nama Promo</label><input id="pr-nama" placeholder="mis. Main 2 Jam Gratis 30 Menit" required></div>
+        <div style="flex:0 1 130px"><label>Kode (opsional)</label><input id="pr-kode" placeholder="AUTO"></div>
+        <div style="flex:0 1 130px"><label>Minimal Main (mnt)</label><input id="pr-min" type="number" min="0" max="1440" value="120"></div>
+        <div style="flex:0 1 150px"><label>Jenis Bonus</label><select id="pr-jenis">
+          <option value="bonus_menit">Gratis Menit</option>
+          <option value="bonus_item">Gratis Item F&amp;B</option>
+          <option value="nominal">Potongan Nominal (Rp)</option>
+          <option value="persen">Diskon Persen (%)</option>
+        </select></div>
+        <div id="pr-val-wrap" style="flex:0 1 120px"><label id="pr-val-lbl">Bonus Menit</label><input id="pr-val" type="number" min="1" value="30"></div>
+        <div id="pr-item-wrap" style="flex:1 1 190px;display:none"><label>Pilih Menu Gratis</label><select id="pr-prod">${products.map(p => `<option value="${p.id}" data-nm="${esc(p.nama)}">${esc(p.nama)} (${fmtMoney(p.harga)})</option>`).join("")}</select></div>
+        <div id="pr-qty-wrap" style="flex:0 1 70px;display:none"><label>Qty</label><input id="pr-qty" type="number" min="1" max="20" value="1"></div>
+        <div style="flex:0 1 120px"><label>Berlaku Unit</label><select id="pr-dev">
+          <option value="all">Semua PS</option><option value="ps3">PS3</option><option value="ps4">PS4</option><option value="ps5">PS5</option>
+        </select></div>
+        <div style="flex:0 1 190px"><label>Berakhir (WIB, kosong = selamanya)</label><input id="pr-exp" type="datetime-local" value="${defExp}"></div>
+        <div style="width:100%;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;padding-top:4px">
+          <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">
+            <label style="display:flex;gap:7px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="pr-auto" checked> <span>Otomatis aktif di kasir</span></label>
+            <label style="display:flex;gap:7px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="pr-kel" checked> <span>Berlaku kelipatan</span></label>
+            <span class="small muted">Quick min: <a href="#" data-qm="60">1j</a> · <a href="#" data-qm="120">2j</a> · <a href="#" data-qm="180">3j</a> · <a href="#" data-qm="300">5j</a></span>
+          </div>
+          <button type="submit" class="primary" style="min-height:40px">Simpan Promo</button>
+        </div>
+      </form>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Promo</th><th>Aturan</th><th>Berakhir</th><th>Status</th><th class="num">Terpakai</th><th>Aksi</th></tr></thead>
+        <tbody>${vouchers.length ? vouchers.map(v => `<tr>
+          <td><b>${esc(v.nama)}</b><div class="small muted">${esc(v.kode)}${v.created_by ? " · oleh " + esc(v.created_by) : ""}</div></td>
+          <td>${esc(ruleText(v))}</td>
+          <td class="small">${esc(fmtExp(v.expires_at))}</td>
+          <td>${statusBadge(v.status || (v.is_active ? "active" : "inactive"))}</td>
+          <td class="num">${Number(v.terpakai || 0)}${v.kuota ? "/" + v.kuota : ""}</td>
+          <td style="white-space:nowrap">
+            <button type="button" class="small" data-ptog="${v.id}" data-pact="${v.is_active ? 0 : 1}">${v.is_active ? "Matikan" : "Aktifkan"}</button>
+            <button type="button" class="danger small" data-pdel="${v.id}">Hapus</button>
+          </td>
+        </tr>`).join("") : `<tr><td colspan="6" class="muted">Belum ada promo. Klik template cepat di atas untuk mulai.</td></tr>`}</tbody>
+      </table></div>`;
+
+    const syncJenis = () => {
+      const j = $("#pr-jenis").value;
+      const isItem = j === "bonus_item";
+      $("#pr-item-wrap").style.display = isItem ? "flex" : "none";
+      $("#pr-qty-wrap").style.display = isItem ? "flex" : "none";
+      $("#pr-val-wrap").style.display = isItem ? "none" : "flex";
+      $("#pr-val-lbl").textContent = j === "bonus_menit" ? "Bonus Menit" : j === "persen" ? "Diskon (%)" : "Potongan (Rp)";
+    };
+    $("#pr-jenis").onchange = syncJenis;
+    syncJenis();
+    el.querySelectorAll("[data-qm]").forEach(a => a.onclick = ev => { ev.preventDefault(); $("#pr-min").value = a.dataset.qm; });
+    el.querySelectorAll("[data-pr]").forEach(btn => btn.onclick = () => {
+      const k = btn.dataset.pr;
+      const pickProd = (kw) => products.find(p => String(p.nama || "").toLowerCase().includes(kw));
+      if (k === "2j30m") { $("#pr-nama").value = "Main 2 Jam Gratis 30 Menit"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_menit"; $("#pr-val").value = 30; }
+      if (k === "3j60m") { $("#pr-nama").value = "Main 3 Jam Gratis 1 Jam"; $("#pr-min").value = 180; $("#pr-jenis").value = "bonus_menit"; $("#pr-val").value = 60; }
+      if (k === "2jfries") { const pr = pickProd("fries"); $("#pr-nama").value = "Main 2 Jam Gratis French Fries"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_item"; if (pr) $("#pr-prod").value = pr.id; $("#pr-qty").value = 1; }
+      if (k === "2jteh") { const pr = pickProd("es teh manis m") || pickProd("es teh"); $("#pr-nama").value = "Main 2 Jam Gratis Es Teh Manis"; $("#pr-min").value = 120; $("#pr-jenis").value = "bonus_item"; if (pr) $("#pr-prod").value = pr.id; $("#pr-qty").value = 1; }
+      syncJenis();
+    });
+    $("#pr-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const j = $("#pr-jenis").value;
+      const expRaw = $("#pr-exp").value;
+      const payload = {
+        nama: $("#pr-nama").value.trim(),
+        kode: $("#pr-kode").value.trim() || undefined,
+        jenis: j,
+        min_minutes: +$("#pr-min").value || 0,
+        bonus_minutes: j === "bonus_menit" ? (+$("#pr-val").value || 30) : 0,
+        nilai: j === "bonus_item" ? (+$("#pr-qty").value || 1) : (+$("#pr-val").value || 10),
+        bonus_product_id: j === "bonus_item" ? +$("#pr-prod").value : null,
+        bonus_product_qty: +$("#pr-qty").value || 1,
+        device_filter: $("#pr-dev").value,
+        auto_apply: $("#pr-auto").checked,
+        kelipatan: $("#pr-kel").checked,
+        expires_at: expRaw ? `${expRaw}:00+07:00` : null,
+      };
+      try {
+        await api("/api/vouchers", { method: "POST", body: JSON.stringify(payload) });
+        toast("Promo berhasil disimpan!", "ok");
+        window.loadPromosTab();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    el.querySelectorAll("[data-ptog]").forEach(b => b.onclick = async () => {
+      try {
+        await api(`/api/vouchers/${b.dataset.ptog}`, { method: "PATCH", body: JSON.stringify({ is_active: b.dataset.pact === "1" }) });
+        toast("Status promo diperbarui", "ok");
+        window.loadPromosTab();
+      } catch (e) { toast(e.message, "err"); }
+    });
+    el.querySelectorAll("[data-pdel]").forEach(b => b.onclick = async () => {
+      if (!confirm("Hapus promo ini?")) return;
+      try { await api(`/api/vouchers/${b.dataset.pdel}`, { method: "DELETE" }); window.loadPromosTab(); }
+      catch (e) { toast(e.message, "err"); }
+    });
+  } catch (e) { el.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; }
 };
 
 /* ---------- Member & Promo Tab ---------- */
@@ -376,16 +523,12 @@ async function loadMembersTab() {
         </tbody></table>
       </div>
       <div>
-        <h3>Voucher & Promo (${vRes.vouchers.length})</h3>
-        <div class="filters">
-          <div><label>Kode</label><input id="vc-kode" placeholder="PROMO10" style="width:110px"></div>
-          <div><label>Nama</label><input id="vc-nama" placeholder="Diskon Akhir Pekan"></div>
-          <div><label>Jenis</label><select id="vc-jenis"><option value="persen">Persen (%)</option><option value="nominal">Nominal (Rp)</option><option value="gratis_menit">Gratis Menit</option></select></div>
-          <div><label>Nilai</label><input id="vc-nilai" type="number" value="10" style="width:90px"></div>
-          <button class="primary" id="vc-add">Buat Voucher</button>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <h3 style="margin:0">Voucher &amp; Promo (${vRes.vouchers.length})</h3>
+          <button type="button" class="primary small" id="vc-open-promos">Kelola Promo Paket</button>
         </div>
         <table><tbody>${vRes.vouchers.map(v => `<tr>
-          <td><b>${esc(v.kode)}</b> - ${esc(v.nama)}<div class="small muted">${esc(v.jenis)}: ${v.nilai} · Terpakai ${v.terpakai}${v.kuota ? "/"+v.kuota : ""}</div></td>
+          <td><b>${esc(v.kode)}</b> - ${esc(v.nama)}<div class="small muted">${esc(v.jenis)} · Terpakai ${v.terpakai}${v.kuota ? "/"+v.kuota : ""} · ${esc(v.status || (v.is_active ? "active" : "inactive"))}</div></td>
           <td><button class="danger small" data-vdel="${v.id}">Hapus</button></td>
         </tr>`).join("")}</tbody></table>
         <hr><h3>Aksesori Sesi (Stik / Headset)</h3>
@@ -409,10 +552,7 @@ async function loadMembersTab() {
     await api(`/api/members/${b.dataset.topup}/topup`, { method: "POST", body: JSON.stringify({ amount: amt }) });
     toast("Saldo ditambahkan", "ok"); loadMembersTab();
   });
-  $("#vc-add").onclick = async () => {
-    await api("/api/vouchers", { method: "POST", body: JSON.stringify({ kode: $("#vc-kode").value, nama: $("#vc-nama").value, jenis: $("#vc-jenis").value, nilai: +$("#vc-nilai").value || 10 }) });
-    toast("Voucher dibuat", "ok"); loadMembersTab();
-  };
+  const op = $("#vc-open-promos"); if (op) op.onclick = () => switchTab("promos");
   el.querySelectorAll("[data-vdel]").forEach(b => b.onclick = async () => {
     await api(`/api/vouchers/${b.dataset.vdel}`, { method: "DELETE" }); loadMembersTab();
   });
@@ -609,6 +749,7 @@ async function loadOpsTab() {
             <h3 style="margin:0 0 4px">Absen Kasir (Geofence GPS Rental)</h3>
             <div class="small muted">Titik rental: <b>${Number(gf.lat).toFixed(6)}, ${Number(gf.lng).toFixed(6)}</b> · Radius izin: <b>${Math.round(Number(gf.radius_m))} m</b></div>
             <div class="small" style="margin-top:6px">Akun login: <b>${esc(meAtt.user.full_name)}</b> (${esc(meAtt.user.username)}) · Status: ${isOpen ? `<span style="color:#86efac;font-weight:700">Sedang Bertugas</span> <span class="muted">(masuk ${localStamp(meAtt.open_attendance.clock_in)})</span>` : `<span class="muted">Belum Absen Masuk</span>`}</div>
+            ${window.isGenericKasirName && window.isGenericKasirName(meAtt.user.username) ? `<div class="warnbox" style="margin:8px 0 0">Username masih <b>${esc(meAtt.user.username)}</b>. Sebelum <b>Absen Pulang (Clock Out)</b> kamu wajib mengganti ke nama asli (kartu ganti username muncul otomatis).</div>` : ""}
           </div>
           <div style="display:flex;gap:8px;align-items:center">
             <button class="${isOpen ? "danger" : "primary"}" id="att-gps-btn">${isOpen ? "Absen Pulang (GPS)" : "Absen Masuk (GPS)"}</button>
@@ -686,9 +827,10 @@ async function loadOpsTab() {
         { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
       );
     });
-    $("#att-gps-btn").onclick = async () => {
+    const runAttendanceGps = async () => {
       const msg = $("#att-gps-msg");
       const btn = $("#att-gps-btn");
+      if (!msg || !btn) return;
       btn.disabled = true;
       msg.innerHTML = `<span class="muted">Mengambil lokasi GPS perangkat...</span>`;
       try {
@@ -696,11 +838,26 @@ async function loadOpsTab() {
         const res = await api("/api/attendance/check", { method: "POST", body: JSON.stringify({ lat: g.lat, lng: g.lng }) });
         const lbl = res.action === "clock_in" ? "Absen Masuk berhasil" : "Absen Pulang berhasil";
         toast(`${lbl} (${res.distance_m} m dari rental)`, "ok", 5000);
+        if (res.action === "clock_out" && res.shift_report && window.showShiftWaReminderCard) {
+          window.showShiftWaReminderCard(res.shift_report, "Clock Out (Absen Pulang)");
+        }
         loadOpsTab();
       } catch (e) {
+        if (e.code === "rename_required" && window.ensureRealKasirName) {
+          btn.disabled = false;
+          window.ensureRealKasirName(runAttendanceGps, e.message);
+          return;
+        }
         msg.innerHTML = `<span style="color:#fca5a5">${esc(e.message || e)}</span>`;
         toast(e.message || String(e), "err", 6000);
       } finally { btn.disabled = false; }
+    };
+    $("#att-gps-btn").onclick = () => {
+      if (isOpen && window.ensureRealKasirName) {
+        window.ensureRealKasirName(runAttendanceGps, "Sebelum absen pulang (clock out) & mengunduh PDF laporan shift, wajib ganti username dari kasir1/kasir2 ke nama aslimu.");
+        return;
+      }
+      runAttendanceGps();
     };
     const gfSave = $("#gf-save");
     if (gfSave) gfSave.onclick = async () => {
