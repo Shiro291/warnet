@@ -2313,7 +2313,7 @@ window.loadOwnerTab = async function () {
         <div class="filters">
           <div><label>Judul Promo</label><input id="wp-title" placeholder="Main 2 Jam Gratis 30 Menit"></div>
           <div style="flex:1;min-width:220px"><label>Detail Promo</label><input id="wp-detail" placeholder="Berlaku PS4 & PS5"></div>
-          <div><label>Berlaku Sampai</label><input id="wp-exp" value="1 Jan 2027"></div>
+          <div><label>Berlaku Sampai</label><input id="wp-exp" value="5 Januari 2027"></div>
           <div><label>Target WA (kosong = broadcast member)</label><input id="wp-to" placeholder="08xxx"></div>
           <div><label>URL Gambar/Poster (Kirimi)</label><input id="wp-media" placeholder="https://..."></div>
           <button class="primary" id="wp-send">Kirim Promo</button>

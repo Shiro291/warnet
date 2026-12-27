@@ -523,7 +523,7 @@ Deno.serve(async (req: Request) => {
           nama: "Test User", username: "test_user", kode_member: "PG-TEST", unit: "PS5 01", tier: "PS5",
           durasi: "2 jam", bonus_line: "\nBonus: +30 menit GRATIS", total: "40.000", metode: "TUNAI",
           seat: "PS5 01", items: "Sosis x2", promo_judul: "Main 2 Jam Gratis 30 Menit",
-          promo_detail: "Berlaku untuk PS4 & PS5!", berlaku_sampai: "1 Jan 2027",
+          promo_detail: "Berlaku untuk PS4 & PS5! Main 2, 4, atau 6 jam dapat bonus (+30 menit per 2 jam).", berlaku_sampai: "5 Januari 2027",
           invoice_url: `${String(br.public_url).replace(/\/+$/, "")}/invoice/demo`, code: "123456",
         },
         messageKirimi: slug ? undefined : (customMsg || `Tes kirim WA dari *${br.cafe_name}* via Fonnte (tanpa auto-reply).`),
