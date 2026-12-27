@@ -176,6 +176,7 @@ function renderAuth(defaultTab = "login", errMsg = "") {
       <input id="r-wa" type="tel" placeholder="081234567890" required>
       <label for="r-pw">Password (min. 6 karakter)</label>
       <input id="r-pw" type="password" autocomplete="new-password" placeholder="Buat password" required>
+      <input id="r-hp" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0" aria-hidden="true">
       <div class="err" id="e-reg"></div>
       <button class="btn primary" type="submit">Daftar &amp; Lanjut ke TV</button>
     </form>
@@ -206,7 +207,7 @@ function renderAuth(defaultTab = "login", errMsg = "") {
     e.preventDefault();
     $("#e-reg").textContent = "";
     try {
-      const r = await api("/api/auth/register-member", { method: "POST", body: JSON.stringify({ nama: $("#r-nama").value.trim(), whatsapp: $("#r-wa").value.trim(), password: $("#r-pw").value }) });
+      const r = await api("/api/auth/register-member", { method: "POST", body: JSON.stringify({ nama: $("#r-nama").value.trim(), whatsapp: $("#r-wa").value.trim(), password: $("#r-pw").value, website: ($("#r-hp") && $("#r-hp").value) || "" }) });
       localStorage.setItem(TOKEN_KEY, r.access_token);
       await autoCheckin();
     } catch (ex) { $("#e-reg").textContent = ex.message; }

@@ -12,6 +12,11 @@ const CORS: Record<string, string> = {
 };
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
+async function piiDecMany(vals: Array<string | null | undefined>): Promise<Array<string | null>> {
+  if (!vals.length) return [];
+  const { data } = await db.rpc("pii_dec_many", { p_vals: vals.map((v) => v ?? null) });
+  return Array.isArray(data) ? data.map((x) => (x == null ? null : String(x))) : vals.map((v) => (v ? String(v) : null));
+}
 const enc = new TextEncoder();
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
@@ -552,11 +557,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // HR: Employees, Absen PIN + GPS, Kasbon, Payroll
+    // HR: Employees, Absen PIN + GPS, Kasbon, Payroll (strip pin_code from list response!)
     if (path === "/api/employees" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
       const [emR, atR, kbR, pyR, gf] = await Promise.all([
-        db.from("employees").select("*").eq("is_active", true).order("id"),
+        db.from("employees").select("id,nama,jabatan,gaji_pokok,is_active,created_at").eq("is_active", true).order("id"),
         db.from("attendances").select("*").order("clock_in", { ascending: false }).limit(50),
         db.from("kasbons").select("*").eq("lunas", false).order("created_at", { ascending: false }),
         db.from("payrolls").select("*").order("paid_at", { ascending: false }).limit(20),
@@ -568,13 +573,18 @@ Deno.serve(async (req: Request) => {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
       const b = await rBody(req), nama = String(b.nama || "").trim();
       if (!nama) return err(422, "invalid_name", "Nama karyawan wajib diisi.");
-      const { data, error } = await db.from("employees").insert({ nama, jabatan: String(b.jabatan || "Kasir"), pin_code: String(b.pin_code || "1234"), gaji_pokok: Math.max(0, Math.floor(Number(b.gaji_pokok) || 0)) }).select().single();
+      const { data, error } = await db.from("employees").insert({ nama, jabatan: String(b.jabatan || "Kasir"), pin_code: String(b.pin_code || "1234"), gaji_pokok: Math.max(0, Math.floor(Number(b.gaji_pokok) || 0)) }).select("id,nama,jabatan,gaji_pokok,is_active,created_at").single();
       return error ? err(400, "employee_error", error.message) : json({ employee: data }, 201);
     }
     if (path === "/api/employees/absen" && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
-      const { data: emp } = await db.from("employees").select("*").eq("id", Number(b.employee_id)).maybeSingle();
-      if (!emp || String(emp.pin_code) !== String(b.pin_code || "")) return err(401, "wrong_pin", "PIN karyawan salah.");
+      const empIdNum = parsePosInt(b.employee_id, 1, 999999);
+      if (!empIdNum) return err(422, "invalid_employee", "ID karyawan tidak valid.");
+      const { data: rl } = await db.rpc("check_rate_limit", { p_bucket: `absen:pin:${empIdNum}`, p_limit: 8, p_window_seconds: 600 });
+      if (rl && !rl.allowed) return err(429, "rate_limited", `Terlalu banyak percobaan PIN. Coba lagi dalam ${rl.retry_after || 60} detik.`);
+      const { data: emp } = await db.from("employees").select("id,nama,pin_code").eq("id", empIdNum).maybeSingle();
+      const { data: pinOk } = emp?.pin_code ? await db.rpc("pin_verify_pg", { p_pin: String(b.pin_code || ""), p_hash: String(emp.pin_code) }) : { data: false };
+      if (!emp || !pinOk) return err(401, "wrong_pin", "PIN karyawan salah.");
       const coords = parseGpsCoords(b);
       if (!coords) return err(422, "gps_required", "Izin lokasi GPS wajib aktif untuk absen di area rental.");
       const gf = await getAttendanceGeofence();
@@ -638,8 +648,20 @@ Deno.serve(async (req: Request) => {
     // Playbox
     if (path === "/api/playbox" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const isOw = OWNER_ROLES.has(String(u.role));
       const [uR, rR] = await Promise.all([db.from("playbox_units").select("*").order("kode"), db.from("playbox_rentals").select("*").order("started_at", { ascending: false }).limit(100)]);
-      return json({ units: uR.data || [], rentals: rR.data || [] });
+      const rawRentals = rR.data || [];
+      let rentals = rawRentals;
+      if (isOw && rawRentals.length) {
+        const [hps, addrs] = await Promise.all([
+          piiDecMany(rawRentals.map((r) => r.penyewa_hp)),
+          piiDecMany(rawRentals.map((r) => r.penyewa_alamat)),
+        ]);
+        rentals = rawRentals.map((r, i) => ({ ...r, penyewa_hp: hps[i], penyewa_alamat: addrs[i], has_wa: Boolean(r.penyewa_hp) }));
+      } else {
+        rentals = rawRentals.map((r) => ({ ...r, penyewa_hp: null, penyewa_alamat: null, has_wa: Boolean(r.penyewa_hp) }));
+      }
+      return json({ units: uR.data || [], rentals });
     }
     if (path === "/api/playbox/units" && method === "POST") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
@@ -651,10 +673,11 @@ Deno.serve(async (req: Request) => {
       const { data: unit } = await db.from("playbox_units").select("*").eq("id", Number(b.playbox_id)).maybeSingle();
       if (!unit || unit.status !== "tersedia") return err(409, "playbox_unavailable", "Unit Playbox tidak tersedia.");
       const jam = parsePosInt(b.durasi_jam ?? 24, 1, 720) ?? 24;
-      const { data: rental, error } = await db.from("playbox_rentals").insert({ playbox_id: unit.id, penyewa_nama: String(b.penyewa_nama || "").trim(), penyewa_hp: String(b.penyewa_hp || "").trim(), total_biaya: Math.max(0, Math.floor(Number(b.total_biaya) || 0)), due_at: new Date(Date.now() + jam * 3600_000).toISOString(), cashier: u.username }).select().single();
-      if (error) return err(400, "rental_error", error.message);
+      const { data: rentalRaw, error } = await db.from("playbox_rentals").insert({ playbox_id: unit.id, penyewa_nama: String(b.penyewa_nama || "").trim(), penyewa_hp: String(b.penyewa_hp || "").trim(), total_biaya: Math.max(0, Math.floor(Number(b.total_biaya) || 0)), due_at: new Date(Date.now() + jam * 3600_000).toISOString(), cashier: u.username }).select().single();
+      if (error) return err(400, "rental_error", "Gagal membuat sewa Playbox.");
       await db.from("playbox_units").update({ status: "disewa" }).eq("id", unit.id);
-      return json({ rental }, 201);
+      const isOw = OWNER_ROLES.has(String(u.role));
+      return json({ rental: { ...rentalRaw, penyewa_hp: isOw ? String(b.penyewa_hp || "").trim() : null, penyewa_alamat: null, has_wa: Boolean(rentalRaw.penyewa_hp) } }, 201);
     }
     const pbRetM = path.match(/^\/api\/playbox\/rentals\/(\d+)\/return$/);
     if (pbRetM && method === "POST") {
@@ -700,8 +723,11 @@ Deno.serve(async (req: Request) => {
     if (path === "/api/ads" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ ads: (await db.from("tv_ad_slides").select("*").order("sort_order").order("id")).data || [] }); }
     if (path === "/api/ads" && method === "POST") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
-      const { data, error } = await db.from("tv_ad_slides").insert({ title: String(b.title || "").trim(), image_url: String(b.image_url || "").trim() }).select().single();
-      return error ? err(400, "ad_error", error.message) : json({ ad: data }, 201);
+      const imgUrl = String(b.image_url || "").trim();
+      const safeImg = /^https?:\/\//i.test(imgUrl) || /^\/static\/[a-zA-Z0-9._-]+$/.test(imgUrl) || /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/.test(imgUrl);
+      if (!imgUrl || imgUrl.length > 1_048_576 || !safeImg) return err(422, "invalid_image_url", "URL gambar harus http/https, /static/..., atau data:image yang valid.");
+      const { data, error } = await db.from("tv_ad_slides").insert({ title: String(b.title || "").trim().slice(0, 120), image_url: imgUrl }).select().single();
+      return error ? err(400, "ad_error", "Gagal menyimpan iklan.") : json({ ad: data }, 201);
     }
     const adDelM = path.match(/^\/api\/ads\/(\d+)$/);
     if (adDelM && method === "DELETE") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; await db.from("tv_ad_slides").delete().eq("id", Number(adDelM[1])); return new Response(null, { status: 204, headers: CORS }); }
@@ -826,6 +852,9 @@ Deno.serve(async (req: Request) => {
     // Smart Anti-Collision QRIS Notification Webhook (Android Owner App v1.5+)
     // Rules: strictly Kasir-gated (qris_auto_verify_enabled must be ON), deduped, FIFO unexpired, ambiguity-safe, atomic CAS.
     if (path === "/api/public/qris-webhook" && method === "POST") {
+      const whIp = (req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0] || "unknown").trim().slice(0, 64);
+      const { data: whRl } = await db.rpc("check_rate_limit", { p_bucket: `qriswh:${whIp}`, p_limit: 30, p_window_seconds: 60 });
+      if (whRl && !whRl.allowed) return err(429, "rate_limited", "Terlalu banyak request webhook.");
       const savedSec = String((await getSet("qris_webhook_secret", "")) || "").trim();
       const gotSec = (req.headers.get("x-webhook-secret") || "").trim();
       if (!savedSec || !gotSec || !tsEq(savedSec, gotSec)) return err(401, "invalid_secret", "Webhook secret tidak valid.");
@@ -907,7 +936,7 @@ Deno.serve(async (req: Request) => {
 
       if (ord.order_type === "fnb") {
         const items = ord.items_json ? JSON.parse(ord.items_json) : [];
-        const { data: sale } = await db.from("pos_sales").insert({ pay_method: "qris", seat: ord.pc_name, note: ord.order_code, total: ord.base_amount, cashier: "qris-auto", receipt_token: randHex(12) }).select().single();
+        const { data: sale } = await db.from("pos_sales").insert({ pay_method: "qris", seat: ord.pc_name, note: ord.order_code, total: ord.base_amount, cashier: "qris-auto", receipt_token: randHex(12), member_id: ord.member_id || null }).select().single();
         if (sale && items.length) {
           await db.from("pos_sale_items").insert(items.map((i: Record<string, unknown>) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
           for (const it of items) {
@@ -934,5 +963,5 @@ Deno.serve(async (req: Request) => {
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di ops-api.`);
-  } catch (e) { console.error("ops-api error:", e); return err(500, "internal_error", String(e)); }
+  } catch (e) { console.error("ops-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
 });

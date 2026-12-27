@@ -39,7 +39,7 @@ async function openHpModal() {
   const row = (label, url, desc) => `<div style="margin:10px 0;padding:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;display:flex;gap:12px;align-items:center">
     <img src="${qr(url)}" alt="QR" style="width:86px;height:86px;background:#fff;border-radius:8px;padding:4px;flex-shrink:0">
     <div style="flex:1;min-width:0"><b>${esc(label)}</b><div class="small muted">${esc(desc)}</div>
-    <div style="display:flex;gap:6px;margin-top:6px"><input readonly value="${esc(url)}"><button onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(url)}');toast('Disalin!','ok')">Salin</button></div></div>
+    <div style="display:flex;gap:6px;margin-top:6px"><input readonly value="${esc(url)}"><button type="button" class="hp-copy-btn" data-copy-url="${esc(url)}">Salin</button></div></div>
   </div>`;
   d.innerHTML = `<div class="modal" style="max-width:640px" onclick="event.stopPropagation()">
     <h2>Scan QR dari HP<button class="close" id="hpclose">✕</button></h2>
@@ -52,6 +52,11 @@ async function openHpModal() {
   </div>`;
   d.onclick = e => { if (e.target === d) d.remove(); };
   document.body.appendChild(d);
+  d.querySelectorAll(".hp-copy-btn").forEach(btn => btn.onclick = () => {
+    const u = btn.dataset.copyUrl || "";
+    if (navigator.clipboard) navigator.clipboard.writeText(u).catch(() => {});
+    toast("Disalin!", "ok");
+  });
   $("#hpclose").onclick = () => d.remove();
 }
 
@@ -662,7 +667,7 @@ async function loadMembersTab() {
         </div>
         <table><thead><tr><th>Kode / Nama</th><th class="num">Saldo</th><th class="num">Simpan Waktu</th><th>Aksi</th></tr></thead><tbody>
           ${mRes.members.map(m => `<tr>
-            <td><b>${esc(m.nama)}</b> <span class="badge">${esc(m.tier)} ${m.discount_pct ? m.discount_pct+"%" : ""}</span><div class="small muted">${esc(m.kode)} · ${esc(m.hp || "-")} · Poin ${m.poin}</div></td>
+            <td><b>${esc(m.nama)}</b> <span class="badge">${esc(m.tier)} ${m.discount_pct ? m.discount_pct+"%" : ""}</span><div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA terenkripsi" : "-")} · Poin ${m.poin}</div></td>
             <td class="num">${fmtMoney(m.saldo)}</td>
             <td class="num">${m.saved_minutes} mnt</td>
             <td><button class="small" data-topup="${m.id}">+ Saldo</button></td>
@@ -820,7 +825,7 @@ async function loadOpsTab() {
         <button class="primary" id="pb-rent">Buat Sewa</button>
       </div>
       <table><thead><tr><th>Penyewa</th><th>Jatuh Tempo</th><th class="num">Biaya</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
-        ${r.rentals.length ? r.rentals.map(x => `<tr><td><b>${esc(x.penyewa_nama)}</b> (${esc(x.penyewa_hp)})</td><td>${localStamp(x.due_at)}</td><td class="num">${fmtMoney(x.total_biaya)}</td><td>${esc(x.status)}</td>
+        ${r.rentals.length ? r.rentals.map(x => `<tr><td><b>${esc(x.penyewa_nama)}</b> (${isOwnerRole() ? esc(x.penyewa_hp || "-") : (x.has_wa ? "WA terenkripsi" : "-")})</td><td>${localStamp(x.due_at)}</td><td class="num">${fmtMoney(x.total_biaya)}</td><td>${esc(x.status)}</td>
           <td>${x.status==="berjalan" ? `<button class="primary small" data-pbret="${x.id}">Kembalikan</button>` : "-"}</td></tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada sewa playbox.</td></tr>'}
       </tbody></table>`;
     $("#pb-uadd").onclick = async () => { await api("/api/playbox/units", { method: "POST", body: JSON.stringify({ kode: $("#pb-kode").value, nama: $("#pb-nama").value, tarif_hari: +$("#pb-hari").value || 120000 }) }); loadOpsTab(); };
@@ -836,7 +841,7 @@ async function loadOpsTab() {
     const [bRes, qRes] = await Promise.all([api("/api/bookings"), api("/api/queue")]);
     body.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">
       <div><h3>Booking (${bRes.bookings.length})</h3>
-        <table><tbody>${bRes.bookings.map(b => `<tr><td><b>${esc(b.kode)}</b> · ${esc(b.customer_name)}<div class="small muted">${esc(b.device_type.toUpperCase())} ${b.duration_minutes}m · ${esc(b.customer_hp||"")}</div></td><td><span class="badge">${esc(b.status)}</span></td></tr>`).join("")}</tbody></table>
+        <table><tbody>${bRes.bookings.map(b => `<tr><td><b>${esc(b.kode)}</b> · ${esc(b.customer_name)}<div class="small muted">${esc(b.device_type.toUpperCase())} ${b.duration_minutes}m · ${isOwnerRole() ? esc(b.customer_hp || "-") : (b.has_wa ? "WA terenkripsi" : "-")}</div></td><td><span class="badge">${esc(b.status)}</span></td></tr>`).join("")}</tbody></table>
       </div>
       <div><h3>Antrean Lounge (${qRes.queue.length})</h3>
         <div class="filters">
@@ -1891,7 +1896,7 @@ window.openMemberQrScanModal = function (preselectPcId) {
         <div class="member-card" style="padding:14px;margin:10px 0">
           <div>
             <b style="font-size:17px">${esc(m.nama)}</b> <span class="badge available">${esc(m.tier)}${m.discount_pct ? " -" + m.discount_pct + "%" : ""}</span>
-            <div class="small muted">${esc(m.kode)} · ${esc(m.hp || "-")} · Poin ${m.poin}</div>
+            <div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA aktif" : "-")} · Poin ${m.poin}</div>
             <div style="margin-top:6px;display:flex;gap:14px;flex-wrap:wrap">
               <span>Sisa Waktu: <b style="color:var(--neon-blue)">${m.saved_minutes} mnt</b></span>
               <span>Saldo: <b style="color:var(--green)">${fmtMoney(m.saldo)}</b></span>
@@ -2052,7 +2057,7 @@ window.loadOwnerTab = async function () {
     <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">Buat Akun Kasir / Staf</button>
     <button class="${OWN_SUB === "branches" ? "active" : ""}" data-osub="branches">Cabang</button>
     <button class="${OWN_SUB === "brand" ? "active" : ""}" data-osub="brand">Brand &amp; Logo</button>
-    <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">WhatsApp (Kirimi + Fonnte)</button>
+    <button class="${OWN_SUB === "fonnte" ? "active" : ""}" data-osub="fonnte">WhatsApp (Fonnte)</button>
   </div><div id="own-body">Memuat…</div>`;
   el.querySelectorAll("[data-osub]").forEach(b => b.onclick = () => { OWN_SUB = b.dataset.osub; window.loadOwnerTab(); });
   const body = $("#own-body");
@@ -2235,31 +2240,30 @@ window.loadOwnerTab = async function () {
     const missing = Array.isArray(ws.missing) ? ws.missing : [];
     const tpls = Array.isArray(tplRes.templates) ? tplRes.templates : [];
     const logs = Array.isArray(ws.recent_logs) ? ws.recent_logs : [];
-    const orderStr = Array.isArray(ws.provider_order) ? ws.provider_order.join(",") : "kirimi,fonnte";
+    const orderStr = Array.isArray(ws.provider_order) ? ws.provider_order.join(",") : "fonnte";
     const localSender = String(ws.sender_phone || "6282366644402").replace(/^62/, "0");
-    const krBadge = kr.ready ? '<span class="toggle-pill on">SIAP</span>' : kr.configured ? '<span class="toggle-pill off">PERLU AKTIVASI</span>' : '<span class="toggle-pill off">BELUM DISET</span>';
+    const krBadge = kr.reason === "disabled_paid_only" ? '<span class="toggle-pill off">NONAKTIF (BERBAYAR)</span>' : (kr.ready ? '<span class="toggle-pill on">SIAP</span>' : '<span class="toggle-pill off">BELUM AKTIF</span>');
     const fnBadge = fn.ready ? '<span class="toggle-pill on">SIAP</span>' : fn.configured ? '<span class="toggle-pill off">DISCONNECT</span>' : '<span class="toggle-pill off">BELUM DISET</span>';
-    body.innerHTML = `<h3 style="margin-top:0">WhatsApp Gateway (Kirimi.id Utama, Fonnte.com Cadangan)</h3>
-      <p class="small muted">Routing otomatis sadar kuota: sistem mencoba <b>Kirimi.id</b> lebih dulu (mendukung gambar/PDF via <code>media_url</code>). Bila belum ada device aktif, kuota habis, atau HTTP 429, otomatis jatuh ke <b>Fonnte</b> (teks + link saja karena Free tier tidak mendukung attachment).</p>
+    body.innerHTML = `<h3 style="margin-top:0">WhatsApp Gateway (Fonnte Aktif · Tanpa Auto-Reply)</h3>
+      <p class="small muted">Mode aktif: <b>Fonnte-Only</b> (Kirimi dilewati karena berbayar). 3 tugas utama otomatis: <b>(1) Ucapan terima kasih daftar member</b>, <b>(2) Panggil nama &amp; username otomatis</b>, dan <b>(3) Kirim link struk digital</b>. Tidak ada auto-reply.</p>
       <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
         <div class="stat">
-          <div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>1. Kirimi.id (Utama)</span>${krBadge}</div>
-          <div class="v" style="font-size:18px">${esc(kr.user_code || "Belum diset")}</div>
-          <div class="small muted" style="margin-top:6px;line-height:1.5">
-            Akun: <b>${esc(kr.account_name || "-")}</b> | No: ${esc(kr.phone || "-")}<br>
-            Device aktif: <b>${Number(kr.devices_summary?.active || 0)}</b> / ${Number(kr.devices_summary?.total || 0)} | Saldo: Rp ${Number(kr.saldo || 0).toLocaleString("id-ID")}<br>
-            Media/PDF: <b>Didukung</b> (maks 64 MB) | Status: <code>${esc(kr.reason || "-")}</code><br>
-            Catatan: tidak ada free tier / trial (paket Lite mulai Rp29.000/bln).
-          </div>
-        </div>
-        <div class="stat">
-          <div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>2. Fonnte.com (Cadangan)</span>${fnBadge}</div>
+          <div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>1. Fonnte.com (Aktif)</span>${fnBadge}</div>
           <div class="v" style="font-size:18px">${esc(fn.device || localSender)}</div>
           <div class="small muted" style="margin-top:6px;line-height:1.5">
             Paket: <b>${esc(fn.package || "Free")}</b> | Sisa Kuota: <b>${fn.quota_remaining == null ? "Unlimited" : Number(fn.quota_remaining).toLocaleString("id-ID")}</b> | Terkirim: ${Number(fn.messages_sent || 0)}<br>
             Status Device: <b>${esc(fn.device_status || "disconnect")}</b> | Exp: ${esc(fn.expired || "-")}<br>
-            Attachment: <b>${fn.attachment_supported ? "Ya" : "Tidak (teks + link saja)"}</b><br>
+            Attachment: <b>${fn.attachment_supported ? "Ya" : "Tidak (teks + link saja)"}</b> | Auto-Reply: <b>OFF</b><br>
             Token: Device ${fn.device_token_masked ? "terpasang" : "kosong"} | Akun ${fn.account_token_masked ? "terpasang" : "kosong"}
+          </div>
+        </div>
+        <div class="stat">
+          <div class="k" style="display:flex;justify-content:space-between;align-items:center"><span>2. Kirimi.id (Opsional)</span>${krBadge}</div>
+          <div class="v" style="font-size:18px">${esc(kr.user_code || "Belum diset")}</div>
+          <div class="small muted" style="margin-top:6px;line-height:1.5">
+            Status: <code>${esc(kr.reason || "disabled_paid_only")}</code><br>
+            Tidak ada free tier / trial (paket Lite mulai Rp29.000/bln).<br>
+            Dinonaktifkan otomatis saat urutan provider diset ke <b>Fonnte saja</b>.
           </div>
         </div>
       </div>
@@ -2273,10 +2277,10 @@ window.loadOwnerTab = async function () {
           <label style="display:flex;gap:8px;align-items:center;margin:0"><input id="wa-en" type="checkbox" style="width:auto" ${ws.enabled ? "checked" : ""}> Aktifkan Gateway WA</label>
           <label style="display:flex;gap:8px;align-items:center;margin:0"><input id="fn-en" type="checkbox" style="width:auto" ${fn.enabled !== false ? "checked" : ""}> Izinkan Fallback Fonnte</label>
           <div><label>Urutan Provider</label><select id="wa-order">
+            <option value="fonnte" ${orderStr === "fonnte" ? "selected" : ""}>Fonnte saja (Gratis)</option>
             <option value="kirimi,fonnte" ${orderStr === "kirimi,fonnte" ? "selected" : ""}>Kirimi dulu, lalu Fonnte</option>
             <option value="fonnte,kirimi" ${orderStr === "fonnte,kirimi" ? "selected" : ""}>Fonnte dulu, lalu Kirimi</option>
             <option value="kirimi" ${orderStr === "kirimi" ? "selected" : ""}>Kirimi saja</option>
-            <option value="fonnte" ${orderStr === "fonnte" ? "selected" : ""}>Fonnte saja</option>
           </select></div>
           <div><label>Nomor WA Rental</label><input id="wa-sender" value="${esc(localSender)}" placeholder="082366644402"></div>
           <div><label>Kirimi Device ID (opsional)</label><input id="kr-devid" value="${esc(kr.device_id_override || "")}" placeholder="Auto-detect"></div>

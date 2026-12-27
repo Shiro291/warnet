@@ -1058,6 +1058,7 @@ function renderLogin(message, startMode) {
       <input id="rg-em" type="email" placeholder="nama@gmail.com" required>
       <label for="rg-pw">Password (minimal 6 karakter)</label>
       <input id="rg-pw" type="password" autocomplete="new-password" placeholder="Buat password" required>
+      <input id="rg-hp" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0" aria-hidden="true">
       ${branches.length > 1 ? `<label for="rg-br">Cabang</label><select id="rg-br">${branches.map(br => `<option value="${br.id}">${esc(br.nama)}</option>`).join("")}</select>` : ""}
       <div class="err" id="rerr" role="alert"></div>
       <button class="primary" type="submit" style="width:100%;margin-top:8px;min-height:42px">Daftar Member Gratis</button>
@@ -1178,6 +1179,7 @@ function renderLogin(message, startMode) {
       password: $("#rg-pw").value,
       email: ($("#rg-em").value || "").trim() || null,
       branch_id: $("#rg-br") ? +$("#rg-br").value : null,
+      website: ($("#rg-hp") && $("#rg-hp").value) || "",
     };
     try {
       const r = await fetch(apiBase() + "/api/auth/register-member", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -2582,6 +2584,7 @@ function laporanModal(r) {
 
 /* ---------- kasir: F&B POS + pengeluaran ---------- */
 let CART = [];   // {id, nama, harga, qty}
+let KASIR_MEMBERS = []; // {id, nama, kode, has_wa} (never exposes phone number to cashier)
 
 async function loadKasir() {
   const el = $("#tab-kasir"); if (!el) return;
@@ -2593,6 +2596,7 @@ async function loadKasir() {
     products = (await api("/api/products")).products;
     sales = (await api("/api/pos/sales?limit=8")).sales;
     expenses = (await api("/api/expenses?limit=8")).expenses;
+    try { KASIR_MEMBERS = ((await api("/api/members")).members || []).map(m => ({ id: m.id, nama: m.nama, kode: m.kode, has_wa: !!m.has_wa })); } catch (_) { KASIR_MEMBERS = []; }
   } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   CART = [];
   el.innerHTML = `
@@ -2841,7 +2845,8 @@ function renderCart() {
   }).join("")}</tbody></table>
   <div class="filters" style="margin-top:10px;align-items:flex-end">
     <div><label>Bayar</label><select id="cpay" style="width:110px"><option value="tunai">Tunai</option><option value="qris">QRIS</option></select></div>
-    <div style="flex:1;min-width:150px"><label>Untuk unit (opsional)</label><input id="cseat" placeholder="mis. PS 03"></div>
+    <div style="flex:1;min-width:130px"><label>Untuk unit (opsional)</label><input id="cseat" placeholder="mis. PS 03"></div>
+    <div style="flex:1;min-width:160px"><label>Member (opsional, untuk WA struk)</label><select id="cmember"><option value="">Umum (Non-Member)</option>${KASIR_MEMBERS.map(m => `<option value="${m.id}">${esc(m.nama)} · ${esc(m.kode)}${m.has_wa ? " (WA)" : ""}</option>`).join("")}</select></div>
     <button class="qris-btn" type="button" id="cqris">QRIS</button>
     <button class="primary" id="cgo" style="font-size:15px">Jual - ${fmtMoney(total)}</button>
   </div>`;
@@ -2853,9 +2858,10 @@ function renderCart() {
   $("#cgo").onclick = async function () {
     await uiWithLock($("#cgo"), async function () {
       try {
+        const memVal = $("#cmember") && $("#cmember").value ? +$("#cmember").value : null;
         const r = await api("/api/pos/sale", { method: "POST", body: JSON.stringify({
           items: CART.map(function (l) { return { product_id: l.id, qty: l.qty }; }),
-          pay_method: $("#cpay").value, seat: $("#cseat").value || null }) });
+          pay_method: $("#cpay").value, seat: $("#cseat").value || null, member_id: memVal }) });
         if (r && r.invoice_url && window.showInvoiceToast) window.showInvoiceToast("Penjualan F&B dicatat", r.invoice_url);
         else toast("Penjualan F&B dicatat", "ok");
         CART = [];

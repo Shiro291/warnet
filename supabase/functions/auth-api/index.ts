@@ -1,15 +1,62 @@
-// Supabase Edge Function: auth-api (v1.1.0 - change password, Gmail/Email OTP via Resend/Brevo, Google Sign-In, TOTP 2FA, WA OTP via wa-api Kirimi->Fonnte)
+// Supabase Edge Function: auth-api (v1.2.0 - rate limits, 2FA enforced on Google Sign-In, owner lock check, Fonnte username vars, masked errors)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const CORS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://premiumgaming.vercel.app",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:8000",
+]);
+function corsFor(req?: Request): Record<string, string> {
+  const origin = req?.headers.get("origin") || "";
+  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
+  return {
+    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Vary": "Origin",
+  };
+}
+let CORS: Record<string, string> = corsFor();
+async function piiDec(val?: unknown): Promise<string | null> {
+  if (val == null || val === "") return null;
+  const s = String(val);
+  if (!s.startsWith("enc:v1:")) return s;
+  const { data } = await db.rpc("pii_dec", { p_cipher: s });
+  return data == null ? null : String(data);
+}
+async function piiHash(val?: unknown): Promise<string | null> {
+  if (val == null || val === "") return null;
+  const { data } = await db.rpc("pii_hash", { p_norm: String(val).trim().toLowerCase() });
+  return data == null ? null : String(data);
+}
+async function decUser(u: Record<string, unknown> | null): Promise<Record<string, unknown> | null> {
+  if (!u) return null;
+  const [wa, em, totp] = await Promise.all([piiDec(u.whatsapp), piiDec(u.email), piiDec(u.totp_secret)]);
+  return { ...u, whatsapp: wa, email: em, totp_secret: totp };
+}
+function getClientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip");
+  if (cf) return cf.trim().slice(0, 64);
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0].trim().slice(0, 64);
+  return (req.headers.get("x-real-ip") || "unknown").trim().slice(0, 64);
+}
+async function checkRate(bucket: string, limit: number, windowSeconds: number): Promise<Response | null> {
+  const { data, error } = await db.rpc("check_rate_limit", { p_bucket: bucket, p_limit: limit, p_window_seconds: windowSeconds });
+  if (error || !data) return null;
+  if (!data.allowed) {
+    return new Response(JSON.stringify({ code: "rate_limited", detail: `Terlalu banyak percobaan. Coba lagi dalam ${data.retry_after || 60} detik.` }), {
+      status: 429, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Retry-After": String(data.retry_after || 60) },
+    });
+  }
+  return null;
+}
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const PBKDF2_ITERS = 120_000;
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -142,10 +189,15 @@ async function curUser(req: Request) {
   if (!a.toLowerCase().startsWith("bearer ")) return null;
   const pl = await verifyJwt(a.slice(7).trim()); if (!pl?.sub || pl.purpose === "2fa_pending") return null;
   const { data: u } = await db.from("users").select("*").eq("id", Number(pl.sub)).maybeSingle();
-  return u && u.is_active ? u : null;
+  if (!u || !u.is_active) return null;
+  if (u.owner_id) {
+    const { data: o } = await db.from("users").select("is_active").eq("id", u.owner_id).maybeSingle();
+    if (o && !o.is_active) return null;
+  }
+  return await decUser(u);
 }
 
-async function sendWaOtp(target: string, code: string, purposeText: string, fallbackMsg: string) {
+async function sendWaHub(target: string, templateSlug: string, vars: Record<string, unknown>, fallbackMsg: string) {
   const wa = normWa(target); if (!wa) return { ok: false, skipped: true, reason: "invalid_whatsapp" };
   const supaUrl = Deno.env.get("SUPABASE_URL") || "";
   const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -154,7 +206,7 @@ async function sendWaOtp(target: string, code: string, purposeText: string, fall
       const r = await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ receiver: wa, template_slug: "otp_2fa", vars: { code, tujuan: purposeText } }),
+        body: JSON.stringify({ receiver: wa, template_slug: templateSlug, vars }),
       });
       if (r.ok) {
         const d = await r.json().catch(() => ({}));
@@ -169,6 +221,9 @@ async function sendWaOtp(target: string, code: string, purposeText: string, fall
     const b = await r.json().catch(() => ({}));
     return { ok: r.ok && b.status !== false, response: b };
   } catch (e) { return { ok: false, reason: String(e) }; }
+}
+async function sendWaOtp(target: string, code: string, purposeText: string, fallbackMsg: string, nama = "Player", username = "") {
+  return sendWaHub(target, "otp_2fa", { code, tujuan: purposeText, nama, username: username || nama }, fallbackMsg);
 }
 
 // Free email delivery via Brevo (300/day free) or Resend (100/day, 3,000/mo free)
@@ -257,29 +312,39 @@ async function verifyOtp(userId: number, code: string, purpose?: string): Promis
 }
 
 Deno.serve(async (req: Request) => {
+  CORS = corsFor(req);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
+  const ip = getClientIp(req);
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "auth-api", version: "1.1.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "auth-api", version: "1.2.0" });
 
     // Public auth config (Google Client ID + whether email provider is ready)
     if (path === "/api/auth/providers" && method === "GET") {
       const gcid = String((await getSet("google_client_id", "")) || "").trim();
       const emailReady = Boolean(String((await getSet("brevo_api_key", "")) || (await getSet("resend_api_key", "")) || "").trim());
-      const waReady = Boolean(
-        String(Deno.env.get("KIRIMI_API_KEY") || Deno.env.get("KIRIMI_SECRET_KEY") || (await getSet("kirimi_api_key", "")) || (await getSet("kirimi_secret_key", "")) || Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim(),
-      );
+      const waReady = Boolean(String(Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim());
       return json({ google_enabled: Boolean(gcid), google_client_id: gcid || null, email_enabled: emailReady, whatsapp_enabled: waReady });
     }
 
-    // Enhanced Login with 2FA challenge support (used by all roles: member, cashier, owner, developer)
+    // Enhanced Login with 2FA challenge support + brute-force rate limit (IP & identifier)
     if (path === "/api/auth/login-v2" && method === "POST") {
+      const ipLim = await checkRate(`login:ip:${ip}`, 10, 900);
+      if (ipLim) return ipLim;
       const b = await rBody(req), ident = String(b.username || "").trim(), pw = String(b.password || "");
       if (!ident || !pw) return err(401, "invalid_credentials", "Masukkan username/email/WA dan password.");
+      const idLim = await checkRate(`login:id:${ident.toLowerCase().slice(0, 64)}`, 8, 900);
+      if (idLim) return idLim;
       const wa = normWa(ident);
       let user = (await db.from("users").select("*").ilike("username", ident).maybeSingle()).data;
-      if (!user && ident.includes("@")) user = (await db.from("users").select("*").ilike("email", ident).maybeSingle()).data;
-      if (!user && wa) user = (await db.from("users").select("*").eq("whatsapp", wa).maybeSingle()).data;
+      if (!user && ident.includes("@")) {
+        const emH = await piiHash(ident.toLowerCase());
+        if (emH) user = (await db.from("users").select("*").eq("email_hash", emH).maybeSingle()).data;
+      }
+      if (!user && wa) {
+        const waH = await piiHash(wa);
+        if (waH) user = (await db.from("users").select("*").eq("whatsapp_hash", waH).maybeSingle()).data;
+      }
       if (!user && ident.toUpperCase().startsWith("MBR-")) {
         const mbr = (await db.from("members").select("id").ilike("kode", ident).maybeSingle()).data;
         if (mbr) user = (await db.from("users").select("*").eq("member_id", mbr.id).maybeSingle()).data;
@@ -287,6 +352,8 @@ Deno.serve(async (req: Request) => {
       if (!user || !user.is_active || !(await verifyPw(pw, String(user.password_hash)))) {
         return err(401, "wrong_credentials", "Username / email / WA atau password salah.");
       }
+      user = await decUser(user);
+      if (!user) return err(401, "wrong_credentials", "Username / email / WA atau password salah.");
       if (user.owner_id) {
         const ow = (await db.from("users").select("is_active").eq("id", user.owner_id).maybeSingle()).data;
         if (ow && !ow.is_active) return err(403, "owner_locked", "Akses pemilik rental ini sedang ditutup oleh developer.");
@@ -296,7 +363,7 @@ Deno.serve(async (req: Request) => {
         const tempToken = await signJwt(user, 300, "2fa_pending");
         if (meth === "whatsapp" && user.whatsapp) {
           const code = await createOtp(user.id, "login_2fa", "login_2fa");
-          await sendWaOtp(String(user.whatsapp), code, "login ke akun Anda", `Kode verifikasi login (2FA) Premium Gaming Anda: *${code}*\nBerlaku 10 menit. Jangan bagikan ke siapa pun.`);
+          await sendWaOtp(String(user.whatsapp), code, "login ke akun Anda", `Halo ${user.full_name || user.username} (@${user.username}),\nKode verifikasi login (2FA) Premium Gaming Anda: *${code}*\nBerlaku 10 menit. Jangan bagikan ke siapa pun.`, String(user.full_name || user.username), String(user.username || ""));
         } else if (meth === "email" && user.email) {
           const code = await createOtp(user.id, "login_2fa", "login_2fa");
           await sendEmail(String(user.email), "Kode Verifikasi Login (2FA) - Premium Gaming", renderOtpEmailHtml("Premium Gaming", String(user.full_name || user.username), code, "login ke akun Anda"));
@@ -307,13 +374,19 @@ Deno.serve(async (req: Request) => {
       return json({ access_token: await signJwt(user), token_type: "bearer", user: uDict(user) });
     }
 
-    // Complete 2FA login step
+    // Complete 2FA login step (rate limited against TOTP/OTP brute force)
     if (path === "/api/auth/2fa/verify-login" && method === "POST") {
+      const ipLim = await checkRate(`2fa:ip:${ip}`, 12, 600);
+      if (ipLim) return ipLim;
       const b = await rBody(req);
       const pl = await verifyJwt(String(b.temp_token || ""));
       if (!pl?.sub || pl.purpose !== "2fa_pending") return err(401, "invalid_2fa_session", "Sesi verifikasi 2FA berakhir, silakan login ulang.");
-      const { data: user } = await db.from("users").select("*").eq("id", Number(pl.sub)).maybeSingle();
-      if (!user || !user.is_active) return err(401, "unauthorized", "Akun tidak ditemukan.");
+      const uLim = await checkRate(`2fa:u:${pl.sub}`, 6, 600);
+      if (uLim) return uLim;
+      const { data: userRaw } = await db.from("users").select("*").eq("id", Number(pl.sub)).maybeSingle();
+      if (!userRaw || !userRaw.is_active) return err(401, "unauthorized", "Akun tidak ditemukan.");
+      const user = await decUser(userRaw);
+      if (!user) return err(401, "unauthorized", "Akun tidak ditemukan.");
       const code = String(b.code || "").trim();
       const meth = String(user.twofa_method || "totp");
       const ok = meth === "totp" && user.totp_secret ? await verifyTotp(String(user.totp_secret), code) : await verifyOtp(user.id, code, "login_2fa");
@@ -338,28 +411,59 @@ Deno.serve(async (req: Request) => {
       const email = String(g.email || "").toLowerCase();
       const sub = String(g.sub || "");
       let user = (await db.from("users").select("*").eq("google_sub", sub).maybeSingle()).data;
-      if (!user) user = (await db.from("users").select("*").ilike("email", email).maybeSingle()).data;
+      if (!user && email) {
+        const emH = await piiHash(email);
+        if (emH) user = (await db.from("users").select("*").eq("email_hash", emH).maybeSingle()).data;
+      }
       if (user) {
         if (!user.google_sub || !user.email_verified) {
           await db.from("users").update({ google_sub: sub, email, email_verified: true, last_login_at: nowIso() }).eq("id", user.id);
           user = { ...user, google_sub: sub, email, email_verified: true };
         }
-        if (!user.is_active) return err(403, "account_disabled", "Akun ini sedang dinonaktifkan.");
+        user = await decUser(user);
+        if (!user || !user.is_active) return err(403, "account_disabled", "Akun ini sedang dinonaktifkan.");
+        if (user.owner_id) {
+          const ow = (await db.from("users").select("is_active").eq("id", user.owner_id).maybeSingle()).data;
+          if (ow && !ow.is_active) return err(403, "owner_locked", "Akses pemilik rental ini sedang ditutup oleh developer.");
+        }
+        if (user.twofa_enabled) {
+          const meth = String(user.twofa_method || "totp");
+          const tempToken = await signJwt(user, 300, "2fa_pending");
+          if (meth === "whatsapp" && user.whatsapp) {
+            const code = await createOtp(user.id, "login_2fa", "login_2fa");
+            await sendWaOtp(String(user.whatsapp), code, "login ke akun Anda", `Halo ${user.full_name || user.username} (@${user.username}),\nKode verifikasi login (2FA) Premium Gaming: *${code}*\nBerlaku 10 menit.`, String(user.full_name || user.username), String(user.username || ""));
+          } else if (meth === "email" && user.email) {
+            const code = await createOtp(user.id, "login_2fa", "login_2fa");
+            await sendEmail(String(user.email), "Kode Verifikasi Login (2FA) - Premium Gaming", renderOtpEmailHtml("Premium Gaming", String(user.full_name || user.username), code, "login ke akun Anda"));
+          }
+          return json({ requires_2fa: true, method: meth, temp_token: tempToken, masked_target: meth === "whatsapp" ? `***${String(user.whatsapp || "").slice(-4)}` : meth === "email" ? String(user.email || "").replace(/(^..).*(@.*)/, "$1***$2") : "Aplikasi Authenticator" });
+        }
+        await db.from("users").update({ last_login_at: nowIso() }).eq("id", user.id);
         return json({ access_token: await signJwt(user), token_type: "bearer", user: uDict(user) });
       }
-      // New Google member signup requires valid phone number
+      // New Google member signup: rate-limit + require valid phone number
+      const gLim = await checkRate(`reg:ip:${ip}`, 3, 3600);
+      if (gLim) return gLim;
       const wa = normWa(String(b.whatsapp || ""));
       if (!wa) return json({ needs_whatsapp: true, email, name: String(g.name || "") }, 200);
-      const nama = String(g.name || email.split("@")[0]).trim();
+      const waLim = await checkRate(`reg:wa:${wa}`, 2, 86400);
+      if (waLim) return waLim;
+      const waHash = await piiHash(wa);
+      if (waHash && (await db.from("users").select("id").eq("whatsapp_hash", waHash).maybeSingle()).data) {
+        return err(409, "whatsapp_taken", "Nomor WhatsApp sudah terdaftar. Login pakai password lalu tautkan Google di Pengaturan Akun.");
+      }
+      const nama = String(g.name || email.split("@")[0]).trim().slice(0, 80);
       const kode = `MBR-${randHex(3).toUpperCase()}`;
       const { data: mbr, error: mE } = await db.from("members").insert({ kode, nama, hp: wa, email, tier: "Reguler", saldo: 0, saved_minutes: 0 }).select().single();
-      if (mE) return err(400, "member_create_failed", mE.message);
-      const { data: nu, error: uE } = await db.from("users").insert({
-        username: wa, full_name: nama, whatsapp: wa, email, email_verified: true, google_sub: sub,
+      if (mE) return err(400, "member_create_failed", "Gagal membuat profil member.");
+      const { data: nuRaw, error: uE } = await db.from("users").insert({
+        username: kode, full_name: nama, whatsapp: wa, email, email_verified: true, google_sub: sub,
         role: "member", member_id: mbr.id, password_hash: await hashPw(randHex(16)), is_active: true,
       }).select().single();
       if (uE) return err(409, "whatsapp_taken", "Nomor WhatsApp sudah terdaftar. Login pakai password lalu tautkan Google di Pengaturan Akun.");
-      await db.from("member_mutasi").insert({ member_id: mbr.id, jenis: "daftar", jumlah: 0, saldo_akhir: 0, keterangan: "Daftar member via Google + WhatsApp", created_by: wa });
+      const nu = (await decUser(nuRaw)) || nuRaw;
+      await db.from("member_mutasi").insert({ member_id: mbr.id, jenis: "daftar", jumlah: 0, saldo_akhir: 0, keterangan: "Daftar member via Google + WhatsApp", created_by: kode });
+      await sendWaHub(wa, "welcome_member", { nama, username: nu.username, kode_member: kode, whatsapp: wa }, `Halo ${nama} (@${nu.username})!\nTerima kasih sudah daftar member Premium Gaming.\nKode Member: *${kode}*`);
       return json({ access_token: await signJwt(nu), token_type: "bearer", user: uDict(nu), is_new: true }, 201);
     }
 
@@ -404,15 +508,28 @@ Deno.serve(async (req: Request) => {
       if (b.email !== undefined) {
         const em = String(b.email || "").trim().toLowerCase();
         if (em && !validEmail(em)) return err(422, "invalid_email", "Format email/Gmail tidak valid.");
-        if (em !== String(u.email || "").toLowerCase()) { upd.email = em || null; upd.email_verified = false; }
+        if (em !== String(u.email || "").toLowerCase()) {
+          if (em) {
+            const emH = await piiHash(em);
+            const { data: dupEm } = emH ? await db.from("users").select("id").eq("email_hash", emH).neq("id", u.id).maybeSingle() : { data: null };
+            if (dupEm) return err(409, "profile_conflict", "Email sudah dipakai akun lain.");
+          }
+          upd.email = em || null; upd.email_verified = false;
+        }
       }
       if (b.whatsapp !== undefined) {
         const wa = normWa(String(b.whatsapp || ""));
         if (b.whatsapp && !wa) return err(422, "invalid_whatsapp", "Nomor WhatsApp tidak valid (contoh: 081234567890).");
+        if (wa && wa !== String(u.whatsapp || "")) {
+          const waH = await piiHash(wa);
+          const { data: dupWa } = waH ? await db.from("users").select("id").eq("whatsapp_hash", waH).neq("id", u.id).maybeSingle() : { data: null };
+          if (dupWa) return err(409, "profile_conflict", "WhatsApp sudah dipakai akun lain.");
+        }
         upd.whatsapp = wa;
       }
-      const { data, error } = await db.from("users").update(upd).eq("id", u.id).select().single();
+      const { data: rawData, error } = await db.from("users").update(upd).eq("id", u.id).select().single();
       if (error) return err(409, "profile_conflict", "Username, Email, atau WhatsApp sudah dipakai akun lain.");
+      const data = (await decUser(rawData)) || rawData;
       if (u.member_id) await db.from("members").update({ email: data.email, hp: data.whatsapp }).eq("id", u.member_id);
       return json({ user: uDict(data) });
     }
@@ -438,17 +555,22 @@ Deno.serve(async (req: Request) => {
       } else return err(422, "invalid_method", "Pilih totp, whatsapp, atau email.");
       const upd: Record<string, unknown> = { twofa_enabled: true, twofa_method: method2fa };
       if (method2fa === "email") upd.email_verified = true;
-      const { data } = await db.from("users").update(upd).eq("id", u.id).select().single();
+      const { data: rawData } = await db.from("users").update(upd).eq("id", u.id).select().single();
+      const data = (await decUser(rawData)) || rawData;
       return json({ user: uDict(data), message: `2FA (${method2fa}) berhasil diaktifkan.` });
     }
     if (path === "/api/auth/2fa/send-otp" && method === "POST") {
       const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir.");
+      const cdLim = await checkRate(`otp:cd:${u.id}`, 1, 60);
+      if (cdLim) return cdLim;
+      const hrLim = await checkRate(`otp:10m:${u.id}`, 3, 600);
+      if (hrLim) return hrLim;
       const b = await rBody(req), ch = String(b.channel || "whatsapp");
       if (ch === "whatsapp") {
         if (!u.whatsapp) return err(422, "no_whatsapp", "Tambahkan nomor WhatsApp dulu di profil Anda.");
         const code = await createOtp(u.id, "whatsapp", "enable_2fa");
-        const r = await sendWaOtp(String(u.whatsapp), code, "mengaktifkan 2FA", `Kode verifikasi 2FA Premium Gaming: *${code}*\nBerlaku 10 menit.`);
-        if (!r.ok) return err(502, "wa_failed", `Gagal kirim WA (${r.reason || "cek perangkat Kirimi / Fonnte"}).`);
+        const r = await sendWaOtp(String(u.whatsapp), code, "mengaktifkan 2FA", `Halo ${u.full_name || u.username} (@${u.username}),\nKode verifikasi 2FA Premium Gaming: *${code}*\nBerlaku 10 menit.`, String(u.full_name || u.username), String(u.username || ""));
+        if (!r.ok) return err(502, "wa_failed", `Gagal kirim WA (${r.reason || "cek perangkat Fonnte"}).`);
         return json({ status: "sent", channel: "whatsapp" });
       }
       if (ch === "email") {
@@ -464,7 +586,8 @@ Deno.serve(async (req: Request) => {
       const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir.");
       const b = await rBody(req);
       if (!(await verifyPw(String(b.current_password || ""), String(u.password_hash)))) return err(400, "wrong_password", "Password salah.");
-      const { data } = await db.from("users").update({ twofa_enabled: false, twofa_method: "none", totp_secret: null }).eq("id", u.id).select().single();
+      const { data: rawData } = await db.from("users").update({ twofa_enabled: false, twofa_method: "none", totp_secret: null }).eq("id", u.id).select().single();
+      const data = (await decUser(rawData)) || rawData;
       return json({ user: uDict(data), message: "2FA dinonaktifkan." });
     }
 
@@ -507,5 +630,5 @@ Deno.serve(async (req: Request) => {
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di auth-api.`);
-  } catch (e) { console.error("auth-api error:", e); return err(500, "internal_error", String(e)); }
+  } catch (e) { console.error("auth-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
 });

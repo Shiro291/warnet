@@ -1,7 +1,8 @@
-// Supabase Edge Function: billing-api (v1.5.1)
+// Supabase Edge Function: billing-api (v1.5.2)
 // Unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
 // session controls (end/pause/resume/bonus/save-time), idempotency lock, thermal receipt endpoints,
 // multi-PS auto-promo engine, unit flags, shift owner lock, rename enforcement, and itemized expenses CRUD.
+// Security hardened: whitelisted pay_method, CORS allowlist, username passed to Fonnte invoice, masked 500 errors.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -58,6 +59,31 @@ const getSet = async (k: string, fb: unknown = null) => {
   if (!data?.value_json) return fb;
   try { return JSON.parse(data.value_json); } catch { return fb; }
 };
+async function piiDec(val?: unknown): Promise<string | null> {
+  if (val == null || val === "") return null;
+  const s = String(val);
+  if (!s.startsWith("enc:v1:")) return s;
+  const { data } = await db.rpc("pii_dec", { p_cipher: s });
+  return data == null ? null : String(data);
+}
+async function resolveMemberWaInfo(memberId?: unknown): Promise<{ has_member_wa: boolean; member_id: number | null; member_name: string | null; username: string | null; wa: string | null }> {
+  const mid = Number(memberId || 0);
+  if (!mid || !Number.isFinite(mid)) return { has_member_wa: false, member_id: null, member_name: null, username: null, wa: null };
+  const { data: m } = await db.from("members").select("id,kode,nama,hp").eq("id", mid).maybeSingle();
+  if (!m) return { has_member_wa: false, member_id: null, member_name: null, username: null, wa: null };
+  const [hpDec, muR] = await Promise.all([
+    piiDec(m.hp),
+    db.from("users").select("username").eq("member_id", m.id).maybeSingle(),
+  ]);
+  const wa = normWa(hpDec);
+  return {
+    has_member_wa: Boolean(wa),
+    member_id: Number(m.id),
+    member_name: m.nama ? String(m.nama) : null,
+    username: muR.data?.username ? String(muR.data.username) : (m.kode ? String(m.kode) : null),
+    wa,
+  };
+}
 
 let cachedSec: string | null = null;
 async function jwtSecret(): Promise<string | null> {
@@ -95,8 +121,8 @@ async function reqRole(req: Request, role: "staff" | "owner") {
 async function recordAudit(actor: string, action: string, target?: string | null, detail?: string | null, riskPoints = 0) {
   try { await db.from("audit_logs").insert({ actor, action, target: target ?? null, detail: detail ?? null, risk_points: riskPoints }); } catch { /* noop */ }
 }
-async function sendWaHub(target: string, templateSlug: string, vars: Record<string, unknown>, fallbackMsg: string) {
-  const wa = normWa(target); if (!wa) return;
+async function sendWaHub(target: string, templateSlug: string, vars: Record<string, unknown>, fallbackMsg: string): Promise<{ ok: boolean; provider?: string | null; reason?: string | null }> {
+  const wa = normWa(target); if (!wa) return { ok: false, reason: "invalid_whatsapp" };
   const supaUrl = Deno.env.get("SUPABASE_URL") || "";
   const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   if (supaUrl && srk) {
@@ -110,15 +136,20 @@ async function sendWaHub(target: string, templateSlug: string, vars: Record<stri
         signal: ac.signal,
       });
       clearTimeout(tm);
-      if (r.ok) return;
+      if (r.ok) {
+        const d = await r.json().catch(() => ({}));
+        return { ok: Boolean(d.ok), provider: d.provider || "fonnte", reason: d.reason || null };
+      }
     } catch { /* fall through to direct fonnte fallback */ }
   }
   const en = Boolean(await getSet("fonnte_enabled", false));
   const tok = String(Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim();
-  if (!en || !tok) return;
+  if (!en || !tok) return { ok: false, reason: "fonnte_not_configured" };
   try {
-    await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
-  } catch { /* noop */ }
+    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
+    const d = await r.json().catch(() => ({}));
+    return { ok: Boolean(r.ok && d.status !== false), provider: "fonnte", reason: d.reason || null };
+  } catch (e) { return { ok: false, reason: String(e) }; }
 }
 async function getBrand() {
   const { data: b } = await db.from("app_branding").select("*").eq("id", 1).maybeSingle();
@@ -350,7 +381,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.1" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.2" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -414,6 +445,9 @@ Deno.serve(async (req: Request) => {
         const tid = body.tier_id ? Number(body.tier_id) : pc.default_tier_id;
         const tier = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
         const pay = String(body.pay_method || "tunai").toLowerCase();
+        if (!["tunai", "qris", "transfer", "saldo", "saved_minutes", "free"].includes(pay)) {
+          await clearIdempotency(idem.key); return err(422, "invalid_pay_method", "Metode pembayaran tidak valid.");
+        }
         if (!idem.key && await hasRecentDupTx(Number(pc.id), String(u.username), useS > 0 && mins === 0 ? "saved_minutes" : "sale", mins + useS, pay, 3500)) {
           return err(409, "duplicate_request", "Sesi baru saja dibuat beberapa detik lalu. Cek status unit terlebih dahulu.");
         }
@@ -424,11 +458,13 @@ Deno.serve(async (req: Request) => {
         const manualDisc = Math.max(0, Math.floor(Number(body.discount_amount) || 0));
         const disc = pay === "free" ? 0 : (manualDisc > 0 ? manualDisc : promo.discount_auto);
         const amt = pay === "free" ? 0 : Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
-        let mName: string | null = null, mWa: string | null = null;
+        let mName: string | null = null, mUser: string | null = null, mWa: string | null = null;
         if (body.member_id) {
           const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
           if (!m) { await clearIdempotency(idem.key); return err(404, "member_not_found", "Member tidak ditemukan."); }
-          mName = m.nama; mWa = m.hp || null;
+          mName = m.nama; mWa = normWa(await piiDec(m.hp));
+          const { data: mu } = await db.from("users").select("username").eq("member_id", m.id).maybeSingle();
+          mUser = mu?.username || m.kode || m.nama;
           if (useS > 0) { const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - useS }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle(); if (!dM) { await clearIdempotency(idem.key); return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); } await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username }); }
           if (pay === "saldo" && amt > 0) { const { data: dM } = await db.from("members").update({ saldo: m.saldo - amt }).eq("id", m.id).gte("saldo", amt).select().maybeSingle(); if (!dM) { await clearIdempotency(idem.key); return err(409, "saldo_insufficient", "Saldo member tidak cukup."); } await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amt, saldo_akhir: dM.saldo, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username }); }
         }
@@ -445,6 +481,7 @@ Deno.serve(async (req: Request) => {
           "invoice_session",
           {
             nama: mName || "Player",
+            username: mUser || mName || "Player",
             unit: pc.name,
             tier: tierName,
             durasi: `${mins + useS} menit`,
@@ -453,7 +490,7 @@ Deno.serve(async (req: Request) => {
             metode: pay.toUpperCase(),
             invoice_url: invUrl,
           },
-          `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`,
+          `Halo ${mName || "Player"} (@${mUser || mName || "Player"})!\n\n*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`,
         );
         const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos };
         await finishIdempotency(idem.key, 201, out);
@@ -473,6 +510,9 @@ Deno.serve(async (req: Request) => {
         const addM = parsePosInt(body.minutes ?? 30, 1, 1440);
         if (addM === null) { await clearIdempotency(idem.key); return err(422, "invalid_minutes", "Menit tambahan 1-1440."); }
         const pay = String(body.pay_method || "tunai").toLowerCase();
+        if (!["tunai", "qris", "transfer", "saldo", "saved_minutes", "free"].includes(pay)) {
+          await clearIdempotency(idem.key); return err(422, "invalid_pay_method", "Metode pembayaran tidak valid.");
+        }
         if (!idem.key && await hasRecentDupTx(Number(pc.id), String(u.username), "add_time", addM, pay, 3500)) {
           return err(409, "duplicate_request", `Penambahan ${addM} mnt di ${pc.name} baru saja tercatat. Tunggu beberapa detik jika ingin menambah lagi.`);
         }
@@ -683,7 +723,7 @@ Deno.serve(async (req: Request) => {
       const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
       if (o.order_type === "fnb") {
         const items = o.items_json ? JSON.parse(o.items_json) : [];
-        const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username, receipt_token: rTok }).select().single();
+        const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username, receipt_token: rTok, member_id: o.member_id || null }).select().single();
         if (sale && items.length) await db.from("pos_sale_items").insert(items.map((i: Record<string, unknown>) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
       } else if (o.pc_id) {
         const { data: pc } = await db.from("pcs").select("*").eq("id", o.pc_id).maybeSingle();
@@ -1035,8 +1075,11 @@ Deno.serve(async (req: Request) => {
       const firstTx = txRows[0] || null;
       const paySet = new Set(txRows.filter((x) => String(x.pay_method || "").toLowerCase() !== "free").map((x) => String(x.pay_method || "tunai").toUpperCase()));
       const payMethod = paySet.size ? Array.from(paySet).join(" + ") : "FREE";
+      const memId = actSess?.member_id || pc.session_member_id || firstTx?.member_id || null;
+      const mInfo = await resolveMemberWaInfo(memId);
       return json({
-        ...br, type: "session",
+        ...br, type: "session", receipt_type: "session", receipt_target_id: pcId,
+        has_member_wa: mInfo.has_member_wa, member_name: mInfo.member_name,
         invoice_no: actSess ? `SES-${actSess.id}` : (lastTx ? `TX-${lastTx.id}` : `PC-${pc.id}`),
         sold_at: firstTx?.sold_at || actSess?.started_at || nowIso(), printed_at: nowIso(),
         printed_by: u.full_name || u.username, printed_by_username: u.username,
@@ -1071,8 +1114,11 @@ Deno.serve(async (req: Request) => {
         for (const bRow of bonusRows || []) rows.push(bRow);
       }
       const calc = buildTxReceiptItems(rows, pMap);
+      const mInfo = await resolveMemberWaInfo(tx.member_id);
       return json({
-        ...br, type: "tx", invoice_no: `TX-${tx.id}`,
+        ...br, type: "tx", receipt_type: "tx", receipt_target_id: txId,
+        has_member_wa: mInfo.has_member_wa, member_name: mInfo.member_name,
+        invoice_no: `TX-${tx.id}`,
         sold_at: tx.sold_at, printed_at: nowIso(),
         printed_by: u.full_name || u.username, printed_by_username: u.username,
         tx_cashier: String(tx.cashier || "-"),
@@ -1107,8 +1153,11 @@ Deno.serve(async (req: Request) => {
           subtotal: sub, normal_subtotal: sub, savings: 0, is_promo: isFree,
         };
       });
+      const mInfo = await resolveMemberWaInfo(sale.member_id);
       return json({
-        ...br, type: "fnb", invoice_no: `FNB-${sale.id}`,
+        ...br, type: "fnb", receipt_type: "pos", receipt_target_id: saleId,
+        has_member_wa: mInfo.has_member_wa, member_name: mInfo.member_name,
+        invoice_no: `FNB-${sale.id}`,
         sold_at: sale.sold_at, printed_at: nowIso(),
         printed_by: u.full_name || u.username, printed_by_username: u.username,
         tx_cashier: String(sale.cashier || "-"),
@@ -1122,6 +1171,82 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Auto-send receipt via Fonnte WA ONLY when the printed receipt belongs to a member with a WhatsApp number (never exposes phone to cashier!)
+    const recWaM = path.match(/^\/api\/receipt\/(session|tx|pos)\/(\d+)\/send-wa$/);
+    if (recWaM && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const rType = recWaM[1], rId = Number(recWaM[2]);
+      const { data: rl } = await db.rpc("check_rate_limit", { p_bucket: `recwa:${rType}:${rId}`, p_limit: 1, p_window_seconds: 120 });
+      if (rl && !rl.allowed) return json({ sent: false, skipped: true, reason: "already_sent_recently" });
+      const br = await getBrand();
+      let memberId: number | null = null, tok = "", unitName = "-", tier = "PS", durLabel = "-", bonusLine = "", itemsStr = "-", totalAmt = 0, payMethod = "TUNAI", slug = "invoice_session";
+      if (rType === "session") {
+        const { data: pc } = await db.from("pcs").select("*").eq("id", rId).maybeSingle();
+        if (!pc) return err(404, "not_found", "Unit tidak ditemukan.");
+        const { data: actSess } = await db.from("sessions").select("*").eq("pc_id", rId).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+        const { data: txs } = actSess
+          ? await db.from("transactions").select("*").or(`session_id.eq.${actSess.id},and(pc_id.eq.${rId},sold_at.gte.${actSess.started_at})`).eq("is_void", false).order("sold_at", { ascending: true })
+          : await db.from("transactions").select("*").eq("pc_id", rId).eq("is_void", false).order("sold_at", { ascending: false }).limit(1);
+        const rows = txs || [];
+        const firstTx = rows[0], lastTx = rows[rows.length - 1];
+        memberId = actSess?.member_id || pc.session_member_id || firstTx?.member_id || null;
+        tok = String(lastTx?.receipt_token || firstTx?.receipt_token || "");
+        unitName = String(pc.name || "-");
+        tier = String(lastTx?.tier || actSess?.tier_name || pc.active_tier || "PS");
+        const paidMin = rows.filter((x) => x.kind !== "bonus").reduce((a, x) => a + Number(x.duration_minutes || 0), 0);
+        const bonusMin = rows.filter((x) => x.kind === "bonus").reduce((a, x) => a + Number(x.duration_minutes || 0), 0);
+        durLabel = `${paidMin} menit`;
+        bonusLine = bonusMin > 0 ? `\nBonus: +${bonusMin} mnt GRATIS` : "";
+        totalAmt = rows.reduce((a, x) => a + Number(x.amount_paid || 0), 0);
+        payMethod = String(lastTx?.pay_method || "TUNAI").toUpperCase();
+      } else if (rType === "tx") {
+        const { data: tx } = await db.from("transactions").select("*").eq("id", rId).maybeSingle();
+        if (!tx) return err(404, "not_found", "Transaksi tidak ditemukan.");
+        memberId = tx.member_id ? Number(tx.member_id) : null;
+        tok = String(tx.receipt_token || "");
+        unitName = String(tx.pc_name || "-");
+        tier = String(tx.tier || "PS");
+        durLabel = `${Number(tx.duration_minutes || 0)} menit`;
+        totalAmt = Number(tx.amount_paid || 0);
+        payMethod = String(tx.pay_method || "TUNAI").toUpperCase();
+      } else {
+        slug = "invoice_fnb";
+        const { data: sale } = await db.from("pos_sales").select("*, pos_sale_items(*)").eq("id", rId).maybeSingle();
+        if (!sale) return err(404, "not_found", "Struk F&B tidak ditemukan.");
+        memberId = sale.member_id ? Number(sale.member_id) : null;
+        tok = String(sale.receipt_token || "");
+        unitName = String(sale.seat || "Kasir F&B");
+        const rItems = Array.isArray(sale.pos_sale_items) ? sale.pos_sale_items : [];
+        itemsStr = rItems.map((i: Record<string, unknown>) => `${i.nama} x${i.qty}`).join(", ") || "-";
+        totalAmt = Number(sale.total || 0);
+        payMethod = String(sale.pay_method || "TUNAI").toUpperCase();
+      }
+      const mInfo = await resolveMemberWaInfo(memberId);
+      if (!mInfo.has_member_wa || !mInfo.wa) {
+        return json({ sent: false, skipped: true, has_member_wa: false, reason: "no_member_wa" });
+      }
+      const invUrl = tok ? invoiceUrl(String(br.public_url), tok) : String(br.public_url);
+      const waRes = await sendWaHub(
+        mInfo.wa,
+        slug,
+        {
+          nama: mInfo.member_name || "Player",
+          username: mInfo.username || mInfo.member_name || "Player",
+          unit: unitName, seat: unitName, tier, durasi: durLabel, bonus_line: bonusLine,
+          items: itemsStr, total: totalAmt.toLocaleString("id-ID"), metode: payMethod, invoice_url: invUrl,
+        },
+        `Halo ${mInfo.member_name || "Player"} (@${mInfo.username || mInfo.member_name || "Player"})!\n\n*Struk ${br.cafe_name}*\nUnit: ${unitName}\nTotal: Rp${totalAmt.toLocaleString("id-ID")} (${payMethod})\n\nUnduh struk:\n${invUrl}`,
+      );
+      return json({
+        sent: Boolean(waRes.ok),
+        skipped: false,
+        has_member_wa: true,
+        member_name: mInfo.member_name,
+        provider: waRes.provider || null,
+        reason: waRes.reason || null,
+      });
+    }
+
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di billing-api.`);
-  } catch (e) { console.error("billing-api error:", e); return err(500, "internal_error", String(e)); }
+  } catch (e) { console.error("billing-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
 });

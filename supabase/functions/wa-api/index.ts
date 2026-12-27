@@ -1,17 +1,29 @@
-// Supabase Edge Function: wa-api (v1.0.0)
-// Unified quota-aware WhatsApp dispatcher: Kirimi.id (primary, supports media_url) -> Fonnte.com (fallback, text+link only).
-// Verified against official kirimi.id/docs + api.kirimi.id/v1/* and docs.fonnte.com via Context7.
+// Supabase Edge Function: wa-api (v1.1.0 - Fonnte-only active mode, optional Kirimi, zero auto-reply, hardened CORS & error masking)
+// Verified against official docs.fonnte.com via Context7 and kirimi.id/docs.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const CORS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Internal-Key",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://premiumgaming.vercel.app",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:8000",
+]);
+function corsFor(req?: Request): Record<string, string> {
+  const origin = req?.headers.get("origin") || "";
+  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
+  return {
+    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Internal-Key",
+    "Vary": "Origin",
+  };
+}
+let CORS: Record<string, string> = corsFor();
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const PUB_DEFAULT = "https://premiumgaming.vercel.app";
@@ -117,7 +129,7 @@ interface WaConfig {
 async function loadWaConfig(): Promise<WaConfig> {
   const [waEn, orderRaw, sender, kUser, kSec, kApi, kDev, fAcc, fDev, fEn] = await Promise.all([
     getSet("wa_enabled", true),
-    envOrSet("WA_PROVIDER_ORDER", "wa_provider_order", "kirimi,fonnte"),
+    envOrSet("WA_PROVIDER_ORDER", "wa_provider_order", "fonnte"),
     envOrSet("WA_SENDER_PHONE", "wa_sender_phone", "6282366644402"),
     envOrSet("KIRIMI_USER_CODE", "kirimi_user_code", ""),
     envOrSet("KIRIMI_SECRET_KEY", "kirimi_secret_key", ""),
@@ -127,8 +139,11 @@ async function loadWaConfig(): Promise<WaConfig> {
     envOrSet("FONNTE_DEVICE_TOKEN", "fonnte_token", ""),
     getSet("fonnte_enabled", true),
   ]);
-  const parsedOrder: string[] = String(orderRaw || "kirimi,fonnte").split(",").map((x: string) => x.trim().toLowerCase()).filter((x: string) => x === "kirimi" || x === "fonnte");
-  const providerOrder: string[] = parsedOrder.length ? Array.from(new Set(parsedOrder)) : ["kirimi", "fonnte"];
+  // DB setting takes explicit priority when owner switches to fonnte-only; fall back to env var only if DB unset
+  const dbOrder = await getSet("wa_provider_order", "");
+  const effectiveOrder = (typeof dbOrder === "string" && dbOrder.trim()) ? dbOrder.trim() : (orderRaw || "fonnte");
+  const parsedOrder: string[] = String(effectiveOrder).split(",").map((x: string) => x.trim().toLowerCase()).filter((x: string) => x === "kirimi" || x === "fonnte");
+  const providerOrder: string[] = parsedOrder.length ? Array.from(new Set(parsedOrder)) : ["fonnte"];
   return {
     enabled: waEn !== false,
     providerOrder,
@@ -333,9 +348,12 @@ async function sendWaSmart(opts: {
   const brand = await getBrand();
   const vars: Record<string, unknown> = {
     cafe_name: brand.cafe_name,
+    nama: "Player",
+    username: wa,
     portal_url: `${String(brand.public_url).replace(/\/+$/, "")}/member`,
     ...(opts.vars || {}),
   };
+  if (!vars.username) vars.username = String(vars.nama || wa);
 
   let msgKirimi = opts.messageKirimi || opts.messageFonnte || "";
   let msgFonnte = opts.messageFonnte || opts.messageKirimi || "";
@@ -380,10 +398,11 @@ async function sendWaSmart(opts: {
 }
 
 Deno.serve(async (req: Request) => {
+  CORS = corsFor(req);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "wa-api", version: "1.0.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "wa-api", version: "1.1.0", auto_reply: false });
 
     // Internal / staff send endpoint (Kirimi first -> Fonnte link-only fallback)
     if (path === "/api/wa/send" && method === "POST") {
@@ -409,25 +428,28 @@ Deno.serve(async (req: Request) => {
     if ((path === "/api/wa/status" || path === "/api/platform/fonnte/status") && method === "GET") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
       const cfg = await loadWaConfig();
+      const kirimiActiveInOrder = cfg.providerOrder.includes("kirimi");
       const [kirimi, fonnte, logsR, tplR] = await Promise.all([
-        probeKirimi(cfg),
+        kirimiActiveInOrder ? probeKirimi(cfg) : Promise.resolve({ configured: Boolean(cfg.kirimiUserCode && cfg.kirimiSecret), ready: false, reason: "disabled_paid_only", user_code: cfg.kirimiUserCode || null, active_devices: 0, devices: [], devices_summary: { total: 0, active: 0, expired: 0 }, saldo: 0, media_supported: true }),
         probeFonnte(cfg),
         db.from("wa_logs").select("*").order("created_at", { ascending: false }).limit(20),
         db.from("wa_templates").select("slug,nama,is_active").order("id"),
       ]);
       const missing: string[] = [];
-      if (!kirimi.ready) {
+      if (kirimiActiveInOrder && !kirimi.ready) {
         if (!kirimi.configured) missing.push("Isi kredensial Kirimi.id");
-        else if (kirimi.reason === "no_device_subscribed") missing.push("Kirimi.id belum punya device aktif (tidak ada free tier; langganan mulai Lite Rp29.000/bln lalu tambah device & scan QR 082366644402)");
+        else if (kirimi.reason === "no_device_subscribed") missing.push("Kirimi.id belum punya device aktif (tidak ada free tier; langganan mulai Lite Rp29.000/bln)");
         else missing.push("Scan QR perangkat Kirimi.id agar terhubung");
       }
-      if (!fonnte.ready) {
+      if (cfg.providerOrder.includes("fonnte") && !fonnte.ready) {
         if (!fonnte.configured) missing.push("Isi Device Token Fonnte");
         else if (fonnte.reason === "device_disconnected") missing.push("Fonnte device 6282366644402 masih disconnect (scan QR di dashboard fonnte.com)");
         else if (fonnte.reason === "quota_exhausted") missing.push("Kuota Fonnte habis");
       }
       return json({
         enabled: cfg.enabled,
+        mode: kirimiActiveInOrder ? "hybrid" : "fonnte_only",
+        auto_reply: false,
         configured: Boolean(kirimi.configured || fonnte.configured),
         provider_order: cfg.providerOrder,
         sender_phone: cfg.senderPhone,
@@ -498,14 +520,14 @@ Deno.serve(async (req: Request) => {
         receiver: target,
         templateSlug: slug || null,
         vars: {
-          nama: "Test User", kode_member: "PG-TEST", unit: "PS5 01", tier: "PS5",
+          nama: "Test User", username: "test_user", kode_member: "PG-TEST", unit: "PS5 01", tier: "PS5",
           durasi: "2 jam", bonus_line: "\nBonus: +30 menit GRATIS", total: "40.000", metode: "TUNAI",
           seat: "PS5 01", items: "Sosis x2", promo_judul: "Main 2 Jam Gratis 30 Menit",
           promo_detail: "Berlaku untuk PS4 & PS5!", berlaku_sampai: "1 Jan 2027",
           invoice_url: `${String(br.public_url).replace(/\/+$/, "")}/invoice/demo`, code: "123456",
         },
-        messageKirimi: slug ? undefined : (customMsg || `Tes kirim WA dari *${br.cafe_name}* (Kirimi -> Fonnte fallback).`),
-        messageFonnte: slug ? undefined : (customMsg || `Tes kirim WA dari *${br.cafe_name}* (Kirimi -> Fonnte fallback).`),
+        messageKirimi: slug ? undefined : (customMsg || `Tes kirim WA dari *${br.cafe_name}* via Fonnte (tanpa auto-reply).`),
+        messageFonnte: slug ? undefined : (customMsg || `Tes kirim WA dari *${br.cafe_name}* via Fonnte (tanpa auto-reply).`),
         mediaUrl: b.media_url ? String(b.media_url) : null,
         force: true,
       });
@@ -541,5 +563,5 @@ Deno.serve(async (req: Request) => {
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di wa-api.`);
-  } catch (e) { console.error("wa-api error:", e); return err(500, "internal_error", String(e)); }
+  } catch (e) { console.error("wa-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
 });

@@ -751,6 +751,7 @@
           </div>
           <div class="pg-tr-stage">
             <span class="pg-tr-pill" id="tr-badge">Preview Asli 58mm · 32 karakter/baris</span>
+            ${receiptData && receiptData.has_member_wa ? `<span class="pg-tr-pill" style="color:#86efac;border-color:rgba(34,197,94,.4);background:rgba(34,197,94,.1)">WA member aktif - otomatis kirim saat cetak</span>` : ""}
             <div class="pg-tr-paper" id="tr-preview"></div>
           </div>
         </div>
@@ -868,12 +869,33 @@
     };
     back.querySelector("#tr-print").onclick = async () => {
       readCfg();
-      try { await executePrint(receiptData, cfg, true); }
+      try {
+        await executePrint(receiptData, cfg, true);
+        await maybeSendWaAfterPrint(receiptData);
+      }
       catch (e) { if (typeof toast === "function") toast(e.message, "err", 7000); }
     };
 
     syncUi();
     renderPreview();
+  }
+
+  async function maybeSendWaAfterPrint(data) {
+    if (!data || data.is_sample || !data.receipt_type || !data.receipt_target_id) return;
+    if (!data.has_member_wa || data._waSent) return;
+    if (typeof api !== "function") return;
+    data._waSent = true;
+    try {
+      const r = await api(`/api/receipt/${encodeURIComponent(data.receipt_type)}/${encodeURIComponent(data.receipt_target_id)}/send-wa`, { method: "POST" });
+      if (r && r.sent) {
+        if (typeof toast === "function") toast("Struk terkirim ke WA member" + (r.member_name ? " (" + r.member_name + ")" : ""), "ok");
+      } else if (r && !r.skipped && r.reason && typeof toast === "function") {
+        toast("Struk tercetak. WA belum terkirim: " + r.reason, "err", 6000);
+      }
+    } catch (e) {
+      data._waSent = false;
+      if (typeof toast === "function") toast("Struk tercetak, gagal kirim WA otomatis.", "err", 5000);
+    }
   }
 
   async function handleOpen(fetchData) {
@@ -883,6 +905,7 @@
       if (cfg.auto_direct) {
         try {
           await executePrint(data, cfg, false);
+          await maybeSendWaAfterPrint(data);
           return;
         } catch (e) {
           if (typeof toast === "function") toast(e.message + " (membuka preview)", "err", 6000);

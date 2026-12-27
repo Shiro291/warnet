@@ -1,4 +1,4 @@
-// Supabase Edge Function: portal-api (v6 - WIB billing fixes, free tracking, active tier extend, auto promo engine)
+// Supabase Edge Function: portal-api (v8 - security hardening: 2FA bypass fix, DB rate limits, honeypot, IDOR/privesc fixes, masked secrets, Fonnte username vars)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
@@ -13,7 +13,26 @@ const CORS: Record<string, string> = {
 };
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
-const SENSITIVE_KEYS = new Set(["fonnte_token", "fonnte_account_token", "kirimi_secret_key", "kirimi_api_key", "telegram_bot_token", "qris_webhook_secret"]);
+const SENSITIVE_KEYS = new Set(["fonnte_token", "fonnte_account_token", "kirimi_secret_key", "kirimi_api_key", "brevo_api_key", "resend_api_key", "telegram_bot_token", "qris_webhook_secret"]);
+function getClientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip");
+  if (cf) return cf.trim().slice(0, 64);
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0].trim().slice(0, 64);
+  return (req.headers.get("x-real-ip") || "unknown").trim().slice(0, 64);
+}
+async function checkRate(bucket: string, limit: number, windowSeconds: number): Promise<Response | null> {
+  const { data, error } = await db.rpc("check_rate_limit", { p_bucket: bucket, p_limit: limit, p_window_seconds: windowSeconds });
+  if (error || !data) return null;
+  if (!data.allowed) {
+    return new Response(JSON.stringify({ code: "rate_limited", detail: `Terlalu banyak percobaan. Coba lagi dalam ${data.retry_after || 60} detik.` }), {
+      status: 429, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Retry-After": String(data.retry_after || 60) },
+    });
+  }
+  return null;
+}
+const validEmail = (e?: string | null) => !!e && e.trim().length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
+const WEAK_PWS = new Set(["123456", "12345678", "password", "qwerty", "111111", "000000", "654321", "123123"]);
 const PBKDF2_ITERS = 120_000;
 const MAX_IMAGE_LEN = 1_048_576; // strictly <= 1 MB base64 data URL
 const DEFAULT_QRIS = "00020101021126610016ID.CO.SHOPEE.WWW01189360091800245327800208245327800303UMI51440014ID.CO.QRIS.WWW0215ID10266707592280303UMI5204581653033605802ID5914Premium Gaming6013JAKARTA PUSAT61051061062070703A01630446A4";
@@ -135,6 +154,34 @@ const getSet = async (k: string, fb: unknown = null) => {
   try { return JSON.parse(data.value_json); } catch { return fb; }
 };
 const setSet = (k: string, v: unknown) => db.from("app_settings").upsert({ key: k, value_json: JSON.stringify(v), updated_at: nowIso() });
+async function piiDec(val?: unknown): Promise<string | null> {
+  if (val == null || val === "") return null;
+  const s = String(val);
+  if (!s.startsWith("enc:v1:")) return s;
+  const { data } = await db.rpc("pii_dec", { p_cipher: s });
+  return data == null ? null : String(data);
+}
+async function piiDecMany(vals: Array<string | null | undefined>): Promise<Array<string | null>> {
+  if (!vals.length) return [];
+  const { data } = await db.rpc("pii_dec_many", { p_vals: vals.map((v) => v ?? null) });
+  return Array.isArray(data) ? data.map((x) => (x == null ? null : String(x))) : vals.map((v) => (v ? String(v) : null));
+}
+async function piiHash(val?: unknown): Promise<string | null> {
+  if (val == null || val === "") return null;
+  const { data } = await db.rpc("pii_hash", { p_norm: String(val).trim().toLowerCase() });
+  return data == null ? null : String(data);
+}
+async function decUser(u: Record<string, unknown> | null): Promise<Record<string, unknown> | null> {
+  if (!u) return null;
+  const [wa, em, totp] = await Promise.all([piiDec(u.whatsapp), piiDec(u.email), piiDec(u.totp_secret)]);
+  return { ...u, whatsapp: wa, email: em, totp_secret: totp };
+}
+async function decMember(m: Record<string, unknown>, exposePii: boolean): Promise<Record<string, unknown>> {
+  const hasWa = Boolean(m.hp);
+  if (!exposePii) return { ...m, hp: null, email: null, has_wa: hasWa };
+  const [hp, em] = await Promise.all([piiDec(m.hp), piiDec(m.email)]);
+  return { ...m, hp, email: em, has_wa: Boolean(hp) };
+}
 
 async function sendWaHub(target: string, templateSlug: string, vars: Record<string, unknown>, fallbackMsg: string, force = false) {
   const wa = normWa(target); if (!wa) return { ok: false, skipped: true, reason: "invalid_whatsapp" };
@@ -170,7 +217,9 @@ const uDict = (u: Record<string, unknown>) => ({
   brand_logo_url: u.brand_logo_url, is_active: u.is_active, last_login_at: u.last_login_at,
 });
 const mDict = (m: Record<string, unknown>) => ({
-  id: m.id, kode: m.kode, nama: m.nama, hp: m.hp, email: m.email, saldo: m.saldo, poin: m.poin,
+  id: m.id, kode: m.kode, nama: m.nama, hp: m.hp ?? null, email: m.email ?? null,
+  has_wa: m.has_wa !== undefined ? Boolean(m.has_wa) : Boolean(m.hp),
+  saldo: m.saldo, poin: m.poin,
   stamp: m.stamp, tier: m.tier, discount_pct: m.discount_pct, saved_minutes: m.saved_minutes,
   saved_minutes_expires_at: m.saved_minutes_expires_at, is_active: m.is_active,
   qr_svg_url: `/api/public/qr?text=${encodeURIComponent(String(m.kode))}`,
@@ -226,7 +275,7 @@ async function curUser(req: Request) {
     const { data: o } = await db.from("users").select("is_active").eq("id", u.owner_id).maybeSingle();
     if (o && !o.is_active) return null;
   }
-  return u;
+  return await decUser(u);
 }
 async function reqRole(req: Request, role: "any" | "member" | "staff" | "owner" | "developer") {
   const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir - silakan masuk kembali.");
@@ -418,7 +467,7 @@ Deno.serve(async (req: Request) => {
   try {
     if (path === "/api/health" && method === "GET") {
       const { count } = await db.from("pcs").select("*", { count: "exact", head: true });
-      return json({ status: "ok", backend: "supabase", version: "cloud-1.6-promo-free-fix", server_time: nowIso(), pcs_total: count || 0 });
+      return json({ status: "ok", backend: "supabase", version: "cloud-1.8-hardened", server_time: nowIso(), pcs_total: count || 0 });
     }
     if (path === "/api/platform/branding" && method === "GET") {
       const { qris_static_payload: _, ...pub } = await getBrand();
@@ -427,6 +476,8 @@ Deno.serve(async (req: Request) => {
 
     const invM = path.match(/^\/api\/public\/invoice\/([a-fA-F0-9]{12,64})$/);
     if (invM && method === "GET") {
+      const invLim = await checkRate(`inv:ip:${getClientIp(req)}`, 30, 60);
+      if (invLim) return invLim;
       const tok = invM[1], b = await getBrand();
       const { data: tx } = await db.from("transactions").select("*").eq("receipt_token", tok).maybeSingle();
       if (tx) {
@@ -496,54 +547,110 @@ Deno.serve(async (req: Request) => {
       });
     }
     if (path === "/api/public/booking" && method === "POST") {
-      const body = await rBody(req), kode = `BK-${randHex(3).toUpperCase()}`;
-      const dur = parsePosInt(body.duration_minutes ?? 60, 30, 480); if (dur === null) return err(422, "invalid_duration", "Durasi booking 30–480 menit.");
-      const { data, error } = await db.from("bookings").insert({ kode, customer_name: String(body.customer_name || "").trim(), customer_hp: String(body.customer_hp || "").trim(), device_type: String(body.device_type || "ps"), duration_minutes: dur, note: body.note ? String(body.note) : null }).select().single();
-      if (error) return err(400, "booking_error", error.message);
+      const body = await rBody(req);
+      if (String(body.website || "").trim()) return err(400, "bot_detected", "Permintaan ditolak.");
+      const rl = await checkRate(`booking:ip:${getClientIp(req)}`, 5, 900);
+      if (rl) return rl;
+      const cname = String(body.customer_name || "").trim().slice(0, 80);
+      const chp = String(body.customer_hp || "").trim().slice(0, 24);
+      if (cname.length < 2 || chp.replace(/\D+/g, "").length < 8) return err(422, "invalid_booking", "Nama dan nomor WhatsApp wajib valid.");
+      const kode = `BK-${randHex(3).toUpperCase()}`;
+      const dur = parsePosInt(body.duration_minutes ?? 60, 30, 480); if (dur === null) return err(422, "invalid_duration", "Durasi booking 30-480 menit.");
+      const { data, error } = await db.from("bookings").insert({ kode, customer_name: cname, customer_hp: chp, device_type: body.device_type === "pc" ? "pc" : "ps", duration_minutes: dur, note: body.note ? String(body.note).trim().slice(0, 240) : null }).select().single();
+      if (error) return err(400, "booking_error", "Gagal menyimpan booking.");
       await db.from("notifications").insert({ category: "booking", severity: "info", title: `Booking Baru (${kode})`, body: `${data.customer_name} (${data.device_type})`, link_tab: "ops" });
       return json({ kode: data.kode, status: data.status, start_at: data.start_at }, 201);
     }
     if (path === "/api/public/queue" && method === "POST") {
       const body = await rBody(req);
-      const { data, error } = await db.from("lounge_queues").insert({ customer_name: String(body.customer_name || "").trim(), customer_hp: body.customer_hp ? String(body.customer_hp) : null, device_type: String(body.device_type || "ps") }).select().single();
-      if (error) return err(400, "queue_error", error.message);
+      if (String(body.website || "").trim()) return err(400, "bot_detected", "Permintaan ditolak.");
+      const rl = await checkRate(`queue:ip:${getClientIp(req)}`, 5, 900);
+      if (rl) return rl;
+      const cname = String(body.customer_name || "").trim().slice(0, 80);
+      if (cname.length < 2) return err(422, "invalid_name", "Nama minimal 2 karakter.");
+      const { data, error } = await db.from("lounge_queues").insert({ customer_name: cname, customer_hp: body.customer_hp ? String(body.customer_hp).trim().slice(0, 24) : null, device_type: body.device_type === "pc" ? "pc" : "ps" }).select().single();
+      if (error) return err(400, "queue_error", "Gagal masuk antrean.");
       return json({ queue: data }, 201);
     }
 
-    // Auth
+    // Auth (rate-limited + blocks 2FA bypass!)
     if (path === "/api/auth/login" && method === "POST") {
+      const ip = getClientIp(req);
+      const ipLim = await checkRate(`login:ip:${ip}`, 10, 900);
+      if (ipLim) return ipLim;
       const body = await rBody(req), ident = String(body.username || "").trim(), pw = String(body.password || "");
       if (!ident || !pw) return err(401, "invalid_credentials", "Masukkan username/WA dan password.");
+      const idLim = await checkRate(`login:id:${ident.toLowerCase().slice(0, 64)}`, 8, 900);
+      if (idLim) return idLim;
       const wa = normWa(ident);
       let user = (await db.from("users").select("*").ilike("username", ident).maybeSingle()).data;
-      if (!user && wa) user = (await db.from("users").select("*").eq("whatsapp", wa).maybeSingle()).data;
+      if (!user && wa) {
+        const waH = await piiHash(wa);
+        if (waH) user = (await db.from("users").select("*").eq("whatsapp_hash", waH).maybeSingle()).data;
+      }
       if (!user && ident.toUpperCase().startsWith("MBR-")) {
         const mbr = (await db.from("members").select("id").ilike("kode", ident).maybeSingle()).data;
         if (mbr) user = (await db.from("users").select("*").eq("member_id", mbr.id).maybeSingle()).data;
       }
       if (!user || !user.is_active || !(await verifyPw(pw, String(user.password_hash)))) return err(401, "wrong_credentials", "Username / WhatsApp atau password salah.");
+      user = await decUser(user);
+      if (!user) return err(401, "wrong_credentials", "Username / WhatsApp atau password salah.");
       if (user.owner_id) {
         const ow = (await db.from("users").select("is_active").eq("id", user.owner_id).maybeSingle()).data;
         if (ow && !ow.is_active) return err(403, "owner_locked", "Akses pemilik rental ini sedang ditutup oleh developer.");
+      }
+      // Prevent legacy login endpoint from bypassing 2FA!
+      if (user.twofa_enabled) {
+        return err(403, "twofa_required", "Akun ini mengaktifkan verifikasi 2 langkah (2FA). Silakan login melalui halaman utama (/login).");
       }
       await db.from("users").update({ last_login_at: nowIso() }).eq("id", user.id);
       return json({ access_token: await signJwt(user), token_type: "bearer", user: uDict(user) });
     }
     if (path === "/api/auth/register-member" && method === "POST") {
-      const body = await rBody(req), nama = String(body.nama || "").trim(), pw = String(body.password || ""), wa = normWa(String(body.whatsapp || ""));
+      const body = await rBody(req);
+      // Anti-bot honeypot: real browsers keep `website` empty
+      if (String(body.website || "").trim()) return err(400, "bot_detected", "Permintaan pendaftaran ditolak.");
+      const ip = getClientIp(req);
+      const ipLim = await checkRate(`reg:ip:${ip}`, 3, 3600);
+      if (ipLim) return ipLim;
+      const nama = String(body.nama || "").trim().slice(0, 80);
+      const pw = String(body.password || "");
+      const wa = normWa(String(body.whatsapp || ""));
+      const email = body.email ? String(body.email).trim().toLowerCase() : "";
       if (nama.length < 2) return err(422, "invalid_name", "Nama minimal 2 karakter.");
       if (!wa) return err(422, "invalid_whatsapp", "Masukkan nomor WhatsApp yang valid (contoh: 081234567890).");
+      if (email && !validEmail(email)) return err(422, "invalid_email", "Format email/Gmail tidak valid.");
       if (pw.length < 6) return err(422, "weak_password", "Password minimal 6 karakter.");
-      if ((await db.from("users").select("id").or(`username.eq.${wa},whatsapp.eq.${wa}`).maybeSingle()).data) return err(409, "whatsapp_taken", "Nomor WhatsApp ini sudah terdaftar. Silakan masuk.");
+      if (WEAK_PWS.has(pw.toLowerCase()) || pw === wa || pw === String(body.whatsapp || "").trim()) {
+        return err(422, "weak_password", "Password terlalu mudah ditebak. Gunakan kombinasi huruf dan angka.");
+      }
+      const waLim = await checkRate(`reg:wa:${wa}`, 2, 86400);
+      if (waLim) return waLim;
+      if (email) {
+        const emLim = await checkRate(`reg:em:${email}`, 2, 86400);
+        if (emLim) return emLim;
+        const emH = await piiHash(email);
+        if (emH && (await db.from("users").select("id").eq("email_hash", emH).maybeSingle()).data) {
+          return err(409, "email_taken", "Email ini sudah terdaftar. Silakan masuk.");
+        }
+      }
+      const waH = await piiHash(wa);
+      if (waH && (await db.from("users").select("id").eq("whatsapp_hash", waH).maybeSingle()).data) return err(409, "whatsapp_taken", "Nomor WhatsApp ini sudah terdaftar. Silakan masuk.");
       const kode = `MBR-${randHex(3).toUpperCase()}`;
-      const { data: mbr, error: mE } = await db.from("members").insert({ kode, nama, hp: wa, email: body.email ? String(body.email) : null, tier: "Reguler", discount_pct: 0, saldo: 0, saved_minutes: 0 }).select().single();
-      if (mE) return err(400, "member_create_failed", mE.message);
-      const { data: u, error: uE } = await db.from("users").insert({ username: wa, full_name: nama, whatsapp: wa, role: "member", branch_id: body.branch_id ? Number(body.branch_id) : null, member_id: mbr.id, password_hash: await hashPw(pw), is_active: true }).select().single();
-      if (uE) return err(400, "user_create_failed", uE.message);
-      await db.from("member_mutasi").insert({ member_id: mbr.id, jenis: "daftar", jumlah: 0, saldo_akhir: 0, keterangan: "Pendaftaran member gratis via web (saldo & waktu awal 0)", created_by: wa });
-      await db.from("notifications").insert({ category: "member", severity: "info", title: `Member Baru: ${nama}`, body: `Kode ${kode} · WA ${wa}`, link_tab: "members" });
+      const { data: mbrRaw, error: mE } = await db.from("members").insert({ kode, nama, hp: wa, email: email || null, tier: "Reguler", discount_pct: 0, saldo: 0, saved_minutes: 0 }).select().single();
+      if (mE) return err(400, "member_create_failed", "Gagal membuat profil member.");
+      const { data: uRaw, error: uE } = await db.from("users").insert({ username: kode, full_name: nama, whatsapp: wa, email: email || null, role: "member", branch_id: body.branch_id ? Number(body.branch_id) : null, member_id: mbrRaw.id, password_hash: await hashPw(pw), is_active: true }).select().single();
+      if (uE) return err(400, "user_create_failed", "Gagal membuat akun login.");
+      const u = (await decUser(uRaw)) || uRaw;
+      const mbr = await decMember(mbrRaw, true);
+      await db.from("member_mutasi").insert({ member_id: mbrRaw.id, jenis: "daftar", jumlah: 0, saldo_akhir: 0, keterangan: "Pendaftaran member gratis via web (saldo & waktu awal 0)", created_by: kode });
+      await db.from("notifications").insert({ category: "member", severity: "info", title: `Member Baru: ${nama}`, body: `Kode ${kode} · WA tersimpan aman`, link_tab: "members" });
       const b = await getBrand();
-      const waRes = await sendWaHub(wa, "welcome_member", { nama, kode_member: kode, whatsapp: wa }, `Halo ${nama}! Selamat datang di ${b.cafe_name}.\nKode Member: *${kode}*\nLogin pakai nomor WA: ${wa}\nSilakan isi waktu / saldo member di kasir, lalu scan QR di layar TV untuk langsung main.`);
+      const waRes = await sendWaHub(
+        wa, "welcome_member",
+        { nama, username: u.username, kode_member: kode, whatsapp: wa },
+        `Halo *${nama}* (@${u.username})!\n\nTerima kasih sudah daftar member *${b.cafe_name}*.\nKode Member: *${kode}*\nLogin pakai WA atau kode member: ${u.username}\n\nPesan otomatis (tidak ada auto-reply). Selamat bermain!`,
+      );
       return json({ access_token: await signJwt(u), token_type: "bearer", user: uDict(u), member: mDict(mbr), whatsapp_notification: waRes }, 201);
     }
     if (path === "/api/meta" && method === "GET") {
@@ -597,6 +704,8 @@ Deno.serve(async (req: Request) => {
     }
     const tvCallM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/panggil$/);
     if (tvCallM && method === "POST") {
+      const callLim = await checkRate(`tvcall:${tvCallM[1]}`, 1, 60);
+      if (callLim) return callLim;
       const { data: pc } = await db.from("pcs").select("id,name,is_hidden").eq("tv_token", tvCallM[1]).maybeSingle();
       if (!pc || pc.is_hidden) return err(404, "tv_unknown", "TV tidak ditemukan.");
       await db.from("notifications").insert({ category: "tv", severity: "warn", title: `Panggilan dari ${pc.name}`, body: "Pelanggan menekan tombol Panggil Kasir di layar TV.", link_tab: "grid" });
@@ -658,7 +767,7 @@ Deno.serve(async (req: Request) => {
         db.from("member_mutasi").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(40),
         db.from("self_orders").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(30),
       ]);
-      return json({ member: mDict(m), mutasi: mut.data || [], orders: (ord.data || []).map((o) => ({ ...o, items: o.items_json ? JSON.parse(o.items_json) : [] })) });
+      return json({ member: mDict(await decMember(m, true)), mutasi: mut.data || [], orders: (ord.data || []).map((o) => ({ ...o, items: o.items_json ? JSON.parse(o.items_json) : [] })) });
     }
     if (path === "/api/member/live" && method === "GET") {
       const u = await reqRole(req, "member"); if (u instanceof Response) return u;
@@ -710,7 +819,12 @@ Deno.serve(async (req: Request) => {
       } else return err(422, "invalid_order_type", "Jenis pesanan tidak valid.");
       if (pay === "saldo" && m.saldo < base) return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
       const useUnique = Boolean(await getSet("qris_unique_code_enabled", false));
-      const uniq = pay === "qris_unik" && base > 0 && useUnique ? 100 + Math.floor(Math.random() * 899) : 0;
+      let uniq = 0;
+      if (pay === "qris_unik" && base > 0 && useUnique) {
+        const { data: activePend } = await db.from("self_orders").select("total_amount").eq("status", "pending").eq("pay_method", "qris_unik").gt("expires_at", nowIso());
+        const usedAmounts = new Set((activePend || []).map((r) => Number(r.total_amount)));
+        for (let c = 1; c <= 99; c++) { if (!usedAmounts.has(base + c)) { uniq = c; break; } }
+      }
       const total = base + uniq, code = `ORD-${randHex(3).toUpperCase()}`, b = await getBrand();
       const { data: ord, error: oE } = await db.from("self_orders").insert({ order_code: code, pc_id: pc.id, pc_name: pc.name, order_type: oType, tier_id: tid || null, minutes: oType === "fnb" ? 0 : mins, items_json: itemsSnap.length ? JSON.stringify(itemsSnap) : null, base_amount: base, unique_code: uniq, total_amount: total, pay_method: pay, member_id: m.id, status: "pending", expires_at: new Date(Date.now() + 900_000).toISOString() }).select().single();
       if (oE) return err(400, "order_failed", oE.message);
@@ -720,7 +834,7 @@ Deno.serve(async (req: Request) => {
           const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
           if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
           await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Pesan F&B ${code} (${pc.name})`, created_by: m.kode });
-          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${code}`, total: base, cashier: "member-portal", receipt_token: rTok }).select().single();
+          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${code}`, total: base, cashier: "member-portal", receipt_token: rTok, member_id: m.id }).select().single();
           if (sale) await db.from("pos_sale_items").insert(itemsSnap.map((i) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
           for (const it of itemsSnap) { const { data: pr } = await db.from("products").select("stok").eq("id", Number(it.product_id)).maybeSingle(); if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - Number(it.qty)) }).eq("id", Number(it.product_id)); }
           um = dM;
@@ -741,8 +855,9 @@ Deno.serve(async (req: Request) => {
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: pay === "saved_minutes" ? "saved_minutes" : "sale", tier: pay === "saved_minutes" ? "Saved" : "Member", duration_minutes: mins, amount_paid: base, pay_method: pay, cashier: "member-portal", note: code, member_id: m.id, receipt_token: rTok });
         }
         const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${pay}:${m.kode}`, resolved_at: nowIso() }).eq("id", ord.id).select().single();
-        if (m.hp) await sendWaHub(m.hp, oType === "fnb" ? "invoice_fnb" : "invoice_session", { nama: m.nama, unit: pc.name, seat: pc.name, tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "", items: code, total: total.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl }, `*Struk ${b.cafe_name} (${code})*\nUnit: ${pc.name}\nTotal: Rp${total.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
-        return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, member: mDict(um) }, 201);
+        const mHpDec = await piiDec(m.hp);
+        if (mHpDec) await sendWaHub(mHpDec, oType === "fnb" ? "invoice_fnb" : "invoice_session", { nama: m.nama, username: u.username || m.kode, unit: pc.name, seat: pc.name, tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "", items: code, total: total.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl }, `Halo ${m.nama} (@${u.username || m.kode})!\n*Struk ${b.cafe_name} (${code})*\nUnit: ${pc.name}\nTotal: Rp${total.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+        return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, member: mDict(await decMember(um, true)) }, 201);
       }
       await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${code})`, body: `${pc.name} · ${oType} · Rp${total.toLocaleString("id-ID")}`, link_tab: "ops" });
       return json({ order: { ...ord, items: itemsSnap }, auto_approved: false, qris_payload: pay === "qris_unik" && total > 0 ? dynamicQris(String(b.qris_static_payload), total) : null }, 201);
@@ -757,12 +872,19 @@ Deno.serve(async (req: Request) => {
 
     if (path === "/api/members/lookup" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const isOw = OWNER_ROLES.has(String(u.role));
       const q = (url.searchParams.get("code") || "").trim(); if (!q) return err(422, "empty_code", "Masukkan kode atau nomor WA member.");
       let m = (await db.from("members").select("*").ilike("kode", q).maybeSingle()).data;
-      if (!m) { const wa = normWa(q); if (wa) m = (await db.from("members").select("*").eq("hp", wa).maybeSingle()).data; }
+      if (!m) {
+        const wa = normWa(q);
+        if (wa) {
+          const hpH = await piiHash(wa);
+          if (hpH) m = (await db.from("members").select("*").eq("hp_hash", hpH).maybeSingle()).data;
+        }
+      }
       if (!m) m = (await db.from("members").select("*").ilike("nama", `%${q}%`).limit(1).maybeSingle()).data;
       if (!m) return err(404, "member_not_found", `Member '${q}' tidak ditemukan.`);
-      return json({ member: mDict(m), mutasi: (await db.from("member_mutasi").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(10)).data || [] });
+      return json({ member: mDict(await decMember(m, isOw)), mutasi: (await db.from("member_mutasi").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(10)).data || [] });
     }
 
     // PCs & Sessions
@@ -829,7 +951,7 @@ Deno.serve(async (req: Request) => {
       if (body.member_id) {
         const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
         if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
-        mName = m.nama; mWa = m.hp || null;
+        mName = m.nama; mWa = normWa(await piiDec(m.hp));
         if (useS > 0) { const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - useS }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle(); if (!dM) return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username }); }
         if (pay === "saldo" && amt > 0) { const { data: dM } = await db.from("members").update({ saldo: m.saldo - amt }).eq("id", m.id).gte("saldo", amt).select().maybeSingle(); if (!dM) return err(409, "saldo_insufficient", "Saldo member tidak cukup."); await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amt, saldo_akhir: dM.saldo, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username }); }
       }
@@ -998,17 +1120,26 @@ Deno.serve(async (req: Request) => {
       }
       const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
       const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-      const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: String(b.pay_method || "tunai"), seat: b.seat ? String(b.seat) : null, total, cashier: u.username, receipt_token: rTok }).select().single();
+      const memId = b.member_id ? parsePosInt(b.member_id, 1, 9999999) : null;
+      const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: String(b.pay_method || "tunai"), seat: b.seat ? String(b.seat) : null, total, cashier: u.username, receipt_token: rTok, member_id: memId }).select().single();
       if (sale && lines.length) await db.from("pos_sale_items").insert(lines.map((l) => ({ ...l, sale_id: sale.id })));
       return json({ sale: { ...sale, items: lines }, invoice_url: invUrl }, 201);
     }
 
     // Remaining routes (Members, Shifts, Orders, Expenses, Notifications, Settings, Owner Studio, Developer)
-    if (path === "/api/members" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ members: ((await db.from("members").select("*").order("id", { ascending: false })).data || []).map(mDict) }); }
+    if (path === "/api/members" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const isOw = OWNER_ROLES.has(String(u.role));
+      const rows = (await db.from("members").select("*").order("id", { ascending: false })).data || [];
+      if (!isOw || !rows.length) return json({ members: rows.map((m) => mDict({ ...m, hp: null, email: null, has_wa: Boolean(m.hp) })) });
+      const [hps, ems] = await Promise.all([piiDecMany(rows.map((m) => m.hp)), piiDecMany(rows.map((m) => m.email))]);
+      return json({ members: rows.map((m, i) => mDict({ ...m, hp: hps[i], email: ems[i], has_wa: Boolean(m.hp) })) });
+    }
     if (path === "/api/members" && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const isOw = OWNER_ROLES.has(String(u.role));
       const { data, error } = await db.from("members").insert({ kode: `MBR-${randHex(3).toUpperCase()}`, nama: String(b.nama || "").trim(), hp: b.hp ? (normWa(String(b.hp)) || String(b.hp)) : null, tier: String(b.tier || "Reguler"), discount_pct: Math.max(0, Math.min(100, Number(b.discount_pct) || 0)) }).select().single();
-      return error ? err(400, "member_error", error.message) : json({ member: mDict(data) }, 201);
+      return error ? err(400, "member_error", error.message) : json({ member: mDict(await decMember(data, isOw)) }, 201);
     }
     const tpM = path.match(/^\/api\/members\/(\d+)\/topup$/);
     if (tpM && method === "POST") {
@@ -1027,7 +1158,13 @@ Deno.serve(async (req: Request) => {
       const rep = await buildShiftReport(sh);
       return json({ shift: rep });
     }
-    if (path === "/api/shifts" && method === "POST") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req); return json({ shift: (await db.from("shifts").insert({ opened_by: u.id, kas_awal: Math.max(0, Math.floor(Number(b.kas_awal) || 0)), status: "buka" }).select().single()).data }, 201); }
+    if (path === "/api/shifts" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const { data: openSh } = await db.from("shifts").select("id,opened_by").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      if (openSh) return err(409, "shift_already_open", `Shift #${openSh.id} masih aktif. Tutup dulu sebelum membuka shift baru.`);
+      const b = await rBody(req);
+      return json({ shift: (await db.from("shifts").insert({ opened_by: u.id, kas_awal: Math.max(0, Math.floor(Number(b.kas_awal) || 0)), status: "buka" }).select().single()).data }, 201);
+    }
     if (path === "/api/shifts" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
       const [{ data: list }, { data: us }] = await Promise.all([
@@ -1052,6 +1189,9 @@ Deno.serve(async (req: Request) => {
       }
       const { data: sh } = await db.from("shifts").select("*").eq("id", Number(scM[1])).maybeSingle();
       if (!sh || sh.status !== "buka") return err(404, "shift_not_open", "Shift aktif tidak ditemukan.");
+      if (Number(sh.opened_by) !== Number(u.id) && !OWNER_ROLES.has(String(u.role))) {
+        return err(403, "not_shift_owner", `Hanya pembuka Shift #${sh.id} atau owner yang dapat menutup shift ini.`);
+      }
       const pre = await buildShiftReport(sh);
       const seh = Number(pre.kas_seharusnya || 0);
       const fis = Math.max(0, Math.floor(Number(b.kas_fisik) || 0)), sel = fis - seh, dit = Math.max(0, Math.min(Math.floor(Number(b.kas_ditinggal) || 0), fis));
@@ -1075,7 +1215,7 @@ Deno.serve(async (req: Request) => {
       const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
       if (o.order_type === "fnb") {
         const items = o.items_json ? JSON.parse(o.items_json) : [];
-        const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username, receipt_token: rTok }).select().single();
+        const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username, receipt_token: rTok, member_id: o.member_id || null }).select().single();
         if (sale && items.length) await db.from("pos_sale_items").insert(items.map((i: Record<string, unknown>) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
       } else if (o.pc_id) {
         const { data: pc } = await db.from("pcs").select("*").eq("id", o.pc_id).maybeSingle();
@@ -1122,7 +1262,7 @@ Deno.serve(async (req: Request) => {
       for (const row of sR.data || []) {
         if (row.key === "portal_jwt_secret") continue;
         let v: unknown; try { v = JSON.parse(row.value_json); } catch { v = row.value_json; }
-        out[row.key] = SENSITIVE_KEYS.has(row.key) && !OWNER_ROLES.has(String(u.role)) && v ? "********" : v;
+        out[row.key] = SENSITIVE_KEYS.has(row.key) && v ? "********" : v;
       }
       return json({ settings: out });
     }
@@ -1156,27 +1296,71 @@ Deno.serve(async (req: Request) => {
       return error ? err(409, "branch_exists", error.message) : json({ branch: data }, 201);
     }
     const brM = path.match(/^\/api\/platform\/branches\/(\d+)$/);
-    if (brM && method === "PATCH") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; return json({ branch: (await db.from("branches").update(await rBody(req)).eq("id", Number(brM[1])).select().single()).data }); }
-    if (brM && method === "DELETE") { const u = await reqRole(req, "owner"); if (u instanceof Response) return u; await db.from("branches").delete().eq("id", Number(brM[1])); return new Response(null, { status: 204, headers: CORS }); }
+    if (brM && method === "PATCH") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const bid = Number(brM[1]), b = await rBody(req);
+      const { data: target } = await db.from("branches").select("id,owner_id").eq("id", bid).maybeSingle();
+      if (!target) return err(404, "not_found", "Cabang tidak ditemukan.");
+      if (u.role !== "developer" && target.owner_id && Number(target.owner_id) !== Number(u.id)) return err(403, "forbidden", "Cabang bukan milik akun Anda.");
+      const upd: Record<string, unknown> = {};
+      if (typeof b.kode === "string" && b.kode.trim()) upd.kode = b.kode.trim().toUpperCase().slice(0, 24);
+      if (typeof b.nama === "string" && b.nama.trim()) upd.nama = b.nama.trim().slice(0, 80);
+      if (b.alamat !== undefined) upd.alamat = b.alamat ? String(b.alamat).trim().slice(0, 200) : null;
+      if (b.whatsapp !== undefined) upd.whatsapp = b.whatsapp ? normWa(String(b.whatsapp)) : null;
+      if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
+      return json({ branch: (await db.from("branches").update(upd).eq("id", bid).select().single()).data });
+    }
+    if (brM && method === "DELETE") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const bid = Number(brM[1]);
+      const { data: target } = await db.from("branches").select("id,owner_id").eq("id", bid).maybeSingle();
+      if (!target) return err(404, "not_found", "Cabang tidak ditemukan.");
+      if (u.role !== "developer" && target.owner_id && Number(target.owner_id) !== Number(u.id)) return err(403, "forbidden", "Cabang bukan milik akun Anda.");
+      await db.from("branches").delete().eq("id", bid);
+      return new Response(null, { status: 204, headers: CORS });
+    }
     if (path === "/api/platform/staff" && method === "GET") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
       let q = db.from("users").select("*").not("role", "in", "(developer,member)").order("id");
       if (u.role !== "developer") q = q.neq("role", "owner");
-      return json({ staff: ((await q).data || []).map(uDict) });
+      const rows = (await q).data || [];
+      const was = await piiDecMany(rows.map((x) => x.whatsapp));
+      return json({ staff: rows.map((x, i) => uDict({ ...x, whatsapp: was[i] })) });
     }
     if (path === "/api/platform/staff" && method === "POST") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
       if (String(b.password || "").length < 6) return err(422, "weak_password", "Password minimal 6 karakter.");
       const role = ["cashier", "supervisor", "teknisi"].includes(String(b.role)) ? String(b.role) : "cashier";
       const { data, error } = await db.from("users").insert({ username: String(b.username || "").trim(), full_name: b.full_name || null, role, whatsapp: b.whatsapp ? normWa(String(b.whatsapp)) : null, branch_id: b.branch_id ? Number(b.branch_id) : null, owner_id: u.id, password_hash: await hashPw(String(b.password || "")), is_active: true }).select().single();
-      return error ? err(409, "username_taken", error.message) : json({ staff: uDict(data) }, 201);
+      return error ? err(409, "username_taken", error.message) : json({ staff: uDict((await decUser(data)) || data) }, 201);
     }
     const sfM = path.match(/^\/api\/platform\/staff\/(\d+)$/);
     if (sfM && method === "PATCH") {
-      const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req), upd: Record<string, unknown> = {};
-      for (const k of ["full_name", "role", "branch_id", "is_active"]) if (b[k] !== undefined) upd[k] = b[k];
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const targetId = Number(sfM[1]);
+      const { data: target } = await db.from("users").select("id,role,owner_id").eq("id", targetId).maybeSingle();
+      if (!target) return err(404, "not_found", "Akun staf tidak ditemukan.");
+      // Prevent owner/admin from escalating privileges or modifying developer/other owner accounts (IDOR + privesc fix!)
+      if (u.role !== "developer") {
+        if (["developer", "owner", "admin", "member"].includes(String(target.role))) {
+          return err(403, "forbidden", "Tidak diizinkan mengubah akun ini.");
+        }
+        if (target.owner_id && Number(target.owner_id) !== Number(u.id)) {
+          return err(403, "forbidden", "Staf ini bukan bagian dari akun owner Anda.");
+        }
+      }
+      const b = await rBody(req), upd: Record<string, unknown> = {};
+      if (b.full_name !== undefined) upd.full_name = b.full_name ? String(b.full_name).trim().slice(0, 80) : null;
+      if (b.role !== undefined) {
+        const nextRole = String(b.role);
+        if (!["cashier", "supervisor", "teknisi"].includes(nextRole)) return err(422, "invalid_role", "Peran staf hanya cashier, supervisor, atau teknisi.");
+        upd.role = nextRole;
+      }
+      if (b.branch_id !== undefined) upd.branch_id = b.branch_id ? Number(b.branch_id) : null;
+      if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
       if (b.new_password) { if (String(b.new_password).length < 6) return err(422, "weak_password", "Password minimal 6 karakter."); upd.password_hash = await hashPw(String(b.new_password)); }
-      return json({ staff: uDict((await db.from("users").update(upd).eq("id", Number(sfM[1])).select().single()).data) });
+      const rawUpd = (await db.from("users").update(upd).eq("id", targetId).select().single()).data;
+      return json({ staff: uDict((await decUser(rawUpd)) || rawUpd) });
     }
     if (path === "/api/platform/cashier-report" && method === "GET") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
@@ -1197,7 +1381,9 @@ Deno.serve(async (req: Request) => {
     if (path === "/api/developer/owners" && method === "GET") {
       const u = await reqRole(req, "developer"); if (u instanceof Response) return u;
       const [owR, allU, allB] = await Promise.all([db.from("users").select("*").in("role", ["owner", "admin"]).order("id"), db.from("users").select("owner_id"), db.from("branches").select("owner_id")]);
-      return json({ owners: (owR.data || []).map((o) => ({ ...uDict(o), cashier_count: (allU.data || []).filter((x) => x.owner_id === o.id).length, branch_count: (allB.data || []).filter((x) => x.owner_id === o.id).length })) });
+      const ows = owR.data || [];
+      const was = await piiDecMany(ows.map((o) => o.whatsapp));
+      return json({ owners: ows.map((o, i) => ({ ...uDict({ ...o, whatsapp: was[i] }), cashier_count: (allU.data || []).filter((x) => x.owner_id === o.id).length, branch_count: (allB.data || []).filter((x) => x.owner_id === o.id).length })) });
     }
     if (path === "/api/developer/owners" && method === "POST") {
       const u = await reqRole(req, "developer"); if (u instanceof Response) return u; const b = await rBody(req);
@@ -1205,14 +1391,15 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await db.from("users").insert({ username: String(b.username || "").trim(), full_name: b.full_name || null, role: "owner", brand_name: b.brand_name || null, brand_logo_url: b.brand_logo_url || null, whatsapp: b.whatsapp ? normWa(String(b.whatsapp)) : null, password_hash: await hashPw(String(b.password || "")), is_active: true }).select().single();
       if (error) return err(409, "username_taken", error.message);
       if (b.brand_name) await db.from("app_branding").update({ cafe_name: String(b.brand_name) }).eq("id", 1);
-      return json({ owner: uDict(data) }, 201);
+      return json({ owner: uDict((await decUser(data)) || data) }, 201);
     }
     const doM = path.match(/^\/api\/developer\/owners\/(\d+)$/);
     if (doM && method === "PATCH") {
       const u = await reqRole(req, "developer"); if (u instanceof Response) return u; const b = await rBody(req), upd: Record<string, unknown> = {};
       for (const k of ["full_name", "brand_name", "brand_logo_url", "is_active"]) if (b[k] !== undefined) upd[k] = b[k];
       if (b.new_password) { if (String(b.new_password).length < 6) return err(422, "weak_password", "Password minimal 6 karakter."); upd.password_hash = await hashPw(String(b.new_password)); }
-      return json({ owner: uDict((await db.from("users").update(upd).eq("id", Number(doM[1])).select().single()).data) });
+      const rawOw = (await db.from("users").update(upd).eq("id", Number(doM[1])).select().single()).data;
+      return json({ owner: uDict((await decUser(rawOw)) || rawOw) });
     }
     if (path === "/api/developer/system" && method === "GET") {
       const u = await reqRole(req, "developer"); if (u instanceof Response) return u;
@@ -1235,13 +1422,27 @@ Deno.serve(async (req: Request) => {
       return json({ vouchers });
     }
     if (path === "/api/accessories" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ accessories: [] }); }
-    if (path === "/api/bookings" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ bookings: (await db.from("bookings").select("*").order("created_at", { ascending: false })).data || [] }); }
-    if (path === "/api/queue" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ queue: (await db.from("lounge_queues").select("*").order("created_at")).data || [] }); }
+    if (path === "/api/bookings" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const isOw = OWNER_ROLES.has(String(u.role));
+      const rows = (await db.from("bookings").select("*").order("created_at", { ascending: false })).data || [];
+      if (!isOw || !rows.length) return json({ bookings: rows.map((r) => ({ ...r, customer_hp: null, has_wa: Boolean(r.customer_hp) })) });
+      const hps = await piiDecMany(rows.map((r) => r.customer_hp));
+      return json({ bookings: rows.map((r, i) => ({ ...r, customer_hp: hps[i], has_wa: Boolean(r.customer_hp) })) });
+    }
+    if (path === "/api/queue" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const isOw = OWNER_ROLES.has(String(u.role));
+      const rows = (await db.from("lounge_queues").select("*").order("created_at")).data || [];
+      if (!isOw || !rows.length) return json({ queue: rows.map((r) => ({ ...r, customer_hp: null, has_wa: Boolean(r.customer_hp) })) });
+      const hps = await piiDecMany(rows.map((r) => r.customer_hp));
+      return json({ queue: rows.map((r, i) => ({ ...r, customer_hp: hps[i], has_wa: Boolean(r.customer_hp) })) });
+    }
     if (path === "/api/tournaments" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ tournaments: (await db.from("tournaments").select("*")).data || [] }); }
     if (path === "/api/reports/daily" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const qDate = url.searchParams.get("date"), { ymd } = wibDayBounds(qDate), t = await todaySum(qDate); return json({ date: ymd, ...t, grand_total: t.total_amount, by_tier: [], by_pc: [], by_hour: Array(24).fill(0), timezone: "Asia/Jakarta" }); }
     if (path === "/api/reports/series" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; return json({ days: [], total: 0 }); }
     if (path === "/api/network/info" && method === "GET") { const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await getBrand(), pub = String(b.public_url || PUB_DEFAULT).replace(/\/+$/, ""); return json({ dashboard_url: pub, billboard_url: `${pub}/billboard`, booking_url: `${pub}/booking`, tv_kiosk_url: `${pub}/tv` }); }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di cloud API.`);
-  } catch (e) { console.error("portal-api error:", e); return err(500, "internal_error", String(e)); }
+  } catch (e) { console.error("portal-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
 });

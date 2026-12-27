@@ -1,4 +1,4 @@
-// Supabase Edge Function: member-api (v3 - collision-free tiny unique code 1..99, hybrid QRIS 010211+tag54, rotating TV QR nonce, min 60m, product deskripsi & item notes)
+// Supabase Edge Function: member-api (v3.1.0 - Fonnte invoice notification with username, collision-free unique code 1..99, hybrid QRIS, rotating TV QR nonce, masked errors)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
@@ -150,12 +150,31 @@ async function rotateTvNonce(pcId: number) {
   return { nonce, expIso };
 }
 const invoiceUrl = (pubUrl: string, tok: string) => `${pubUrl.replace(/\/+$/, "")}/invoice/${tok}`;
+async function piiDec(val?: unknown): Promise<string | null> {
+  if (val == null || val === "") return null;
+  const s = String(val);
+  if (!s.startsWith("enc:v1:")) return s;
+  const { data } = await db.rpc("pii_dec", { p_cipher: s });
+  return data == null ? null : String(data);
+}
+async function sendWaInvoice(hp: string, slug: string, vars: Record<string, unknown>) {
+  const supaUrl = Deno.env.get("SUPABASE_URL") || "";
+  const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!supaUrl || !srk || !hp) return;
+  try {
+    await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ receiver: hp, template_slug: slug, vars }),
+    });
+  } catch { /* noop */ }
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.0.0", qris_mode: "hybrid", unique_code_max: 99 });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.1.0", qris_mode: "hybrid", unique_code_max: 99 });
 
     if (path === "/api/public/qris-payload" && method === "GET") {
       const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0)));
@@ -335,7 +354,7 @@ Deno.serve(async (req: Request) => {
           const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
           if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
           await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Pesan F&B ${code} (${pc.name})`, created_by: m.kode });
-          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${code}`, total: base, cashier: "member-portal", receipt_token: rTok }).select().single();
+          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${code}`, total: base, cashier: "member-portal", receipt_token: rTok, member_id: m.id }).select().single();
           if (sale) await db.from("pos_sale_items").insert(itemsSnap.map((i) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
           for (const it of itemsSnap) { const { data: pr } = await db.from("products").select("stok").eq("id", Number(it.product_id)).maybeSingle(); if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - Number(it.qty)) }).eq("id", Number(it.product_id)); }
           um = dM;
@@ -356,6 +375,15 @@ Deno.serve(async (req: Request) => {
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: pay === "saved_minutes" ? "saved_minutes" : "sale", tier: pay === "saved_minutes" ? "Saved" : "Member", duration_minutes: mins, amount_paid: base, pay_method: pay, cashier: "member-portal", note: code, member_id: m.id, receipt_token: rTok });
         }
         const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${pay}:${m.kode}`, resolved_at: nowIso() }).eq("id", ord.id).select().single();
+        const mHpDec = await piiDec(m.hp);
+        if (mHpDec) {
+          const itemSummary = oType === "fnb" ? itemsSnap.map((i) => `${i.nama} x${i.qty}`).join(", ") : code;
+          await sendWaInvoice(mHpDec, oType === "fnb" ? "invoice_fnb" : "invoice_session", {
+            nama: m.nama, username: u.username || m.kode, unit: pc.name, seat: pc.name,
+            tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "",
+            items: itemSummary, total: total.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl,
+          });
+        }
         return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, member: mDict(um) }, 201);
       }
 
@@ -395,5 +423,5 @@ Deno.serve(async (req: Request) => {
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di member-api.`);
-  } catch (e) { console.error("member-api error:", e); return err(500, "internal_error", String(e)); }
+  } catch (e) { console.error("member-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
 });

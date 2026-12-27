@@ -100,11 +100,13 @@ async function renderBooking(){
     <label>No. WhatsApp / HP</label><input id="bk-hp" placeholder="08xxxxxxxxxx">
     <label>Tipe</label><select id="bk-type"><option value="ps">PlayStation / TV</option><option value="pc">PC Gaming</option></select>
     <label>Durasi</label><select id="bk-dur"><option value="60">1 Jam</option><option value="120">2 Jam</option><option value="180">3 Jam</option></select>
+    <input id="bk-hp-bot" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0" aria-hidden="true">
     <button onclick="submitBooking()">Kirim Booking</button><div id="bk-msg"></div></div>
     <div class="card"><b>Masuk Antrean Lounge (Jika Penuh)</b>
     <label>Nama</label><input id="q-nama" placeholder="Nama Anda">
     <label>No. HP (opsional)</label><input id="q-hp" placeholder="08xxxxxxxxxx">
     <label>Tipe</label><select id="q-type"><option value="ps">PlayStation / TV</option><option value="pc">PC Gaming</option></select>
+    <input id="q-hp-bot" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0" aria-hidden="true">
     <button class="sec" onclick="submitQueue()">Daftar Antrean</button><div id="q-msg"></div></div>`;
   document.getElementById("root").innerHTML = html;
 }
@@ -115,6 +117,7 @@ window.submitBooking = async () => {
     customer_hp: document.getElementById("bk-hp").value,
     device_type: document.getElementById("bk-type").value,
     duration_minutes: Number(document.getElementById("bk-dur").value),
+    website: (document.getElementById("bk-hp-bot") || {}).value || "",
   })}).then(r=>r.json());
   document.getElementById("bk-msg").innerHTML = res.kode ? `<div class="msg">Booking diterima! Kode Anda: <b>${esc(res.kode)}</b>. Tunjukkan ke kasir.</div>` : `<div class="msg">${esc(res.detail||"Gagal")}</div>`;
 };
@@ -124,6 +127,7 @@ window.submitQueue = async () => {
     customer_name: document.getElementById("q-nama").value,
     customer_hp: document.getElementById("q-hp").value || null,
     device_type: document.getElementById("q-type").value,
+    website: (document.getElementById("q-hp-bot") || {}).value || "",
   })}).then(r=>r.json());
   const qid = (res.queue && res.queue.id) || res.id;
   document.getElementById("q-msg").innerHTML = qid ? `<div class="msg">Masuk antrean #${qid}. Kasir akan memanggil Anda saat unit kosong.</div>` : `<div class="msg">${esc(res.detail||"Gagal")}</div>`;
