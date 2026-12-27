@@ -1,4 +1,4 @@
-// Supabase Edge Function: member-api (v3.2.0 - Member points 10% config/award/redeem gated to 2027-01-06 WIB, Fonnte invoice notification with username, collision-free unique code 1..99, hybrid QRIS, rotating TV QR nonce, masked errors)
+// Supabase Edge Function: member-api (v3.3.0 - Atomic wallet order RPC, rate-limited & idempotent points redeem, universal time rate, masked errors)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
@@ -157,7 +157,7 @@ async function piiDec(val?: unknown): Promise<string | null> {
   const { data } = await db.rpc("pii_dec", { p_cipher: s });
   return data == null ? null : String(data);
 }
-const DEFAULT_POINTS_CFG = { enabled: true, rate_pct: 10, start_at: "2027-01-05T17:00:00+00:00", active_now: false, value_per_point_rp: 1 };
+const DEFAULT_POINTS_CFG = { enabled: true, rate_pct: 10, start_at: "2027-01-05T17:00:00+00:00", active_now: false, value_per_point_rp: 1, universal_time_rate_rp: 20000 };
 async function getPointsConfig() {
   try {
     const { data, error } = await db.rpc("member_points_config");
@@ -190,7 +190,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.2.0", qris_mode: "hybrid", unique_code_max: 99 });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.3.0", qris_mode: "hybrid", unique_code_max: 99 });
 
     if (path === "/api/public/qris-payload" && method === "GET") {
       const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0)));
@@ -341,6 +341,34 @@ Deno.serve(async (req: Request) => {
       } else return err(422, "invalid_order_type", "Jenis pesanan tidak valid.");
       if (pay === "saldo" && m.saldo < base) return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
 
+      if (pay === "saldo" || pay === "saved_minutes") {
+        const code = `ORD-${randHex(3).toUpperCase()}`, b = await getBrand(), rTok = randHex(12), invUrl = invoiceUrl(String(b.public_url), rTok);
+        const { data: wRes, error: wErr } = await db.rpc("member_order_wallet_atomic", {
+          p_member_id: Number(m.id), p_pc_id: Number(pc.id), p_order_type: oType, p_pay_method: pay,
+          p_tier_id: tid ? Number(tid) : null, p_minutes: oType === "fnb" ? 0 : mins,
+          p_items: itemsSnap, p_order_code: code, p_receipt_token: rTok, p_actor: "member-portal",
+        });
+        if (wErr) { console.error("wallet order rpc:", wErr); return err(500, "rpc_error", "Gagal memproses pembayaran wallet."); }
+        if (!wRes?.ok) return err(Number(wRes?.status || 400), String(wRes?.code || "order_failed"), String(wRes?.detail || "Gagal memproses pesanan."));
+        const { data: done } = await db.from("self_orders").select("*").eq("id", Number(wRes.order_id)).maybeSingle();
+        const mHpDec = await piiDec(m.hp);
+        const finalBase = Number(wRes.base_amount || 0);
+        const finalItems = Array.isArray(wRes.items) ? wRes.items : itemsSnap;
+        if (mHpDec) {
+          const itemSummary = oType === "fnb" ? finalItems.map((i: Record<string, unknown>) => `${i.nama} x${i.qty}`).join(", ") : code;
+          await sendWaInvoice(mHpDec, oType === "fnb" ? "invoice_fnb" : "invoice_session", {
+            nama: m.nama, username: u.username || m.kode, unit: pc.name, seat: pc.name,
+            tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "",
+            items: itemSummary, total: finalBase.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl,
+          });
+        }
+        return json({
+          order: { ...(done || { id: wRes.order_id, order_code: code, status: "approved", pay_method: pay, total_amount: finalBase }), items: finalItems },
+          invoice_url: invUrl, auto_approved: true, points_earned: Number(wRes.points_earned || 0),
+          member: mDict({ ...m, saldo: wRes.saldo, saved_minutes: wRes.saved_minutes, poin: wRes.poin }),
+        }, 201);
+      }
+
       // Only add tiny collision-free unique code (1..99) when explicitly enabled in kasir!
       const useUnique = Boolean(await getSet("qris_unique_code_enabled", false));
       let uniq = 0;
@@ -365,49 +393,6 @@ Deno.serve(async (req: Request) => {
       }).select().single();
       if (oE) return err(400, "order_failed", oE.message);
 
-      if (pay === "saldo" || pay === "saved_minutes") {
-        let um = m; let pointsEarned = 0; const rTok = randHex(12), invUrl = invoiceUrl(String(b.public_url), rTok);
-        if (oType === "fnb") {
-          const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
-          if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
-          await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Pesan F&B ${code} (${pc.name})`, created_by: m.kode });
-          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${code}`, total: base, cashier: "member-portal", receipt_token: rTok, member_id: m.id }).select().single();
-          if (sale) await db.from("pos_sale_items").insert(itemsSnap.map((i) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
-          for (const it of itemsSnap) { const { data: pr } = await db.from("products").select("stok").eq("id", Number(it.product_id)).maybeSingle(); if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - Number(it.qty)) }).eq("id", Number(it.product_id)); }
-          um = dM;
-        } else {
-          if (pay === "saved_minutes") {
-            const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - mins }).eq("id", m.id).gte("saved_minutes", mins).select().maybeSingle();
-            if (!dM) return err(409, "saved_minutes_insufficient", "Sisa waktu tidak mencukupi.");
-            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -mins, saldo_akhir: dM.saldo, keterangan: `Pakai ${mins}m di ${pc.name} (${code})`, created_by: m.kode });
-            um = dM;
-          } else {
-            const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
-            if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
-            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Bayar ${mins}m di ${pc.name} (${code})`, created_by: m.kode });
-            um = dM;
-          }
-          const now = Date.now(), ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, bs = pc.status === "in_use" && ce > now ? ce : now;
-          await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && ce > now ? pc.session_started_at : nowIso(), session_expires_at: new Date(bs + mins * 60_000).toISOString(), session_minutes: (pc.status === "in_use" && ce > now ? pc.session_minutes || 0 : 0) + mins, session_total_paid: (pc.status === "in_use" && ce > now ? pc.session_total_paid || 0 : 0) + base, session_cashier: m.kode, session_member_id: m.id, session_member_name: m.nama }).eq("id", pc.id);
-          await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: pay === "saved_minutes" ? "saved_minutes" : "sale", tier: pay === "saved_minutes" ? "Saved" : "Member", duration_minutes: mins, amount_paid: base, pay_method: pay, cashier: "member-portal", note: code, member_id: m.id, receipt_token: rTok });
-          if (pay === "saldo" && base > 0) {
-            pointsEarned = await awardPoints(m.id, base, code, "member-portal");
-            if (pointsEarned > 0) um = { ...um, poin: Number(um.poin || 0) + pointsEarned };
-          }
-        }
-        const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${pay}:${m.kode}`, resolved_at: nowIso() }).eq("id", ord.id).select().single();
-        const mHpDec = await piiDec(m.hp);
-        if (mHpDec) {
-          const itemSummary = oType === "fnb" ? itemsSnap.map((i) => `${i.nama} x${i.qty}`).join(", ") : code;
-          await sendWaInvoice(mHpDec, oType === "fnb" ? "invoice_fnb" : "invoice_session", {
-            nama: m.nama, username: u.username || m.kode, unit: pc.name, seat: pc.name,
-            tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "",
-            items: itemSummary, total: total.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl,
-          });
-        }
-        return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, points_earned: pointsEarned, member: mDict(um) }, 201);
-      }
-
       await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${code})`, body: `${pc.name} · ${oType} · Rp${total.toLocaleString("id-ID")}`, link_tab: "ops" });
       return json({ order: { ...ord, items: itemsSnap }, auto_approved: false, qris_payload: pay === "qris_unik" && total > 0 ? dynamicQris(String(b.qris_static_payload), total) : null }, 201);
     }
@@ -418,13 +403,16 @@ Deno.serve(async (req: Request) => {
       const body = await rBody(req);
       const { data: m } = await db.from("members").select("id,kode,is_active").eq("id", u.member_id).maybeSingle();
       if (!m || !m.is_active) return err(404, "member_not_found", "Profil member tidak ditemukan.");
+      const { data: rl } = await db.rpc("check_rate_limit", { p_bucket: `redeem:m:${m.id}`, p_limit: 10, p_window_seconds: 60 });
+      if (rl && !rl.allowed) return err(429, "rate_limited", `Terlalu banyak percobaan tukar poin. Coba lagi dalam ${rl.retry_after || 30} detik.`);
+      const idemKey = String(req.headers.get("x-idempotency-key") || body.client_req_id || "").trim().slice(0, 100) || null;
       const target = String(body.target || "").toLowerCase();
       if (target === "time") {
-        const tierId = parsePosInt(body.tier_id, 1, 999999);
+        const tierId = body.tier_id ? parsePosInt(body.tier_id, 1, 999999) : null;
         const mins = parsePosInt(body.minutes, 30, 1440);
-        if (tierId === null || mins === null) return err(422, "invalid_params", "Pilih paket konsol dan durasi 30 sampai 1440 menit.");
+        if (mins === null) return err(422, "invalid_params", "Durasi tukar poin harus 30 sampai 1440 menit.");
         const { data: res, error: rpcErr } = await db.rpc("redeem_member_points_time_atomic", {
-          p_member_id: Number(m.id), p_tier_id: tierId, p_minutes: mins, p_actor: String(m.kode),
+          p_member_id: Number(m.id), p_tier_id: tierId, p_minutes: mins, p_actor: String(m.kode), p_idem_key: idemKey,
         });
         if (rpcErr) { console.error("redeem time rpc:", rpcErr); return err(500, "rpc_error", "Gagal menukar poin ke waktu main."); }
         if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "redeem_failed"), String(res?.detail || "Gagal menukar poin."));
@@ -443,7 +431,7 @@ Deno.serve(async (req: Request) => {
         }
         const pcId = body.pc_id ? parsePosInt(body.pc_id, 1, 999999) : null;
         const { data: res, error: rpcErr } = await db.rpc("redeem_member_points_fnb_atomic", {
-          p_member_id: Number(m.id), p_pc_id: pcId, p_items: cleanItems, p_actor: String(m.kode),
+          p_member_id: Number(m.id), p_pc_id: pcId, p_items: cleanItems, p_actor: String(m.kode), p_idem_key: idemKey,
         });
         if (rpcErr) { console.error("redeem fnb rpc:", rpcErr); return err(500, "rpc_error", "Gagal menukar poin ke F&B."); }
         if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "redeem_failed"), String(res?.detail || "Gagal menukar poin."));

@@ -257,7 +257,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.4" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.5" });
 
     // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
     if (path === "/api/unit-logs" && method === "GET") {
@@ -871,10 +871,24 @@ Deno.serve(async (req: Request) => {
     if (txVoidM && method === "POST") {
       const u = await reqRole(req, "owner"); if (u instanceof Response) return u; const b = await rBody(req);
       const reason = String(b.reason || "Dibatalkan owner").trim();
-      const { data: tx } = await db.from("transactions").update({ is_void: true, void_reason: reason }).eq("id", Number(txVoidM[1])).select().single();
-      if (!tx) return err(404, "not_found", "Transaksi tidak ditemukan.");
-      await recordAudit(String(u.username), "tx_void", `TX #${tx.id} (${tx.pc_name})`, `Rp${Number(tx.amount_paid || 0).toLocaleString("id-ID")} - ${reason}`, 15);
-      return json({ transaction: tx });
+      const { data: oldTx } = await db.from("transactions").select("*").eq("id", Number(txVoidM[1])).maybeSingle();
+      if (!oldTx) return err(404, "not_found", "Transaksi tidak ditemukan.");
+      const { data: tx } = await db.from("transactions").update({ is_void: true, void_reason: reason }).eq("id", Number(oldTx.id)).eq("is_void", false).select().maybeSingle();
+      if (!tx) return err(409, "already_void", "Transaksi sudah pernah di-void.");
+      let ptsRev = { deducted: 0, shortfall: 0 };
+      const pmLow = String(tx.pay_method || "").toLowerCase();
+      if (tx.member_id && Number(tx.amount_paid || 0) > 0 && !["free", "saved_minutes", "poin"].includes(pmLow) && tx.kind !== "refund") {
+        const { data: revData } = await db.rpc("deduct_member_points_on_refund_detail", {
+          p_member_id: Number(tx.member_id), p_refund_amount: Number(tx.amount_paid),
+          p_ref: `VOID-TX-${tx.id}`, p_actor: String(u.username), p_earned_at: tx.sold_at || null,
+        });
+        if (revData && typeof revData === "object") {
+          ptsRev = { deducted: Number((revData as Record<string, unknown>).deducted || 0), shortfall: Number((revData as Record<string, unknown>).shortfall || 0) };
+        }
+      }
+      const sfNote = ptsRev.shortfall > 0 ? ` | Poin kurang ${ptsRev.shortfall} pt (sudah terpakai!)` : "";
+      await recordAudit(String(u.username), "tx_void", `TX #${tx.id} (${tx.pc_name})`, `Rp${Number(tx.amount_paid || 0).toLocaleString("id-ID")} - ${reason}${sfNote}`, 15 + (ptsRev.shortfall > 0 ? 10 : 0));
+      return json({ transaction: tx, points_deducted: ptsRev.deducted, points_shortfall: ptsRev.shortfall });
     }
     if (path === "/api/backup/gdrive" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
@@ -984,7 +998,7 @@ Deno.serve(async (req: Request) => {
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: ord.minutes, amount_paid: ord.base_amount, pay_method: "qris", cashier: "qris-auto", note: ord.order_code, member_id: ord.member_id, receipt_token: randHex(12) });
           if (ord.member_id && Number(ord.base_amount || 0) > 0) {
             try {
-              await db.rpc("award_member_points_if_active", { p_member_id: Number(ord.member_id), p_amount_paid: Number(ord.base_amount), p_ref: String(ord.order_code), p_actor: "qris-auto" });
+              await db.rpc("award_member_points_if_active", { p_member_id: Number(ord.member_id), p_amount_paid: Number(ord.base_amount), p_ref: `ORD-${ord.order_code}`, p_actor: "qris-auto" });
             } catch { /* non-blocking */ }
           }
         }

@@ -1365,6 +1365,7 @@ let MBR_TAB = "home";
 let MBR_DATA = { me: null, live: null, liveReceivedAt: 0 };
 let MBR_CART = [];
 let MBR_PTS_CART = {};
+let MBR_PTS_BUSY = false;
 let MBR_ORDER_MODE = "time";
 let MBR_BRANCH = "";
 
@@ -1849,10 +1850,9 @@ function renderMemberBody() {
     const tiers = live.tiers || [];
     const products = (live.products || []).filter(pr => pr.available);
     const ptsMutasi = (MBR_DATA.me.mutasi || []).filter(x => String(x.jenis || "").toLowerCase().includes("poin"));
-    const selTierId = MBR_DATA.ptsTierId || (tiers[0] && tiers[0].id) || 0;
+    const uniRate = Number(pp.universal_time_rate_rp || Math.max(0, ...tiers.map(t => Number(t.price_per_hour || 0))) || 20000);
     const selMins = MBR_DATA.ptsMinutes || 60;
-    const selTier = tiers.find(t => t.id === selTierId) || tiers[0] || null;
-    const timeCost = selTier ? Math.round(((selTier.price_per_hour * selMins) / 60) / 100) * 100 : 0;
+    const timeCost = Math.round(((uniRate * selMins) / 60) / 100) * 100;
     const fnbRows = Object.entries(MBR_PTS_CART).filter(([, q]) => q > 0).map(([pid, q]) => {
       const pr = products.find(x => String(x.id) === String(pid));
       return pr ? { pr, qty: q, subtotal: pr.harga * q } : null;
@@ -1897,11 +1897,11 @@ function renderMemberBody() {
         <div style="background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:14px">
           <h3 style="margin:0 0 8px">Tukar Poin ke Waktu Main</h3>
           <div class="filters" style="margin-bottom:8px">
-            <div style="flex:1;min-width:140px"><label>Paket Konsol</label><select id="pt-tier">${tiers.map(t => `<option value="${t.id}" ${selTier && selTier.id === t.id ? "selected" : ""}>${esc(t.tier_name)} (${fmtMoney(t.price_per_hour)}/jam)</option>`).join("")}</select></div>
+            <div style="flex:1;min-width:140px"><label>Jenis Waktu</label><input value="Universal (PS3 / PS4 / PS5) - ${fmtMoney(uniRate)}/jam" disabled></div>
             <div style="min-width:120px"><label>Durasi</label><select id="pt-min">${[30, 60, 120, 180].map(v => `<option value="${v}" ${selMins === v ? "selected" : ""}>${v >= 60 ? (v / 60) + " jam" : v + " mnt"}</option>`).join("")}</select></div>
           </div>
-          <div class="small muted" style="margin-bottom:10px">Biaya: <b style="color:var(--amber,#f59e0b);font-family:var(--font-mono)">${fmtPts(timeCost)}</b> &rarr; masuk ke <b>Sisa Waktu Tersimpan</b> akun Anda.</div>
-          <button type="button" class="${ptsActive && m.poin >= timeCost ? "primary" : ""}" id="pt-redeem-time" style="width:100%" ${!ptsActive || !selTier || m.poin < timeCost ? "disabled" : ""}>
+          <div class="small muted" style="margin-bottom:10px">Biaya: <b style="color:var(--amber,#f59e0b);font-family:var(--font-mono)">${fmtPts(timeCost)}</b> &rarr; masuk ke <b>Sisa Waktu Tersimpan</b> (berlaku semua unit).</div>
+          <button type="button" class="${ptsActive && m.poin >= timeCost ? "primary" : ""}" id="pt-redeem-time" style="width:100%" ${!ptsActive || MBR_PTS_BUSY || m.poin < timeCost ? "disabled" : ""}>
             ${!ptsActive ? "Belum Berlaku (Mulai 6 Jan 2027)" : (m.poin < timeCost ? `Poin Kurang (butuh ${fmtPts(timeCost)})` : `Tukar ${fmtPts(timeCost)} ke ${selMins} mnt`)}
           </button>
         </div>
@@ -1940,8 +1940,8 @@ function renderMemberBody() {
           <td class="small">${esc(x.keterangan || "")}</td>
         </tr>`).join("") : '<tr><td colspan="4" class="muted">Belum ada riwayat poin. Promo berlaku tanggal 6 Januari 2027.</td></tr>'}
       </tbody></table>`;
-    if ($("#pt-tier")) $("#pt-tier").onchange = e => { MBR_DATA.ptsTierId = +e.target.value; renderMemberBody(); };
     if ($("#pt-min")) $("#pt-min").onchange = e => { MBR_DATA.ptsMinutes = +e.target.value; renderMemberBody(); };
+    const mkReqId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `req-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     box.querySelectorAll("[data-pti]").forEach(b => b.onclick = () => {
       const pid = b.dataset.pti;
       const pr = products.find(x => String(x.id) === String(pid));
@@ -1958,25 +1958,31 @@ function renderMemberBody() {
       renderMemberBody();
     });
     if ($("#pt-redeem-time")) $("#pt-redeem-time").onclick = async () => {
-      if (!ptsActive || !selTier) return;
+      if (!ptsActive || MBR_PTS_BUSY) return;
+      MBR_PTS_BUSY = true;
+      $("#pt-redeem-time").disabled = true;
       try {
-        const res = await api("/api/member/points/redeem", { method: "POST", body: JSON.stringify({ target: "time", tier_id: selTier.id, minutes: selMins }) });
+        const res = await api("/api/member/points/redeem", { method: "POST", body: JSON.stringify({ target: "time", minutes: selMins, client_req_id: mkReqId() }) });
         toast(`Berhasil tukar ${fmtPts(res.points_used || timeCost)} ke ${selMins} menit sisa waktu!`, "ok", 6000);
         await loadMemberData(false);
       } catch (e) { toast(e.message, "err"); }
+      finally { MBR_PTS_BUSY = false; renderMemberBody(); }
     };
     if ($("#pt-redeem-fnb")) $("#pt-redeem-fnb").onclick = async () => {
-      if (!ptsActive || !fnbRows.length) return;
+      if (!ptsActive || !fnbRows.length || MBR_PTS_BUSY) return;
+      MBR_PTS_BUSY = true;
+      $("#pt-redeem-fnb").disabled = true;
       try {
         const pcIdVal = $("#pt-pc") ? +$("#pt-pc").value || null : null;
         const res = await api("/api/member/points/redeem", {
           method: "POST",
-          body: JSON.stringify({ target: "fnb", pc_id: pcIdVal, items: fnbRows.map(x => ({ product_id: x.pr.id, qty: x.qty })) }),
+          body: JSON.stringify({ target: "fnb", pc_id: pcIdVal, items: fnbRows.map(x => ({ product_id: x.pr.id, qty: x.qty })), client_req_id: mkReqId() }),
         });
         MBR_PTS_CART = {};
         toast(`Berhasil tukar ${fmtPts(res.points_used || fnbTotalPts)} untuk F&B (${res.order_code || "diproses kasir"})!`, "ok", 6000);
         await loadMemberData(false);
       } catch (e) { toast(e.message, "err"); }
+      finally { MBR_PTS_BUSY = false; renderMemberBody(); }
     };
   } else {
     const orders = MBR_DATA.me.orders || [];

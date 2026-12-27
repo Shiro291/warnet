@@ -1,4 +1,4 @@
-// Supabase Edge Function: billing-api (v1.5.4)
+// Supabase Edge Function: billing-api (v1.5.5)
 // Unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
 // session controls (end/pause/resume/bonus/save-time), idempotency lock, thermal receipt endpoints,
 // multi-PS auto-promo engine, unit flags, shift owner lock, rename enforcement, and itemized expenses CRUD.
@@ -285,13 +285,17 @@ async function awardPoints(memberId: unknown, amountPaid: number, ref: string, a
     return error ? 0 : Math.max(0, Number(data || 0));
   } catch { return 0; }
 }
-async function deductPointsRefund(memberId: unknown, refundAmt: number, ref: string, actor: string): Promise<number> {
+async function deductPointsRefundDetail(memberId: unknown, refundAmt: number, ref: string, actor: string, earnedAt?: string | null): Promise<{ deducted: number; owed: number; shortfall: number }> {
   const mid = Number(memberId || 0), amt = Math.floor(Number(refundAmt) || 0);
-  if (!mid || amt <= 0) return 0;
+  if (!mid || amt <= 0) return { deducted: 0, owed: 0, shortfall: 0 };
   try {
-    const { data, error } = await db.rpc("deduct_member_points_on_refund", { p_member_id: mid, p_refund_amount: amt, p_ref: ref.slice(0, 120), p_actor: actor.slice(0, 64) });
-    return error ? 0 : Math.max(0, Number(data || 0));
-  } catch { return 0; }
+    const { data, error } = await db.rpc("deduct_member_points_on_refund_detail", {
+      p_member_id: mid, p_refund_amount: amt, p_ref: ref.slice(0, 120), p_actor: actor.slice(0, 64), p_earned_at: earnedAt || null,
+    });
+    if (error || !data || typeof data !== "object") return { deducted: 0, owed: 0, shortfall: 0 };
+    const d = data as Record<string, unknown>;
+    return { deducted: Math.max(0, Number(d.deducted || 0)), owed: Math.max(0, Number(d.owed || 0)), shortfall: Math.max(0, Number(d.shortfall || 0)) };
+  } catch { return { deducted: 0, owed: 0, shortfall: 0 }; }
 }
 const isNonCashPay = (pm: unknown) => { const s = String(pm || "").toLowerCase(); return s === "free" || s === "poin"; };
 async function todaySum(dateStr?: string | null) {
@@ -398,7 +402,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.4" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.5" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -510,7 +514,7 @@ Deno.serve(async (req: Request) => {
           `Halo ${mName || "Player"} (@${mUser || mName || "Player"})!\n\n*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`,
         );
         const pointsEarned = (body.member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
-          ? await awardPoints(body.member_id, amt, `${pc.name} (SES-${sess?.id || tx?.id || ""})`, String(u.username))
+          ? await awardPoints(body.member_id, amt, tx?.id ? `TX-${tx.id}` : `SES-${sess?.id || Date.now()}`, String(u.username))
           : 0;
         const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 201, out);
@@ -560,7 +564,7 @@ Deno.serve(async (req: Request) => {
         }).select().single();
         if (promo.matched_promos.length) await applyAutoPromos(pc, actSess?.id || null, tierName, newExpIso, sh?.id || null, String(u.username), pc.session_member_id || null, promo);
         const pointsEarned = (pc.session_member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
-          ? await awardPoints(pc.session_member_id, amt, `${pc.name} +${addM}m`, String(u.username))
+          ? await awardPoints(pc.session_member_id, amt, tx?.id ? `TX-${tx.id}` : `EXT-${pc.id}-${Date.now()}`, String(u.username))
           : 0;
         const out = { transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 200, out);
@@ -606,18 +610,21 @@ Deno.serve(async (req: Request) => {
           await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: Math.max(0, Number(pc.session_minutes || 0) - reqMin), session_total_paid: Math.max(0, sessPaid - calcRefund) }).eq("id", pc.id);
           if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: Number(actSess.minutes_added || 0) - reqMin, total_paid: Math.max(0, Number(actSess.total_paid || 0) - calcRefund) }).eq("id", actSess.id);
         }
+        const ptsRev = (pc.session_member_id && calcRefund > 0)
+          ? await deductPointsRefundDetail(pc.session_member_id, calcRefund, `REDUCE-${pc.id}-${actSess?.id || 0}-${reqMin}-${Math.floor(nowMs / 1000)}`, String(u.username), String(actSess?.started_at || pc.session_started_at || "") || null)
+          : { deducted: 0, owed: 0, shortfall: 0 };
+        const finalRefund = Math.max(0, calcRefund - ptsRev.shortfall);
+        const effPay = finalRefund <= 0 ? "free" : pay;
+        const noteExtra = ptsRev.shortfall > 0 ? ` [potong Rp${ptsRev.shortfall.toLocaleString("id-ID")} poin sdh terpakai]` : "";
         const { data: tx } = await db.from("transactions").insert({
           pc_id: pc.id, pc_name: pc.name, session_id: actSess?.id || null, kind: "refund", tier: tierName,
-          price_per_hour: pay === "free" ? 0 : Number(tier?.price_per_hour || 0),
-          duration_minutes: -reqMin, amount_paid: -calcRefund, discount_amount: 0,
-          pay_method: pay, shift_id: sh?.id || null, cashier: u.username,
-          note: `Kurangi ${reqMin} mnt: ${reason}`.slice(0, 250), member_id: pc.session_member_id || null, receipt_token: randHex(12),
+          price_per_hour: effPay === "free" ? 0 : Number(tier?.price_per_hour || 0),
+          duration_minutes: -reqMin, amount_paid: -finalRefund, discount_amount: 0,
+          pay_method: effPay, shift_id: sh?.id || null, cashier: u.username,
+          note: `Kurangi ${reqMin} mnt: ${reason}${noteExtra}`.slice(0, 250), member_id: pc.session_member_id || null, receipt_token: randHex(12),
         }).select().single();
-        const pointsDeducted = (pc.session_member_id && calcRefund > 0)
-          ? await deductPointsRefund(pc.session_member_id, calcRefund, `Refund ${pc.name} -${reqMin}m`, String(u.username))
-          : 0;
-        await recordAudit(String(u.username), "session_reduce", String(pc.name), `-${reqMin} mnt, refund Rp${calcRefund.toLocaleString("id-ID")} (${pay}) - ${reason}`, calcRefund >= 20000 ? 3 : 0);
-        const out = { status: endedNow ? "ended" : "reduced", reduced_minutes: reqMin, refund_amount: calcRefund, pay_method: pay, ended: endedNow, new_expires_at: endedNow ? null : newExpIso, transaction: tx, points_deducted: pointsDeducted };
+        await recordAudit(String(u.username), "session_reduce", String(pc.name), `-${reqMin} mnt, refund Rp${finalRefund.toLocaleString("id-ID")} (${effPay})${noteExtra} - ${reason}`, finalRefund >= 20000 || ptsRev.shortfall > 0 ? 3 : 0);
+        const out = { status: endedNow ? "ended" : "reduced", reduced_minutes: reqMin, refund_amount: finalRefund, original_refund_amount: calcRefund, pay_method: effPay, ended: endedNow, new_expires_at: endedNow ? null : newExpIso, transaction: tx, points_deducted: ptsRev.deducted, points_shortfall: ptsRev.shortfall };
         await finishIdempotency(idem.key, 200, out);
         return json(out);
       } catch (e) { await clearIdempotency(idem.key); throw e; }
@@ -762,7 +769,7 @@ Deno.serve(async (req: Request) => {
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: o.minutes, amount_paid: o.base_amount, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, shift_id: sh?.id || null, cashier: u.username, note: o.order_code, member_id: o.member_id, receipt_token: rTok });
           const pmLow = String(o.pay_method || "").toLowerCase();
           if (o.member_id && Number(o.base_amount || 0) > 0 && !["free", "saved_minutes", "poin"].includes(pmLow)) {
-            pointsEarned = await awardPoints(o.member_id, Number(o.base_amount), String(o.order_code), String(u.username));
+            pointsEarned = await awardPoints(o.member_id, Number(o.base_amount), `ORD-${o.order_code}`, String(u.username));
           }
         }
       }

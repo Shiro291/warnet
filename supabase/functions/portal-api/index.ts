@@ -1,4 +1,4 @@
-// Supabase Edge Function: portal-api (v9 - member points program config & award hooks gated to 2027-01-06 WIB, security hardening)
+// Supabase Edge Function: portal-api (v9.1 - atomic wallet order RPC, idempotent points refs, universal time rate, security hardening)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
@@ -294,7 +294,7 @@ const getPath = (u: URL) => {
   return p.length > 1 ? p.replace(/\/+$/, "") : p;
 };
 const isGenericKasir = (u?: unknown) => /^kasir[\s_-]?[12]$/i.test(String(u || "").trim());
-const DEFAULT_POINTS_CFG = { enabled: true, rate_pct: 10, start_at: "2027-01-05T17:00:00+00:00", active_now: false, value_per_point_rp: 1 };
+const DEFAULT_POINTS_CFG = { enabled: true, rate_pct: 10, start_at: "2027-01-05T17:00:00+00:00", active_now: false, value_per_point_rp: 1, universal_time_rate_rp: 20000 };
 async function getPointsConfig() {
   try {
     const { data, error } = await db.rpc("member_points_config");
@@ -484,7 +484,7 @@ Deno.serve(async (req: Request) => {
   try {
     if (path === "/api/health" && method === "GET") {
       const { count } = await db.from("pcs").select("*", { count: "exact", head: true });
-      return json({ status: "ok", backend: "supabase", version: "cloud-1.9-points", server_time: nowIso(), pcs_total: count || 0 });
+      return json({ status: "ok", backend: "supabase", version: "cloud-1.9.1-points-hardened", server_time: nowIso(), pcs_total: count || 0 });
     }
     if (path === "/api/platform/branding" && method === "GET") {
       const { qris_static_payload: _, ...pub } = await getBrand();
@@ -837,6 +837,22 @@ Deno.serve(async (req: Request) => {
         }
       } else return err(422, "invalid_order_type", "Jenis pesanan tidak valid.");
       if (pay === "saldo" && m.saldo < base) return err(409, "saldo_insufficient", `Saldo member kurang (tersisa Rp${m.saldo.toLocaleString("id-ID")}).`);
+      if (pay === "saldo" || pay === "saved_minutes") {
+        const code = `ORD-${randHex(3).toUpperCase()}`, b = await getBrand(), rTok = randHex(12), invUrl = invoiceUrl(String(b.public_url), rTok);
+        const { data: wRes, error: wErr } = await db.rpc("member_order_wallet_atomic", {
+          p_member_id: Number(m.id), p_pc_id: Number(pc.id), p_order_type: oType, p_pay_method: pay,
+          p_tier_id: tid ? Number(tid) : null, p_minutes: oType === "fnb" ? 0 : mins,
+          p_items: itemsSnap, p_order_code: code, p_receipt_token: rTok, p_actor: "member-portal",
+        });
+        if (wErr) { console.error("wallet order rpc:", wErr); return err(500, "rpc_error", "Gagal memproses pembayaran wallet."); }
+        if (!wRes?.ok) return err(Number(wRes?.status || 400), String(wRes?.code || "order_failed"), String(wRes?.detail || "Gagal memproses pesanan."));
+        const { data: done } = await db.from("self_orders").select("*").eq("id", Number(wRes.order_id)).maybeSingle();
+        const finalBase = Number(wRes.base_amount || 0);
+        const finalItems = Array.isArray(wRes.items) ? wRes.items : itemsSnap;
+        const mHpDec = await piiDec(m.hp);
+        if (mHpDec) await sendWaHub(mHpDec, oType === "fnb" ? "invoice_fnb" : "invoice_session", { nama: m.nama, username: u.username || m.kode, unit: pc.name, seat: pc.name, tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "", items: code, total: finalBase.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl }, `Halo ${m.nama} (@${u.username || m.kode})!\n*Struk ${b.cafe_name} (${code})*\nUnit: ${pc.name}\nTotal: Rp${finalBase.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
+        return json({ order: { ...(done || { id: wRes.order_id, order_code: code, status: "approved", pay_method: pay, total_amount: finalBase }), items: finalItems }, invoice_url: invUrl, auto_approved: true, points_earned: Number(wRes.points_earned || 0), member: mDict(await decMember({ ...m, saldo: wRes.saldo, saved_minutes: wRes.saved_minutes, poin: wRes.poin }, true)) }, 201);
+      }
       const useUnique = Boolean(await getSet("qris_unique_code_enabled", false));
       let uniq = 0;
       if (pay === "qris_unik" && base > 0 && useUnique) {
@@ -847,41 +863,6 @@ Deno.serve(async (req: Request) => {
       const total = base + uniq, code = `ORD-${randHex(3).toUpperCase()}`, b = await getBrand();
       const { data: ord, error: oE } = await db.from("self_orders").insert({ order_code: code, pc_id: pc.id, pc_name: pc.name, order_type: oType, tier_id: tid || null, minutes: oType === "fnb" ? 0 : mins, items_json: itemsSnap.length ? JSON.stringify(itemsSnap) : null, base_amount: base, unique_code: uniq, total_amount: total, pay_method: pay, member_id: m.id, status: "pending", expires_at: new Date(Date.now() + 900_000).toISOString() }).select().single();
       if (oE) return err(400, "order_failed", oE.message);
-      if (pay === "saldo" || pay === "saved_minutes") {
-        let um = m; let pointsEarned = 0; const rTok = randHex(12), invUrl = invoiceUrl(String(b.public_url), rTok);
-        if (oType === "fnb") {
-          const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
-          if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
-          await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Pesan F&B ${code} (${pc.name})`, created_by: m.kode });
-          const { data: sale } = await db.from("pos_sales").insert({ pay_method: "saldo", seat: pc.name, note: `Order ${code}`, total: base, cashier: "member-portal", receipt_token: rTok, member_id: m.id }).select().single();
-          if (sale) await db.from("pos_sale_items").insert(itemsSnap.map((i) => ({ sale_id: sale.id, product_id: i.product_id, nama: i.nama, harga: i.harga, qty: i.qty, subtotal: i.subtotal })));
-          for (const it of itemsSnap) { const { data: pr } = await db.from("products").select("stok").eq("id", Number(it.product_id)).maybeSingle(); if (pr && pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - Number(it.qty)) }).eq("id", Number(it.product_id)); }
-          um = dM;
-        } else {
-          if (pay === "saved_minutes") {
-            const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - mins }).eq("id", m.id).gte("saved_minutes", mins).select().maybeSingle();
-            if (!dM) return err(409, "saved_minutes_insufficient", "Sisa waktu tidak mencukupi.");
-            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -mins, saldo_akhir: dM.saldo, keterangan: `Pakai ${mins}m di ${pc.name} (${code})`, created_by: m.kode });
-            um = dM;
-          } else {
-            const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
-            if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
-            await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -base, saldo_akhir: dM.saldo, keterangan: `Bayar ${mins}m di ${pc.name} (${code})`, created_by: m.kode });
-            um = dM;
-          }
-          const now = Date.now(), ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, bs = pc.status === "in_use" && ce > now ? ce : now;
-          await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && ce > now ? pc.session_started_at : nowIso(), session_expires_at: new Date(bs + mins * 60_000).toISOString(), session_minutes: (pc.status === "in_use" && ce > now ? pc.session_minutes || 0 : 0) + mins, session_total_paid: (pc.status === "in_use" && ce > now ? pc.session_total_paid || 0 : 0) + base, session_cashier: m.kode, session_member_id: m.id, session_member_name: m.nama }).eq("id", pc.id);
-          await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: pay === "saved_minutes" ? "saved_minutes" : "sale", tier: pay === "saved_minutes" ? "Saved" : "Member", duration_minutes: mins, amount_paid: base, pay_method: pay, cashier: "member-portal", note: code, member_id: m.id, receipt_token: rTok });
-          if (pay === "saldo" && base > 0) {
-            pointsEarned = await awardPoints(m.id, base, code, "member-portal");
-            if (pointsEarned > 0) um = { ...um, poin: Number(um.poin || 0) + pointsEarned };
-          }
-        }
-        const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${pay}:${m.kode}`, resolved_at: nowIso() }).eq("id", ord.id).select().single();
-        const mHpDec = await piiDec(m.hp);
-        if (mHpDec) await sendWaHub(mHpDec, oType === "fnb" ? "invoice_fnb" : "invoice_session", { nama: m.nama, username: u.username || m.kode, unit: pc.name, seat: pc.name, tier: oType === "fnb" ? "F&B" : "Member", durasi: `${mins} menit`, bonus_line: "", items: code, total: total.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl }, `Halo ${m.nama} (@${u.username || m.kode})!\n*Struk ${b.cafe_name} (${code})*\nUnit: ${pc.name}\nTotal: Rp${total.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
-        return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, points_earned: pointsEarned, member: mDict(await decMember(um, true)) }, 201);
-      }
       await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${code})`, body: `${pc.name} · ${oType} · Rp${total.toLocaleString("id-ID")}`, link_tab: "ops" });
       return json({ order: { ...ord, items: itemsSnap }, auto_approved: false, qris_payload: pay === "qris_unik" && total > 0 ? dynamicQris(String(b.qris_static_payload), total) : null }, 201);
     }
@@ -991,7 +972,7 @@ Deno.serve(async (req: Request) => {
       }
       await db.from("pcs").update({ status: "in_use", active_tier: tierName, session_started_at: nowIso(), session_expires_at: expIso, session_cashier: u.username, session_minutes: totM, session_total_paid: amt, session_member_id: body.member_id ? Number(body.member_id) : null, session_member_name: mName, is_open_billing: Boolean(body.is_open_billing), is_paused: false }).eq("id", pc.id);
       const pointsEarned = (body.member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
-        ? await awardPoints(body.member_id, amt, `${pc.name} (SES-${sess?.id || tx?.id || ""})`, String(u.username))
+        ? await awardPoints(body.member_id, amt, tx?.id ? `TX-${tx.id}` : `SES-${sess?.id || Date.now()}`, String(u.username))
         : 0;
       if (mWa) await sendFonnte(mWa, `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
       return json({ session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned }, 201);
@@ -1057,7 +1038,7 @@ Deno.serve(async (req: Request) => {
           await applyAutoPromosToTx({ pc, sessId: actSess?.id || null, tierName, expIso: newExpIso, shiftId: sh?.id || null, cashier: String(u.username), memberId: pc.session_member_id || null, promo });
         }
         const pointsEarned = (pc.session_member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
-          ? await awardPoints(pc.session_member_id, amt, `${pc.name} +${addM}m`, String(u.username))
+          ? await awardPoints(pc.session_member_id, amt, tx?.id ? `TX-${tx.id}` : `EXT-${pc.id}-${Date.now()}`, String(u.username))
           : 0;
         return json({ transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned });
       }
@@ -1257,7 +1238,7 @@ Deno.serve(async (req: Request) => {
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: o.minutes, amount_paid: o.base_amount, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, shift_id: sh?.id || null, cashier: u.username, note: o.order_code, member_id: o.member_id, receipt_token: rTok });
           const pmLow = String(o.pay_method || "").toLowerCase();
           if (o.member_id && Number(o.base_amount || 0) > 0 && !["free", "saved_minutes", "poin"].includes(pmLow)) {
-            pointsEarned = await awardPoints(o.member_id, Number(o.base_amount), String(o.order_code), String(u.username));
+            pointsEarned = await awardPoints(o.member_id, Number(o.base_amount), `ORD-${o.order_code}`, String(u.username));
           }
         }
       }
