@@ -1,4 +1,4 @@
-// Supabase Edge Function: member-api (v3.1.0 - Fonnte invoice notification with username, collision-free unique code 1..99, hybrid QRIS, rotating TV QR nonce, masked errors)
+// Supabase Edge Function: member-api (v3.2.0 - Member points 10% config/award/redeem gated to 2027-01-06 WIB, Fonnte invoice notification with username, collision-free unique code 1..99, hybrid QRIS, rotating TV QR nonce, masked errors)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
@@ -157,6 +157,22 @@ async function piiDec(val?: unknown): Promise<string | null> {
   const { data } = await db.rpc("pii_dec", { p_cipher: s });
   return data == null ? null : String(data);
 }
+const DEFAULT_POINTS_CFG = { enabled: true, rate_pct: 10, start_at: "2027-01-05T17:00:00+00:00", active_now: false, value_per_point_rp: 1 };
+async function getPointsConfig() {
+  try {
+    const { data, error } = await db.rpc("member_points_config");
+    if (!error && data && typeof data === "object") return data as Record<string, unknown>;
+  } catch { /* fallback below */ }
+  return DEFAULT_POINTS_CFG;
+}
+async function awardPoints(memberId: unknown, amountPaid: number, ref: string, actor: string): Promise<number> {
+  const mid = Number(memberId || 0), amt = Math.floor(Number(amountPaid) || 0);
+  if (!mid || amt <= 0) return 0;
+  try {
+    const { data, error } = await db.rpc("award_member_points_if_active", { p_member_id: mid, p_amount_paid: amt, p_ref: ref.slice(0, 120), p_actor: actor.slice(0, 64) });
+    return error ? 0 : Math.max(0, Number(data || 0));
+  } catch { return 0; }
+}
 async function sendWaInvoice(hp: string, slug: string, vars: Record<string, unknown>) {
   const supaUrl = Deno.env.get("SUPABASE_URL") || "";
   const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -174,7 +190,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.1.0", qris_mode: "hybrid", unique_code_max: 99 });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.2.0", qris_mode: "hybrid", unique_code_max: 99 });
 
     if (path === "/api/public/qris-payload" && method === "GET") {
       const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0)));
@@ -247,7 +263,7 @@ Deno.serve(async (req: Request) => {
         if (rpcErr) return err(500, "rpc_error", rpcErr.message);
         if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkin_failed"), String(res?.detail || "Gagal memulai sesi."));
         if (res.result === "started") await rotateTvNonce(Number(pcCur.id));
-        return json({ status: res.result, pay_method: "saldo", minutes_used: res.minutes_used || 0, amount_paid: res.amount_paid || 0, remaining_seconds: res.remaining_seconds || 0, expires_at: res.expires_at, unit: { id: res.pc_id, name: res.pc_name, device_type: res.device_type, tv_token: token }, member: mDict({ ...mBase, saved_minutes: res.saved_minutes, saldo: res.saldo, poin: res.poin }), tiers: tiers || [] }, res.result === "started" ? 201 : 200);
+        return json({ status: res.result, pay_method: "saldo", minutes_used: res.minutes_used || 0, amount_paid: res.amount_paid || 0, points_earned: Number(res.points_earned || 0), remaining_seconds: res.remaining_seconds || 0, expires_at: res.expires_at, unit: { id: res.pc_id, name: res.pc_name, device_type: res.device_type, tv_token: token }, member: mDict({ ...mBase, saved_minutes: res.saved_minutes, saldo: res.saldo, poin: res.poin }), tiers: tiers || [] }, res.result === "started" ? 201 : 200);
       }
       const { data: res, error: rpcErr } = await db.rpc("tv_checkin_saved_atomic", { p_tv_token: token, p_user_id: Number(u.id), p_member_id: Number(u.member_id), p_req_minutes: body.minutes ? Number(body.minutes) : 0 });
       if (rpcErr) return err(500, "rpc_error", rpcErr.message);
@@ -270,16 +286,17 @@ Deno.serve(async (req: Request) => {
     // Member live feed with deskripsi & exact unique-code flag
     if (path === "/api/member/live" && method === "GET") {
       const u = await reqRole(req, "member"); if (u instanceof Response) return u;
-      const [b, pcsR, tiersR, prodR, uniqOn, autoOn] = await Promise.all([
+      const [b, pcsR, tiersR, prodR, uniqOn, autoOn, pointsCfg] = await Promise.all([
         getBrand(), db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
         db.from("pricing").select("*").eq("is_active", true).order("sort_order"),
         db.from("products").select("id,nama,kategori,deskripsi,harga,stok,sort_order,image_url").eq("is_active", true).order("sort_order").order("nama"),
         getSet("qris_unique_code_enabled", false),
         getSet("qris_auto_verify_enabled", false),
+        getPointsConfig(),
       ]);
       return json({
         cafe_name: b.cafe_name, running_text: b.running_text, qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid, branches: b.branches,
-        qris_unique_code_enabled: Boolean(uniqOn), qris_auto_verify_enabled: Boolean(autoOn),
+        qris_unique_code_enabled: Boolean(uniqOn), qris_auto_verify_enabled: Boolean(autoOn), points_program: pointsCfg,
         units: (pcsR.data || []).map((p) => { const d = pcDict(p); return { id: d.id, name: d.name, device_type: d.device_type, console_model: d.console_model, kategori: d.kategori, branch_id: d.branch_id, status: d.status, is_cleaning: d.is_cleaning, remaining_seconds: d.remaining_seconds, is_open_billing: Boolean(d.session?.is_open_billing), is_paused: Boolean(d.session?.is_paused), tier: d.session?.tier || null, default_tier_id: d.default_tier_id }; }),
         tiers: tiersR.data || [], products: (prodR.data || []).map((pr) => ({ ...pr, available: pr.stok === null || pr.stok > 0 })), server_time: nowIso(),
       });
@@ -349,7 +366,7 @@ Deno.serve(async (req: Request) => {
       if (oE) return err(400, "order_failed", oE.message);
 
       if (pay === "saldo" || pay === "saved_minutes") {
-        let um = m; const rTok = randHex(12), invUrl = invoiceUrl(String(b.public_url), rTok);
+        let um = m; let pointsEarned = 0; const rTok = randHex(12), invUrl = invoiceUrl(String(b.public_url), rTok);
         if (oType === "fnb") {
           const { data: dM } = await db.from("members").update({ saldo: m.saldo - base }).eq("id", m.id).gte("saldo", base).select().maybeSingle();
           if (!dM) return err(409, "saldo_insufficient", "Saldo tidak mencukupi.");
@@ -373,6 +390,10 @@ Deno.serve(async (req: Request) => {
           const now = Date.now(), ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, bs = pc.status === "in_use" && ce > now ? ce : now;
           await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && ce > now ? pc.session_started_at : nowIso(), session_expires_at: new Date(bs + mins * 60_000).toISOString(), session_minutes: (pc.status === "in_use" && ce > now ? pc.session_minutes || 0 : 0) + mins, session_total_paid: (pc.status === "in_use" && ce > now ? pc.session_total_paid || 0 : 0) + base, session_cashier: m.kode, session_member_id: m.id, session_member_name: m.nama }).eq("id", pc.id);
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: pay === "saved_minutes" ? "saved_minutes" : "sale", tier: pay === "saved_minutes" ? "Saved" : "Member", duration_minutes: mins, amount_paid: base, pay_method: pay, cashier: "member-portal", note: code, member_id: m.id, receipt_token: rTok });
+          if (pay === "saldo" && base > 0) {
+            pointsEarned = await awardPoints(m.id, base, code, "member-portal");
+            if (pointsEarned > 0) um = { ...um, poin: Number(um.poin || 0) + pointsEarned };
+          }
         }
         const { data: done } = await db.from("self_orders").update({ status: "approved", approved_by: `${pay}:${m.kode}`, resolved_at: nowIso() }).eq("id", ord.id).select().single();
         const mHpDec = await piiDec(m.hp);
@@ -384,11 +405,51 @@ Deno.serve(async (req: Request) => {
             items: itemSummary, total: total.toLocaleString("id-ID"), metode: pay.toUpperCase(), invoice_url: invUrl,
           });
         }
-        return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, member: mDict(um) }, 201);
+        return json({ order: { ...done, items: itemsSnap }, invoice_url: invUrl, auto_approved: true, points_earned: pointsEarned, member: mDict(um) }, 201);
       }
 
       await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${code})`, body: `${pc.name} · ${oType} · Rp${total.toLocaleString("id-ID")}`, link_tab: "ops" });
       return json({ order: { ...ord, items: itemsSnap }, auto_approved: false, qris_payload: pay === "qris_unik" && total > 0 ? dynamicQris(String(b.qris_static_payload), total) : null }, 201);
+    }
+
+    // Member Points Redemption (strictly gated to >= 2027-01-06 WIB in DB RPC)
+    if (path === "/api/member/points/redeem" && method === "POST") {
+      const u = await reqRole(req, "member"); if (u instanceof Response) return u;
+      const body = await rBody(req);
+      const { data: m } = await db.from("members").select("id,kode,is_active").eq("id", u.member_id).maybeSingle();
+      if (!m || !m.is_active) return err(404, "member_not_found", "Profil member tidak ditemukan.");
+      const target = String(body.target || "").toLowerCase();
+      if (target === "time") {
+        const tierId = parsePosInt(body.tier_id, 1, 999999);
+        const mins = parsePosInt(body.minutes, 30, 1440);
+        if (tierId === null || mins === null) return err(422, "invalid_params", "Pilih paket konsol dan durasi 30 sampai 1440 menit.");
+        const { data: res, error: rpcErr } = await db.rpc("redeem_member_points_time_atomic", {
+          p_member_id: Number(m.id), p_tier_id: tierId, p_minutes: mins, p_actor: String(m.kode),
+        });
+        if (rpcErr) { console.error("redeem time rpc:", rpcErr); return err(500, "rpc_error", "Gagal menukar poin ke waktu main."); }
+        if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "redeem_failed"), String(res?.detail || "Gagal menukar poin."));
+        return json(res, 200);
+      }
+      if (target === "fnb") {
+        const rawItems = Array.isArray(body.items) ? body.items : [];
+        if (!rawItems.length || rawItems.length > 20) return err(422, "empty_items", "Pilih minimal 1 menu F&B (maksimal 20 item).");
+        const cleanItems: Array<Record<string, unknown>> = [];
+        for (const it of rawItems) {
+          const pid = parsePosInt((it as Record<string, unknown>)?.product_id, 1, 999999);
+          const qty = parsePosInt((it as Record<string, unknown>)?.qty, 1, 20);
+          if (pid === null || qty === null) return err(422, "invalid_item", "Item atau jumlah F&B tidak valid (1-20).");
+          const note = String((it as Record<string, unknown>)?.note || "").trim().slice(0, 160);
+          cleanItems.push({ product_id: pid, qty, ...(note ? { note } : {}) });
+        }
+        const pcId = body.pc_id ? parsePosInt(body.pc_id, 1, 999999) : null;
+        const { data: res, error: rpcErr } = await db.rpc("redeem_member_points_fnb_atomic", {
+          p_member_id: Number(m.id), p_pc_id: pcId, p_items: cleanItems, p_actor: String(m.kode),
+        });
+        if (rpcErr) { console.error("redeem fnb rpc:", rpcErr); return err(500, "rpc_error", "Gagal menukar poin ke F&B."); }
+        if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "redeem_failed"), String(res?.detail || "Gagal menukar poin."));
+        return json(res, 201);
+      }
+      return err(422, "invalid_target", "Target penukaran poin harus 'time' atau 'fnb'.");
     }
 
     // Products with deskripsi support

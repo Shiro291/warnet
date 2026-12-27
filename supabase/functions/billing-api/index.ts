@@ -1,4 +1,4 @@
-// Supabase Edge Function: billing-api (v1.5.2)
+// Supabase Edge Function: billing-api (v1.5.4)
 // Unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
 // session controls (end/pause/resume/bonus/save-time), idempotency lock, thermal receipt endpoints,
 // multi-PS auto-promo engine, unit flags, shift owner lock, rename enforcement, and itemized expenses CRUD.
@@ -277,6 +277,23 @@ async function applyAutoPromos(pc: Record<string, unknown>, sessId: number | nul
     await db.from("vouchers").update({ terpakai: Number(m.terpakai || 0) + 1 }).eq("id", Number(m.id));
   }
 }
+async function awardPoints(memberId: unknown, amountPaid: number, ref: string, actor: string): Promise<number> {
+  const mid = Number(memberId || 0), amt = Math.floor(Number(amountPaid) || 0);
+  if (!mid || amt <= 0) return 0;
+  try {
+    const { data, error } = await db.rpc("award_member_points_if_active", { p_member_id: mid, p_amount_paid: amt, p_ref: ref.slice(0, 120), p_actor: actor.slice(0, 64) });
+    return error ? 0 : Math.max(0, Number(data || 0));
+  } catch { return 0; }
+}
+async function deductPointsRefund(memberId: unknown, refundAmt: number, ref: string, actor: string): Promise<number> {
+  const mid = Number(memberId || 0), amt = Math.floor(Number(refundAmt) || 0);
+  if (!mid || amt <= 0) return 0;
+  try {
+    const { data, error } = await db.rpc("deduct_member_points_on_refund", { p_member_id: mid, p_refund_amount: amt, p_ref: ref.slice(0, 120), p_actor: actor.slice(0, 64) });
+    return error ? 0 : Math.max(0, Number(data || 0));
+  } catch { return 0; }
+}
+const isNonCashPay = (pm: unknown) => { const s = String(pm || "").toLowerCase(); return s === "free" || s === "poin"; };
 async function todaySum(dateStr?: string | null) {
   const { startIso, endIso } = wibDayBounds(dateStr);
   const [{ data: txs }, { data: sales }] = await Promise.all([
@@ -284,9 +301,9 @@ async function todaySum(dateStr?: string | null) {
     db.from("pos_sales").select("total,pay_method").gte("sold_at", startIso).lte("sold_at", endIso),
   ]);
   const v = (txs || []).filter((t: Record<string, unknown>) => !t.is_void);
-  const paidTx = v.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() !== "free");
+  const paidTx = v.filter((t: Record<string, unknown>) => !isNonCashPay(t.pay_method));
   const freeTx = v.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() === "free");
-  const paidSales = (sales || []).filter((x: Record<string, unknown>) => String(x.pay_method || "").toLowerCase() !== "free");
+  const paidSales = (sales || []).filter((x: Record<string, unknown>) => !isNonCashPay(x.pay_method));
   const sewa = paidTx.reduce((a: number, t: Record<string, unknown>) => a + Number(t.amount_paid || 0), 0);
   const fnb = paidSales.reduce((a: number, x: Record<string, unknown>) => a + Number(x.total || 0), 0);
   return {
@@ -316,10 +333,10 @@ async function buildShiftReport(sh: Record<string, unknown>) {
   ]);
   const validTx = (txsR.data || []).filter((t: Record<string, unknown>) => !t.is_void);
   const freeTx = validTx.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() === "free");
-  const paidTx = validTx.filter((t: Record<string, unknown>) => String(t.pay_method || "").toLowerCase() !== "free");
+  const paidTx = validTx.filter((t: Record<string, unknown>) => !isNonCashPay(t.pay_method));
   const allSales = salesR.data || [];
   const freeSales = allSales.filter((s: Record<string, unknown>) => String(s.pay_method || "").toLowerCase() === "free");
-  const paidSales = allSales.filter((s: Record<string, unknown>) => String(s.pay_method || "").toLowerCase() !== "free");
+  const paidSales = allSales.filter((s: Record<string, unknown>) => !isNonCashPay(s.pay_method));
   const activeExps = (expsR.data || []).filter((e: Record<string, unknown>) => e.status === "aktif");
   const st = paidTx.filter((t: Record<string, unknown>) => t.pay_method === "tunai").reduce((a: number, t: Record<string, unknown>) => a + Number(t.amount_paid || 0), 0);
   const sq = paidTx.filter((t: Record<string, unknown>) => t.pay_method === "qris").reduce((a: number, t: Record<string, unknown>) => a + Number(t.amount_paid || 0), 0);
@@ -381,7 +398,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.3" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.4" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -492,7 +509,10 @@ Deno.serve(async (req: Request) => {
           },
           `Halo ${mName || "Player"} (@${mUser || mName || "Player"})!\n\n*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`,
         );
-        const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos };
+        const pointsEarned = (body.member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
+          ? await awardPoints(body.member_id, amt, `${pc.name} (SES-${sess?.id || tx?.id || ""})`, String(u.username))
+          : 0;
+        const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 201, out);
         return json(out, 201);
       } catch (e) { await clearIdempotency(idem.key); throw e; }
@@ -539,7 +559,10 @@ Deno.serve(async (req: Request) => {
           member_id: pc.session_member_id || null, receipt_token: rTok,
         }).select().single();
         if (promo.matched_promos.length) await applyAutoPromos(pc, actSess?.id || null, tierName, newExpIso, sh?.id || null, String(u.username), pc.session_member_id || null, promo);
-        const out = { transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos };
+        const pointsEarned = (pc.session_member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
+          ? await awardPoints(pc.session_member_id, amt, `${pc.name} +${addM}m`, String(u.username))
+          : 0;
+        const out = { transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 200, out);
         return json(out);
       } catch (e) { await clearIdempotency(idem.key); throw e; }
@@ -590,8 +613,11 @@ Deno.serve(async (req: Request) => {
           pay_method: pay, shift_id: sh?.id || null, cashier: u.username,
           note: `Kurangi ${reqMin} mnt: ${reason}`.slice(0, 250), member_id: pc.session_member_id || null, receipt_token: randHex(12),
         }).select().single();
+        const pointsDeducted = (pc.session_member_id && calcRefund > 0)
+          ? await deductPointsRefund(pc.session_member_id, calcRefund, `Refund ${pc.name} -${reqMin}m`, String(u.username))
+          : 0;
         await recordAudit(String(u.username), "session_reduce", String(pc.name), `-${reqMin} mnt, refund Rp${calcRefund.toLocaleString("id-ID")} (${pay}) - ${reason}`, calcRefund >= 20000 ? 3 : 0);
-        const out = { status: endedNow ? "ended" : "reduced", reduced_minutes: reqMin, refund_amount: calcRefund, pay_method: pay, ended: endedNow, new_expires_at: endedNow ? null : newExpIso, transaction: tx };
+        const out = { status: endedNow ? "ended" : "reduced", reduced_minutes: reqMin, refund_amount: calcRefund, pay_method: pay, ended: endedNow, new_expires_at: endedNow ? null : newExpIso, transaction: tx, points_deducted: pointsDeducted };
         await finishIdempotency(idem.key, 200, out);
         return json(out);
       } catch (e) { await clearIdempotency(idem.key); throw e; }
@@ -721,6 +747,7 @@ Deno.serve(async (req: Request) => {
       if (!o) return err(404, "not_found", "Order pending tidak ditemukan.");
       const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
       const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      let pointsEarned = 0;
       if (o.order_type === "fnb") {
         const items = o.items_json ? JSON.parse(o.items_json) : [];
         const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, seat: o.pc_name, note: o.order_code, total: o.base_amount, cashier: u.username, receipt_token: rTok, member_id: o.member_id || null }).select().single();
@@ -733,9 +760,13 @@ Deno.serve(async (req: Request) => {
           if (o.member_id && !mName) { const { data: m } = await db.from("members").select("nama").eq("id", o.member_id).maybeSingle(); mName = m?.nama || null; }
           await db.from("pcs").update({ status: "in_use", session_started_at: keep ? pc.session_started_at : nowIso(), session_expires_at: new Date(bm + o.minutes * 60_000).toISOString(), session_cashier: u.username, session_minutes: (keep ? (pc.session_minutes || 0) : 0) + o.minutes, session_total_paid: (keep ? (pc.session_total_paid || 0) : 0) + (o.base_amount || 0), session_member_id: o.member_id || pc.session_member_id, session_member_name: mName }).eq("id", pc.id);
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: o.minutes, amount_paid: o.base_amount, pay_method: o.pay_method === "qris_unik" ? "qris" : o.pay_method, shift_id: sh?.id || null, cashier: u.username, note: o.order_code, member_id: o.member_id, receipt_token: rTok });
+          const pmLow = String(o.pay_method || "").toLowerCase();
+          if (o.member_id && Number(o.base_amount || 0) > 0 && !["free", "saved_minutes", "poin"].includes(pmLow)) {
+            pointsEarned = await awardPoints(o.member_id, Number(o.base_amount), String(o.order_code), String(u.username));
+          }
         }
       }
-      return json({ order: (await db.from("self_orders").update({ status: "approved", approved_by: `manual:${u.username}`, resolved_at: nowIso() }).eq("id", o.id).select().single()).data, invoice_url: invUrl });
+      return json({ order: (await db.from("self_orders").update({ status: "approved", approved_by: `manual:${u.username}`, resolved_at: nowIso() }).eq("id", o.id).select().single()).data, invoice_url: invUrl, points_earned: pointsEarned });
     }
 
     if (path === "/api/transactions" && method === "GET") {
@@ -761,8 +792,8 @@ Deno.serve(async (req: Request) => {
       const [txs, sales, exps, shifts] = await Promise.all([tQ, pQ, eQ, sQ]);
       const map = new Map<string, Record<string, number | string>>();
       const bk = (n: string | null) => { const k = (n || "system").trim() || "system"; if (!map.has(k)) map.set(k, { cashier: k, sewa_count: 0, sewa_total: 0, fnb_count: 0, fnb_total: 0, free_count: 0, free_minutes: 0, tunai: 0, qris: 0, transfer: 0, saldo: 0, pengeluaran: 0, void_count: 0, shift_count: 0, selisih_total: 0, risk_score: 0, grand_total: 0 }); return map.get(k)!; };
-      for (const t of txs.data || []) { const b = bk(t.cashier); if (t.is_void) { (b.void_count as number)++; continue; } const pm = String(t.pay_method || "").toLowerCase(); if (pm === "free") { (b.free_count as number)++; b.free_minutes = (b.free_minutes as number) + Number(t.duration_minutes || 0); continue; } (b.sewa_count as number)++; b.sewa_total = (b.sewa_total as number) + Number(t.amount_paid || 0); if (["tunai", "qris", "transfer", "saldo"].includes(pm)) b[pm] = (b[pm] as number) + Number(t.amount_paid || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
-      for (const s of sales.data || []) { const b = bk(s.cashier); const pm = String(s.pay_method || "").toLowerCase(); if (pm === "free") { (b.free_count as number)++; continue; } (b.fnb_count as number)++; b.fnb_total = (b.fnb_total as number) + Number(s.total || 0); if (["tunai", "qris", "transfer", "saldo"].includes(pm)) b[pm] = (b[pm] as number) + Number(s.total || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
+      for (const t of txs.data || []) { const b = bk(t.cashier); if (t.is_void) { (b.void_count as number)++; continue; } const pm = String(t.pay_method || "").toLowerCase(); if (pm === "poin") continue; if (pm === "free") { (b.free_count as number)++; b.free_minutes = (b.free_minutes as number) + Number(t.duration_minutes || 0); continue; } (b.sewa_count as number)++; b.sewa_total = (b.sewa_total as number) + Number(t.amount_paid || 0); if (["tunai", "qris", "transfer", "saldo"].includes(pm)) b[pm] = (b[pm] as number) + Number(t.amount_paid || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
+      for (const s of sales.data || []) { const b = bk(s.cashier); const pm = String(s.pay_method || "").toLowerCase(); if (pm === "poin") continue; if (pm === "free") { (b.free_count as number)++; continue; } (b.fnb_count as number)++; b.fnb_total = (b.fnb_total as number) + Number(s.total || 0); if (["tunai", "qris", "transfer", "saldo"].includes(pm)) b[pm] = (b[pm] as number) + Number(s.total || 0); b.grand_total = (b.sewa_total as number) + (b.fnb_total as number); }
       for (const e of exps.data || []) if (e.status === "aktif") bk(e.created_by).pengeluaran = (bk(e.created_by).pengeluaran as number) + Number(e.jumlah || 0);
       for (const sh of shifts.data || []) if (sh.closed_by) { const b = bk(sh.closed_by); (b.shift_count as number)++; b.selisih_total = (b.selisih_total as number) + Number(sh.selisih || 0); }
       const rows = Array.from(map.values()).sort((a, b) => Number(b.grand_total) - Number(a.grand_total));

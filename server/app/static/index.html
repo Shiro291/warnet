@@ -708,6 +708,7 @@ function apiUrl(path, method) {
     const isMember =
       p === "/api/member/live" ||
       p === "/api/member/order" ||
+      p === "/api/member/points/redeem" ||
       p === "/api/public/qris-svg" ||
       p === "/api/public/qris-payload" ||
       /^\/api\/tv\/[^/]+\/(status|checkin|checkout)$/.test(p) ||

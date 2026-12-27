@@ -667,7 +667,7 @@ async function loadMembersTab() {
         </div>
         <table><thead><tr><th>Kode / Nama</th><th class="num">Saldo</th><th class="num">Simpan Waktu</th><th>Aksi</th></tr></thead><tbody>
           ${mRes.members.map(m => `<tr>
-            <td><b>${esc(m.nama)}</b> <span class="badge">${esc(m.tier)} ${m.discount_pct ? m.discount_pct+"%" : ""}</span><div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA terenkripsi" : "-")} · Poin ${m.poin}</div></td>
+            <td><b>${esc(m.nama)}</b> <span class="badge">${esc(m.tier)} ${m.discount_pct ? m.discount_pct+"%" : ""}</span><div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA terenkripsi" : "-")} · Poin ${Number(m.poin || 0).toLocaleString("id-ID")} pt (aktif 6 Jan 2027)</div></td>
             <td class="num">${fmtMoney(m.saldo)}</td>
             <td class="num">${m.saved_minutes} mnt</td>
             <td><button class="small" data-topup="${m.id}">+ Saldo</button></td>
@@ -1364,6 +1364,7 @@ window.loadSetup = async function () {
 let MBR_TAB = "home";
 let MBR_DATA = { me: null, live: null, liveReceivedAt: 0 };
 let MBR_CART = [];
+let MBR_PTS_CART = {};
 let MBR_ORDER_MODE = "time";
 let MBR_BRANCH = "";
 
@@ -1385,6 +1386,7 @@ window.renderMemberShell = async function () {
   <nav class="mbr-nav">
     <button data-mtab="home" class="${MBR_TAB === "home" ? "active" : ""}">Beranda &amp; TV Live</button>
     <button data-mtab="order" class="${MBR_TAB === "order" ? "active" : ""}">Pesan Waktu &amp; F&amp;B</button>
+    <button data-mtab="points" class="${MBR_TAB === "points" ? "active" : ""}">Poin &amp; Tukar</button>
     <button data-mtab="history" class="${MBR_TAB === "history" ? "active" : ""}">Riwayat &amp; Order</button>
   </nav>
   <main class="panel" id="mbr-main"><div class="empty">Memuat data member...</div></main></div>`;
@@ -1560,6 +1562,10 @@ function renderMemberBody() {
   const useCount = units.filter(u => u.status === "in_use").length;
   const cleanCount = units.filter(u => u.is_cleaning).length;
   const qrUrl = `${apiBase()}/api/public/qr?text=${encodeURIComponent(m.kode)}`;
+  const pp = MBR_DATA.me.points_program || live.points_program || { enabled: true, rate_pct: 10, start_at: "2027-01-05T17:00:00+00:00", active_now: false, value_per_point_rp: 1 };
+  const ptsActive = Boolean(pp.enabled && pp.active_now);
+  const ptsRate = Number(pp.rate_pct || 10);
+  const fmtPts = n => Number(n || 0).toLocaleString("id-ID") + " pt";
 
   if (MBR_TAB === "home") {
     box.innerHTML = `
@@ -1584,7 +1590,14 @@ function renderMemberBody() {
       <div class="stats">
         <div class="stat"><div class="k">Sisa Waktu Tersimpan</div><div class="v" style="color:var(--neon-blue)">${m.saved_minutes} mnt</div><div class="small muted">${m.saved_minutes_expires_at ? "Berlaku s.d. " + localStamp(m.saved_minutes_expires_at) : "Siap dipakai main"}</div></div>
         <div class="stat"><div class="k">Saldo Member</div><div class="v" style="color:var(--green)">${fmtMoney(m.saldo)}</div><div class="small muted">Top-up di kasir</div></div>
-        <div class="stat"><div class="k">Poin & Stamp</div><div class="v">${m.poin} pt</div><div class="small muted">${m.stamp} kali main</div></div>
+        <div class="stat"><div class="k">Poin Member</div><div class="v" style="color:var(--amber,#f59e0b)">${fmtPts(m.poin)}</div><div class="small muted">senilai ${fmtMoney(m.poin)} · ${ptsActive ? "+" + ptsRate + "% beli waktu" : "Aktif 6 Jan 2027"}</div></div>
+      </div>
+      <div class="warnbox" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-color:${ptsActive ? "rgba(34,197,94,.45)" : "rgba(245,158,11,.5)"};color:${ptsActive ? "#bbf7d0" : "#fde68a"};background:${ptsActive ? "rgba(34,197,94,.08)" : "rgba(245,158,11,.08)"}">
+        <div style="flex:1;min-width:220px">
+          <div style="font-weight:700;font-size:13.5px">${ptsActive ? `Program Poin ${ptsRate}% Aktif` : "Promo berlaku tanggal 6 Januari 2027"}</div>
+          <div class="small" style="opacity:.92;margin-top:2px">Setiap pembelian waktu main dapat <b>${ptsRate}% poin</b> (contoh: main Rp 10.000 dapat <b>1.000 pt</b> = Rp 1.000). Tukar ke waktu main atau F&amp;B${ptsActive ? " sekarang." : " mulai 6 Januari 2027."}</div>
+        </div>
+        <button type="button" class="small ${ptsActive ? "primary" : ""}" id="mc-points-btn">Lihat &amp; Tukar Poin</button>
       </div>
       ${live.running_text ? `<div class="warnbox" style="border-color:rgba(0,212,255,.45);color:#cfefff;background:rgba(0,212,255,.08)">${esc(live.running_text)}</div>` : ""}
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
@@ -1612,6 +1625,7 @@ function renderMemberBody() {
     if ($("#mc-scan-tv")) $("#mc-scan-tv").onclick = () => openMemberTvScanModal();
     $("#mc-zoom").onclick = $("#mc-qr-click").onclick = () => openMemberQrZoom(m.kode, m.nama);
     $("#mc-copy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(m.kode); toast("Kode disalin: " + m.kode, "ok"); };
+    if ($("#mc-points-btn")) $("#mc-points-btn").onclick = () => { MBR_TAB = "points"; document.querySelectorAll("[data-mtab]").forEach(x => x.classList.toggle("active", x.dataset.mtab === "points")); renderMemberBody(); };
     $("#mc-order-btn").onclick = () => { MBR_TAB = "order"; document.querySelectorAll("[data-mtab]").forEach(x => x.classList.toggle("active", x.dataset.mtab === "order")); renderMemberBody(); };
     if ($("#mbr-branch")) $("#mbr-branch").onchange = e => { MBR_BRANCH = e.target.value; renderMemberBody(); };
     box.querySelectorAll("[data-mqo]").forEach(btn => {
@@ -1831,6 +1845,139 @@ function renderMemberBody() {
         } catch (e) { toast(e.message, "err"); }
       };
     }
+  } else if (MBR_TAB === "points") {
+    const tiers = live.tiers || [];
+    const products = (live.products || []).filter(pr => pr.available);
+    const ptsMutasi = (MBR_DATA.me.mutasi || []).filter(x => String(x.jenis || "").toLowerCase().includes("poin"));
+    const selTierId = MBR_DATA.ptsTierId || (tiers[0] && tiers[0].id) || 0;
+    const selMins = MBR_DATA.ptsMinutes || 60;
+    const selTier = tiers.find(t => t.id === selTierId) || tiers[0] || null;
+    const timeCost = selTier ? Math.round(((selTier.price_per_hour * selMins) / 60) / 100) * 100 : 0;
+    const fnbRows = Object.entries(MBR_PTS_CART).filter(([, q]) => q > 0).map(([pid, q]) => {
+      const pr = products.find(x => String(x.id) === String(pid));
+      return pr ? { pr, qty: q, subtotal: pr.harga * q } : null;
+    }).filter(Boolean);
+    const fnbTotalPts = fnbRows.reduce((a, x) => a + x.subtotal, 0);
+    const exCalc = amt => Math.floor(amt * ptsRate / 100);
+    box.innerHTML = `
+      <div class="warnbox" style="border-color:${ptsActive ? "rgba(34,197,94,.45)" : "rgba(245,158,11,.55)"};color:${ptsActive ? "#bbf7d0" : "#fde68a"};background:${ptsActive ? "rgba(34,197,94,.09)" : "rgba(245,158,11,.09)"};margin-top:0">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+          <span class="badge" style="background:${ptsActive ? "rgba(34,197,94,.2)" : "rgba(245,158,11,.22)"};color:${ptsActive ? "#4ade80" : "#fbbf24"};border-color:${ptsActive ? "rgba(34,197,94,.4)" : "rgba(245,158,11,.5)"}">${ptsActive ? "AKTIF" : "BELUM BERLAKU"}</span>
+          <b style="font-size:15px">${ptsActive ? `Program Poin ${ptsRate}% Aktif` : "Promo berlaku tanggal 6 Januari 2027"}</b>
+        </div>
+        <div class="small" style="line-height:1.5;opacity:.94">
+          ${ptsActive
+            ? `Setiap pembelian waktu main berbayar otomatis dapat <b>${ptsRate}% poin</b> (1 pt = Rp 1). Poin bisa ditukar ke waktu main atau makanan &amp; minuman di bawah.`
+            : "Perolehan poin (10% dari pembelian waktu main) dan penukaran poin ke waktu atau F&amp;B akan aktif otomatis mulai <b>6 Januari 2027</b>. Halaman ini sudah disiapkan agar Anda bisa cek saldo &amp; estimasi hadiah sejak sekarang."}
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="k">Saldo Poin Anda</div><div class="v" style="color:var(--amber,#f59e0b)">${fmtPts(m.poin)}</div><div class="small muted">Setara ${fmtMoney(m.poin)} (1 pt = Rp 1)</div></div>
+        <div class="stat"><div class="k">Reward Pembelian Waktu</div><div class="v" style="color:var(--neon-blue)">${ptsRate}%</div><div class="small muted">Khusus pembelian waktu berbayar</div></div>
+        <div class="stat"><div class="k">Tanggal Mulai Berlaku</div><div class="v" style="font-size:18px;color:${ptsActive ? "var(--green)" : "#fbbf24"}">6 Jan 2027</div><div class="small muted">${ptsActive ? "Sudah aktif otomatis" : "Otomatis aktif 00:00 WIB"}</div></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:16px">
+        <div style="background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:12px">
+          <div style="font-weight:700;margin-bottom:6px">Cara Kerja Poin</div>
+          <ol class="small muted" style="margin:0;padding-left:18px;line-height:1.65">
+            <li><b style="color:var(--text)">Beli waktu main</b> (tunai, QRIS, transfer, atau saldo member).</li>
+            <li><b style="color:var(--text)">Dapat ${ptsRate}% poin</b> otomatis masuk ke akun member Anda.</li>
+            <li><b style="color:var(--text)">Tukar poin</b> kapan saja ke waktu main atau F&amp;B.</li>
+          </ol>
+          <div class="small muted" style="margin-top:8px">Catatan: Tidak berlaku untuk pembelian F&amp;B, sesi free/bonus, pemakaian sisa waktu, atau penukaran poin.</div>
+        </div>
+        <div style="background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:12px">
+          <div style="font-weight:700;margin-bottom:6px">Contoh Perhitungan (${ptsRate}%)</div>
+          <table style="margin:0"><thead><tr><th>Beli Waktu</th><th class="num">Dapat Poin</th><th class="num">Nilai</th></tr></thead><tbody>
+            ${[10000, 20000, 50000].map(amt => `<tr><td>${fmtMoney(amt)}</td><td class="num" style="color:var(--amber,#f59e0b);font-weight:700">+${fmtPts(exCalc(amt))}</td><td class="num">${fmtMoney(exCalc(amt))}</td></tr>`).join("")}
+          </tbody></table>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px">
+        <div style="background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:14px">
+          <h3 style="margin:0 0 8px">Tukar Poin ke Waktu Main</h3>
+          <div class="filters" style="margin-bottom:8px">
+            <div style="flex:1;min-width:140px"><label>Paket Konsol</label><select id="pt-tier">${tiers.map(t => `<option value="${t.id}" ${selTier && selTier.id === t.id ? "selected" : ""}>${esc(t.tier_name)} (${fmtMoney(t.price_per_hour)}/jam)</option>`).join("")}</select></div>
+            <div style="min-width:120px"><label>Durasi</label><select id="pt-min">${[30, 60, 120, 180].map(v => `<option value="${v}" ${selMins === v ? "selected" : ""}>${v >= 60 ? (v / 60) + " jam" : v + " mnt"}</option>`).join("")}</select></div>
+          </div>
+          <div class="small muted" style="margin-bottom:10px">Biaya: <b style="color:var(--amber,#f59e0b);font-family:var(--font-mono)">${fmtPts(timeCost)}</b> &rarr; masuk ke <b>Sisa Waktu Tersimpan</b> akun Anda.</div>
+          <button type="button" class="${ptsActive && m.poin >= timeCost ? "primary" : ""}" id="pt-redeem-time" style="width:100%" ${!ptsActive || !selTier || m.poin < timeCost ? "disabled" : ""}>
+            ${!ptsActive ? "Belum Berlaku (Mulai 6 Jan 2027)" : (m.poin < timeCost ? `Poin Kurang (butuh ${fmtPts(timeCost)})` : `Tukar ${fmtPts(timeCost)} ke ${selMins} mnt`)}
+          </button>
+        </div>
+        <div style="background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:14px">
+          <h3 style="margin:0 0 8px">Tukar Poin ke Makanan &amp; Minuman</h3>
+          <div style="margin-bottom:8px"><label>Antar ke Unit / Ambil di Kasir</label>
+            <select id="pt-pc"><option value="">Ambil di Kasir</option>${allUnits.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select>
+          </div>
+          <div style="max-height:220px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;margin-bottom:10px">
+            <table style="margin:0"><tbody>
+              ${products.length ? products.map(pr => {
+                const q = Number(MBR_PTS_CART[pr.id] || 0);
+                return `<tr>
+                  <td><b>${esc(pr.nama)}</b><div class="small" style="color:var(--amber,#f59e0b)">${fmtPts(pr.harga)}</div></td>
+                  <td style="text-align:right;white-space:nowrap">
+                    <button type="button" class="small" data-ptd="${pr.id}">-</button>
+                    <b style="display:inline-block;min-width:22px;text-align:center">${q}</b>
+                    <button type="button" class="small" data-pti="${pr.id}">+</button>
+                  </td>
+                </tr>`;
+              }).join("") : '<tr><td class="small muted">Menu F&amp;B belum tersedia.</td></tr>'}
+            </tbody></table>
+          </div>
+          <div class="small muted" style="margin-bottom:10px">Total penukaran: <b style="color:var(--amber,#f59e0b);font-family:var(--font-mono)">${fmtPts(fnbTotalPts)}</b>${fnbRows.length ? ` (${fnbRows.reduce((a, x) => a + x.qty, 0)} item)` : ""}</div>
+          <button type="button" class="${ptsActive && fnbTotalPts > 0 && m.poin >= fnbTotalPts ? "primary" : ""}" id="pt-redeem-fnb" style="width:100%" ${!ptsActive || !fnbRows.length || m.poin < fnbTotalPts ? "disabled" : ""}>
+            ${!ptsActive ? "Belum Berlaku (Mulai 6 Jan 2027)" : (!fnbRows.length ? "Pilih Menu F&B Dulu" : (m.poin < fnbTotalPts ? `Poin Kurang (butuh ${fmtPts(fnbTotalPts)})` : `Tukar ${fmtPts(fnbTotalPts)} untuk F&B`))}
+          </button>
+        </div>
+      </div>
+      <hr><h3>Riwayat Poin (${ptsMutasi.length})</h3>
+      <table><thead><tr><th>Waktu</th><th>Jenis</th><th class="num">Poin</th><th>Keterangan</th></tr></thead><tbody>
+        ${ptsMutasi.length ? ptsMutasi.map(x => `<tr>
+          <td class="small muted">${localStamp(x.created_at)}</td>
+          <td><span class="badge">${esc(x.jenis)}</span></td>
+          <td class="num" style="color:${Number(x.jumlah) >= 0 ? "var(--green)" : "var(--amber,#f59e0b)"};font-weight:700">${Number(x.jumlah) > 0 ? "+" : ""}${fmtPts(x.jumlah)}</td>
+          <td class="small">${esc(x.keterangan || "")}</td>
+        </tr>`).join("") : '<tr><td colspan="4" class="muted">Belum ada riwayat poin. Promo berlaku tanggal 6 Januari 2027.</td></tr>'}
+      </tbody></table>`;
+    if ($("#pt-tier")) $("#pt-tier").onchange = e => { MBR_DATA.ptsTierId = +e.target.value; renderMemberBody(); };
+    if ($("#pt-min")) $("#pt-min").onchange = e => { MBR_DATA.ptsMinutes = +e.target.value; renderMemberBody(); };
+    box.querySelectorAll("[data-pti]").forEach(b => b.onclick = () => {
+      const pid = b.dataset.pti;
+      const pr = products.find(x => String(x.id) === String(pid));
+      const cur = Number(MBR_PTS_CART[pid] || 0);
+      const maxQ = pr && pr.stok !== null ? Math.min(20, pr.stok) : 20;
+      MBR_PTS_CART[pid] = Math.min(maxQ, cur + 1);
+      renderMemberBody();
+    });
+    box.querySelectorAll("[data-ptd]").forEach(b => b.onclick = () => {
+      const pid = b.dataset.ptd;
+      const next = Math.max(0, Number(MBR_PTS_CART[pid] || 0) - 1);
+      if (next <= 0) delete MBR_PTS_CART[pid];
+      else MBR_PTS_CART[pid] = next;
+      renderMemberBody();
+    });
+    if ($("#pt-redeem-time")) $("#pt-redeem-time").onclick = async () => {
+      if (!ptsActive || !selTier) return;
+      try {
+        const res = await api("/api/member/points/redeem", { method: "POST", body: JSON.stringify({ target: "time", tier_id: selTier.id, minutes: selMins }) });
+        toast(`Berhasil tukar ${fmtPts(res.points_used || timeCost)} ke ${selMins} menit sisa waktu!`, "ok", 6000);
+        await loadMemberData(false);
+      } catch (e) { toast(e.message, "err"); }
+    };
+    if ($("#pt-redeem-fnb")) $("#pt-redeem-fnb").onclick = async () => {
+      if (!ptsActive || !fnbRows.length) return;
+      try {
+        const pcIdVal = $("#pt-pc") ? +$("#pt-pc").value || null : null;
+        const res = await api("/api/member/points/redeem", {
+          method: "POST",
+          body: JSON.stringify({ target: "fnb", pc_id: pcIdVal, items: fnbRows.map(x => ({ product_id: x.pr.id, qty: x.qty })) }),
+        });
+        MBR_PTS_CART = {};
+        toast(`Berhasil tukar ${fmtPts(res.points_used || fnbTotalPts)} untuk F&B (${res.order_code || "diproses kasir"})!`, "ok", 6000);
+        await loadMemberData(false);
+      } catch (e) { toast(e.message, "err"); }
+    };
   } else {
     const orders = MBR_DATA.me.orders || [];
     const mutasi = MBR_DATA.me.mutasi || [];
@@ -1850,7 +1997,7 @@ function renderMemberBody() {
         ${mutasi.length ? mutasi.map(x => `<tr>
           <td class="small muted">${localStamp(x.created_at)}</td>
           <td><span class="badge">${esc(x.jenis)}</span></td>
-          <td class="num">${x.jenis.includes("waktu") ? x.jumlah + " mnt" : fmtMoney(x.jumlah)}</td>
+          <td class="num">${String(x.jenis || "").toLowerCase().includes("poin") ? (Number(x.jumlah) > 0 ? "+" : "") + fmtPts(x.jumlah) : (String(x.jenis || "").toLowerCase().includes("waktu") ? x.jumlah + " mnt" : fmtMoney(x.jumlah))}</td>
           <td class="small">${esc(x.keterangan || "")}</td>
         </tr>`).join("") : '<tr><td colspan="4" class="muted">Belum ada mutasi.</td></tr>'}
       </tbody></table>`;
@@ -1903,7 +2050,7 @@ window.openMemberQrScanModal = function (preselectPcId) {
         <div class="member-card" style="padding:14px;margin:10px 0">
           <div>
             <b style="font-size:17px">${esc(m.nama)}</b> <span class="badge available">${esc(m.tier)}${m.discount_pct ? " -" + m.discount_pct + "%" : ""}</span>
-            <div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA aktif" : "-")} · Poin ${m.poin}</div>
+            <div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA aktif" : "-")} · Poin ${Number(m.poin || 0).toLocaleString("id-ID")} pt</div>
             <div style="margin-top:6px;display:flex;gap:14px;flex-wrap:wrap">
               <span>Sisa Waktu: <b style="color:var(--neon-blue)">${m.saved_minutes} mnt</b></span>
               <span>Saldo: <b style="color:var(--green)">${fmtMoney(m.saldo)}</b></span>

@@ -119,10 +119,10 @@ async function buildShiftReportForClockOut(userId: number, username: string, ful
   ]);
   const validTx = (txsR.data || []).filter((t) => !t.is_void);
   const freeTx = validTx.filter((t) => String(t.pay_method || "").toLowerCase() === "free");
-  const paidTx = validTx.filter((t) => String(t.pay_method || "").toLowerCase() !== "free");
+  const paidTx = validTx.filter((t) => { const pm = String(t.pay_method || "").toLowerCase(); return pm !== "free" && pm !== "poin"; });
   const allSales = salesR.data || [];
   const freeSales = allSales.filter((s) => String(s.pay_method || "").toLowerCase() === "free");
-  const paidSales = allSales.filter((s) => String(s.pay_method || "").toLowerCase() !== "free");
+  const paidSales = allSales.filter((s) => { const pm = String(s.pay_method || "").toLowerCase(); return pm !== "free" && pm !== "poin"; });
   const activeExps = (expsR.data || []).filter((e) => e.status === "aktif");
   const st = paidTx.filter((t) => t.pay_method === "tunai").reduce((a, t) => a + (t.amount_paid || 0), 0);
   const sq = paidTx.filter((t) => t.pay_method === "qris").reduce((a, t) => a + (t.amount_paid || 0), 0);
@@ -257,7 +257,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.3" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.4" });
 
     // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
     if (path === "/api/unit-logs" && method === "GET") {
@@ -982,6 +982,11 @@ Deno.serve(async (req: Request) => {
           const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : 0, bm = pc.status === "in_use" && ce > Date.now() ? ce : Date.now();
           await db.from("pcs").update({ status: "in_use", session_started_at: pc.status === "in_use" && ce > Date.now() ? pc.session_started_at : nowIso(), session_expires_at: new Date(bm + ord.minutes * 60_000).toISOString(), session_cashier: "qris-auto", session_minutes: (pc.session_minutes || 0) + ord.minutes }).eq("id", pc.id);
           await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, kind: "sale", tier: "Order", duration_minutes: ord.minutes, amount_paid: ord.base_amount, pay_method: "qris", cashier: "qris-auto", note: ord.order_code, member_id: ord.member_id, receipt_token: randHex(12) });
+          if (ord.member_id && Number(ord.base_amount || 0) > 0) {
+            try {
+              await db.rpc("award_member_points_if_active", { p_member_id: Number(ord.member_id), p_amount_paid: Number(ord.base_amount), p_ref: String(ord.order_code), p_actor: "qris-auto" });
+            } catch { /* non-blocking */ }
+          }
         }
       }
       await db.from("notifications").insert({
