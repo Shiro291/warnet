@@ -2606,7 +2606,10 @@ async function loadKasir() {
     <div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <h3 style="margin:0">Jual F&amp;B / item</h3>
-        <button type="button" class="small ghost" id="k-tr-cfg" title="Atur ukuran kertas dan sosmed struk thermal">Atur Struk Thermal</button>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          ${admin ? `<button type="button" class="primary small" id="k-menu-mgr">+ Tambah / Kelola Menu</button>` : `<span class="small muted">Edit menu: owner</span>`}
+          <button type="button" class="small ghost" id="k-tr-cfg" title="Atur ukuran kertas dan sosmed struk thermal">Atur Struk Thermal</button>
+        </div>
       </div>
       <div class="prodgrid" id="prodgrid">${products.length ? products.map(function (p) {
         const habis = p.stok !== null && p.stok <= 0;
@@ -2615,7 +2618,7 @@ async function loadKasir() {
           <b title="${esc(p.nama)}">${esc(p.nama)}</b>
           <span class="p-meta"><span>${fmtMoney(p.harga)}</span><span>${p.stok === null ? "" : "stok " + p.stok}</span></span>
         </button>`;
-      }).join("") : `<div class="empty" style="grid-column:1/-1;padding:24px 10px">Belum ada produk. ${admin ? "Tambahkan di bawah (Kelola produk)." : "Minta admin menambahkan produk."}</div>`}</div>
+      }).join("") : `<div class="empty" style="grid-column:1/-1;padding:24px 10px">Belum ada produk. ${admin ? "Klik tombol <b>+ Tambah / Kelola Menu</b> di atas." : "Minta owner menambahkan menu."}</div>`}</div>
       <div id="cart" style="margin-top:12px"></div>
     </div>
     <div>
@@ -2651,17 +2654,6 @@ async function loadKasir() {
         </div>
       </div>
       <div id="xlist"></div>
-      ${admin ? `<hr><details><summary class="muted" style="cursor:pointer">Kelola produk &amp; foto menu (owner)</summary>
-        <div class="filters" style="align-items:flex-end;margin-top:10px">
-          <div><label>Nama</label><input id="np-nama" style="width:150px"></div>
-          <div><label>Harga</label><input id="np-harga" type="number" min="0" value="5000" style="width:100px"></div>
-          <div><label>Stok (kosong = tak dilacak)</label><input id="np-stok" type="number" min="0" placeholder="∞" style="width:110px"></div>
-          <div><label>Deskripsi Menu (opsional)</label><input id="np-desc" placeholder="mis. porsi besar, bisa request pedas" style="width:210px"></div>
-          <div><label>Foto Menu (auto-compress &lt;1MB)</label><input id="np-img" type="file" accept="image/*" style="width:190px;padding:6px"></div>
-          <button class="primary" id="np-go">Tambah produk</button>
-        </div>
-        <div id="np-list" style="margin-top:10px"></div>
-      </details>` : ""}
     </div>
   </div>
   <hr><h3 style="margin:0 0 8px">Penjualan F&B terakhir</h3><div id="poslist"></div>`;
@@ -2777,24 +2769,8 @@ async function loadKasir() {
       } catch (e) { toast(e.message, "err"); }
     }, "Menyimpan...");
   };
-  const npgo = $("#np-go");
-  if (npgo) {
-    renderNpList(products);
-    npgo.onclick = async function () {
-      const nama = $("#np-nama").value.trim();
-      if (!nama) return toast("Isi nama produk", "err");
-      const stokRaw = $("#np-stok").value;
-      const imgFile = $("#np-img") && $("#np-img").files && $("#np-img").files[0];
-      try {
-        let image_url = null;
-        if (imgFile) image_url = await compressMenuImage(imgFile);
-        await api("/api/products", { method: "POST", body: JSON.stringify({
-          nama: nama, harga: +$("#np-harga").value || 0, stok: stokRaw === "" ? null : +stokRaw,
-          deskripsi: ($("#np-desc") && $("#np-desc").value.trim()) || null, image_url: image_url }) });
-        toast("Produk ditambahkan", "ok"); loadKasir();
-      } catch (e) { toast(e.message, "err"); }
-    };
-  }
+  const menuMgrBtn = $("#k-menu-mgr");
+  if (menuMgrBtn) menuMgrBtn.onclick = function () { openMenuManagerModal(products); };
 }
 
 function renderKasirShift() {
@@ -2958,74 +2934,163 @@ async function compressMenuImage(file) {
   return out;
 }
 
-function renderNpList(products) {
-  const box = $("#np-list"); if (!box) return;
-  box.innerHTML = products.length ? `<table><tbody>${products.map(function (p) {
-    return `<tr><td><div style="display:flex;align-items:center;gap:10px">
-        ${p.image_url ? `<img class="np-thumb" src="${esc(p.image_url)}" alt="">` : `<div class="np-thumb" style="display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--subtle)">no img</div>`}
-        <div><b>${esc(p.nama)}</b>${p.is_active ? "" : ' <span class="badge offline">off</span>'}<div class="muted small">${esc(p.kategori || "")}${p.deskripsi ? " · " + esc(p.deskripsi) : ""}</div></div>
-      </div></td>
-      <td class="num">${fmtMoney(p.harga)}</td>
-      <td style="text-align:right;white-space:nowrap">
-        <button type="button" class="small" data-desc-ed="${p.id}" data-cur-desc="${esc(p.deskripsi || "")}">Deskripsi</button>
-        <button type="button" class="small" data-img-up="${p.id}">Foto</button>
-        ${p.image_url ? `<button type="button" class="ghost small" data-img-del="${p.id}">Hapus Foto</button>` : ""}
-        <input class="np-stok" data-id="${p.id}" type="number" min="0" value="${p.stok === null ? "" : p.stok}" placeholder="∞" style="width:66px;display:inline-block">
-        <button class="ghost small" data-stok="${p.id}">stok</button>
-        ${p.is_active ? `<button class="danger small" data-off="${p.id}">hapus</button>` : `<button class="ghost small" data-on="${p.id}">aktifkan</button>`}
-      </td></tr>`;
-  }).join("")}</tbody></table>` : "";
-  box.querySelectorAll("[data-desc-ed]").forEach(function (b) {
-    b.onclick = async function () {
-      const val = await uiPrompt("Deskripsi menu (tampil saat pelanggan ketuk kartu menu):", b.dataset.curDesc || "", { title: "Edit Deskripsi Menu", inputType: "textarea", placeholder: "mis. porsi besar, bisa request pedas", okText: "Simpan" });
-      if (val === null) return;
-      try { await api("/api/products/" + b.dataset.descEd, { method: "PATCH", body: JSON.stringify({ deskripsi: val.trim() }) }); toast("Deskripsi disimpan", "ok"); loadKasir(); }
-      catch (e) { toast(e.message, "err"); }
+function openMenuManagerModal(initialProducts) {
+  let list = Array.isArray(initialProducts) ? initialProducts.slice() : [];
+  let q = "";
+  const back = document.createElement("div");
+  back.className = "back";
+  back.innerHTML = `<div class="modal" style="max-width:780px;width:95vw;max-height:88vh;overflow-y:auto" onclick="event.stopPropagation()">
+    <h2><span>Kelola Menu F&amp;B</span><button type="button" class="close" id="mm-close">x</button></h2>
+    <div style="background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:14px">
+      <div style="font-weight:700;font-size:13.5px;margin-bottom:8px">+ Tambah Menu Baru</div>
+      <div class="filters" style="padding:0;border:none;background:transparent;align-items:flex-end;margin:0">
+        <div style="flex:1 1 170px"><label>Nama Menu</label><input id="np-nama" placeholder="mis. Pop Mie / Cireng"></div>
+        <div style="flex:0 1 130px"><label>Kategori</label><select id="np-kat"><option value="Makanan">Makanan</option><option value="Minuman">Minuman</option><option value="Snack">Snack</option></select></div>
+        <div style="flex:0 1 115px"><label>Harga (Rp)</label><input id="np-harga" type="number" min="0" value="10000"></div>
+        <div style="flex:0 1 110px"><label>Stok (kosong = ∞)</label><input id="np-stok" type="number" min="0" placeholder="∞"></div>
+        <div style="flex:1 1 200px"><label>Deskripsi (opsional)</label><input id="np-desc" placeholder="mis. bisa request pedas"></div>
+        <div style="flex:1 1 200px"><label>Foto Menu (&lt;1 MB)</label><input id="np-img" type="file" accept="image/*" style="padding:6px"></div>
+        <button type="button" class="primary" id="np-go" style="min-height:38px">+ Tambah Menu</button>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <b id="mm-count">Daftar Menu</b>
+      <input id="mm-search" placeholder="Cari menu..." style="max-width:220px;min-height:34px;padding:5px 10px">
+    </div>
+    <div id="np-list"></div>
+  </div>`;
+  const closeModal = () => back.remove();
+  back.onclick = e => { if (e.target === back) closeModal(); };
+  document.body.appendChild(back);
+  $("#mm-close").onclick = closeModal;
+
+  const reload = async () => {
+    const r = await api("/api/products");
+    list = r.products || [];
+    renderList();
+    loadKasir();
+  };
+  const openEdit = p => {
+    const ed = document.createElement("div");
+    ed.className = "back";
+    ed.innerHTML = `<div class="modal" style="max-width:460px" onclick="event.stopPropagation()">
+      <h2><span>Edit Menu: ${esc(p.nama)}</span><button type="button" class="close" id="me-x">x</button></h2>
+      <label>Nama Menu</label><input id="me-nama" value="${esc(p.nama)}">
+      <div class="filters" style="padding:0;border:none;background:transparent;margin:10px 0 0">
+        <div style="flex:1"><label>Kategori</label><select id="me-kat">${["Makanan", "Minuman", "Snack"].map(k => `<option value="${k}" ${String(p.kategori || "Makanan") === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+        <div style="flex:1"><label>Harga (Rp)</label><input id="me-harga" type="number" min="0" value="${p.harga}"></div>
+        <div style="flex:1"><label>Stok (kosong = ∞)</label><input id="me-stok" type="number" min="0" value="${p.stok === null ? "" : p.stok}" placeholder="∞"></div>
+      </div>
+      <label style="margin-top:10px">Deskripsi (opsional)</label><input id="me-desc" value="${esc(p.deskripsi || "")}" placeholder="mis. porsi besar, bisa request pedas">
+      <div class="actions" style="margin-top:14px">
+        <button type="button" class="primary" id="me-save" style="flex:1">Simpan Perubahan</button>
+        <button type="button" class="ghost" id="me-cancel">Batal</button>
+      </div>
+    </div>`;
+    ed.onclick = e => { if (e.target === ed) ed.remove(); };
+    document.body.appendChild(ed);
+    $("#me-x").onclick = $("#me-cancel").onclick = () => ed.remove();
+    $("#me-save").onclick = async () => {
+      const nama = $("#me-nama").value.trim();
+      if (!nama) return toast("Nama menu wajib diisi", "err");
+      const stokRaw = $("#me-stok").value;
+      try {
+        await api("/api/products/" + p.id, { method: "PATCH", body: JSON.stringify({
+          nama, kategori: $("#me-kat").value, harga: Math.max(0, Math.floor(+$("#me-harga").value || 0)),
+          stok: stokRaw === "" ? null : Math.max(0, Math.floor(+stokRaw)),
+          deskripsi: $("#me-desc").value.trim() || null,
+        }) });
+        ed.remove();
+        toast("Menu diperbarui", "ok");
+        await reload();
+      } catch (e) { toast(e.message, "err"); }
     };
-  });
-  box.querySelectorAll("[data-img-up]").forEach(function (b) {
-    b.onclick = function () {
-      const inp = document.createElement("input");
-      inp.type = "file"; inp.accept = "image/*";
-      inp.onchange = async function () {
-        const f = inp.files && inp.files[0]; if (!f) return;
-        try {
-          const dataUrl = await compressMenuImage(f);
-          await api("/api/products/" + b.dataset.imgUp + "/image", { method: "POST", body: JSON.stringify({ data_url: dataUrl }) });
-          toast("Foto menu disimpan (" + Math.round(dataUrl.length * 0.75 / 1024) + " KB)", "ok");
-          loadKasir();
-        } catch (e) { toast(e.message, "err"); }
+  };
+  const renderList = () => {
+    const filtered = list.filter(p => !q || String(p.nama || "").toLowerCase().includes(q) || String(p.kategori || "").toLowerCase().includes(q));
+    const cnt = back.querySelector("#mm-count");
+    if (cnt) cnt.textContent = `Daftar Menu (${filtered.length})`;
+    const box = back.querySelector("#np-list");
+    if (!box) return;
+    box.innerHTML = filtered.length ? `<table><tbody>${filtered.map(function (p) {
+      return `<tr><td><div style="display:flex;align-items:center;gap:10px">
+          ${p.image_url ? `<img class="np-thumb" src="${esc(p.image_url)}" alt="">` : `<div class="np-thumb" style="display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--subtle)">no img</div>`}
+          <div><b>${esc(p.nama)}</b>${p.is_active ? "" : ' <span class="badge offline">off</span>'}<div class="muted small">${esc(p.kategori || "-")}${p.stok !== null ? " · stok " + p.stok : " · stok ∞"}${p.deskripsi ? " · " + esc(p.deskripsi) : ""}</div></div>
+        </div></td>
+        <td class="num" style="white-space:nowrap">${fmtMoney(p.harga)}</td>
+        <td style="text-align:right;white-space:nowrap">
+          <button type="button" class="small primary" data-edit="${p.id}">Edit</button>
+          <button type="button" class="small" data-img-up="${p.id}">Foto</button>
+          ${p.image_url ? `<button type="button" class="ghost small" data-img-del="${p.id}">Hapus Foto</button>` : ""}
+          ${p.is_active ? `<button type="button" class="danger small" data-off="${p.id}">Hapus</button>` : `<button type="button" class="ghost small" data-on="${p.id}">Aktifkan</button>`}
+        </td></tr>`;
+    }).join("")}</tbody></table>` : `<div class="empty">Tidak ada menu yang cocok.</div>`;
+    box.querySelectorAll("[data-edit]").forEach(b => {
+      b.onclick = () => { const p = list.find(x => x.id === +b.dataset.edit); if (p) openEdit(p); };
+    });
+    box.querySelectorAll("[data-img-up]").forEach(b => {
+      b.onclick = () => {
+        const inp = document.createElement("input");
+        inp.type = "file"; inp.accept = "image/*";
+        inp.onchange = async () => {
+          const f = inp.files && inp.files[0]; if (!f) return;
+          try {
+            const dataUrl = await compressMenuImage(f);
+            await api("/api/products/" + b.dataset.imgUp + "/image", { method: "POST", body: JSON.stringify({ data_url: dataUrl }) });
+            toast("Foto menu disimpan (" + Math.round(dataUrl.length * 0.75 / 1024) + " KB)", "ok");
+            await reload();
+          } catch (e) { toast(e.message, "err"); }
+        };
+        inp.click();
       };
-      inp.click();
-    };
-  });
-  box.querySelectorAll("[data-img-del]").forEach(function (b) {
-    b.onclick = async function () {
-      try { await api("/api/products/" + b.dataset.imgDel + "/image", { method: "POST", body: JSON.stringify({ data_url: "" }) }); toast("Foto menu dihapus", "ok"); loadKasir(); }
-      catch (e) { toast(e.message, "err"); }
-    };
-  });
-  box.querySelectorAll("[data-stok]").forEach(function (b) {
-    b.onclick = async function () {
-      const input = box.querySelector('.np-stok[data-id="' + b.dataset.stok + '"]');
-      const val = input.value;
-      try { await api("/api/products/" + b.dataset.stok, { method: "PATCH", body: JSON.stringify({ stok: val === "" ? null : +val }) }); toast("Stok disimpan", "ok"); loadKasir(); }
-      catch (e) { toast(e.message, "err"); }
-    };
-  });
-  box.querySelectorAll("[data-off]").forEach(function (b) {
-    b.onclick = async function () {
-      if (!(await uiConfirm("Hapus produk dari menu? Riwayat penjualan tetap aman.", { title: "Hapus Produk Menu", danger: true, okText: "Hapus" }))) return;
-      try { await api("/api/products/" + b.dataset.off, { method: "DELETE" }); toast("Produk dihapus dari menu", "ok"); loadKasir(); }
-      catch (e) { toast(e.message, "err"); }
-    };
-  });
-  box.querySelectorAll("[data-on]").forEach(function (b) {
-    b.onclick = async function () {
-      try { await api("/api/products/" + b.dataset.on, { method: "PATCH", body: JSON.stringify({ is_active: true }) }); loadKasir(); }
-      catch (e) { toast(e.message, "err"); }
-    };
-  });
+    });
+    box.querySelectorAll("[data-img-del]").forEach(b => {
+      b.onclick = async () => {
+        try { await api("/api/products/" + b.dataset.imgDel + "/image", { method: "POST", body: JSON.stringify({ data_url: "" }) }); toast("Foto menu dihapus", "ok"); await reload(); }
+        catch (e) { toast(e.message, "err"); }
+      };
+    });
+    box.querySelectorAll("[data-off]").forEach(b => {
+      b.onclick = async () => {
+        if (!(await uiConfirm("Hapus produk dari menu? Riwayat penjualan tetap aman.", { title: "Hapus Produk Menu", danger: true, okText: "Hapus" }))) return;
+        try { await api("/api/products/" + b.dataset.off, { method: "DELETE" }); toast("Produk dihapus dari menu", "ok"); await reload(); }
+        catch (e) { toast(e.message, "err"); }
+      };
+    });
+    box.querySelectorAll("[data-on]").forEach(b => {
+      b.onclick = async () => {
+        try { await api("/api/products/" + b.dataset.on, { method: "PATCH", body: JSON.stringify({ is_active: true }) }); await reload(); }
+        catch (e) { toast(e.message, "err"); }
+      };
+    });
+  };
+  back.querySelector("#mm-search").oninput = e => { q = String(e.target.value || "").trim().toLowerCase(); renderList(); };
+  back.querySelector("#np-go").onclick = async () => {
+    const nama = back.querySelector("#np-nama").value.trim();
+    if (!nama) return toast("Isi nama menu", "err");
+    const stokRaw = back.querySelector("#np-stok").value;
+    const imgFile = back.querySelector("#np-img") && back.querySelector("#np-img").files && back.querySelector("#np-img").files[0];
+    await uiWithLock(back.querySelector("#np-go"), async () => {
+      try {
+        let image_url = null;
+        if (imgFile) image_url = await compressMenuImage(imgFile);
+        await api("/api/products", { method: "POST", body: JSON.stringify({
+          nama, kategori: back.querySelector("#np-kat").value,
+          harga: Math.max(0, Math.floor(+back.querySelector("#np-harga").value || 0)),
+          stok: stokRaw === "" ? null : Math.max(0, Math.floor(+stokRaw)),
+          deskripsi: (back.querySelector("#np-desc") && back.querySelector("#np-desc").value.trim()) || null,
+          image_url,
+        }) });
+        back.querySelector("#np-nama").value = "";
+        back.querySelector("#np-desc").value = "";
+        back.querySelector("#np-stok").value = "";
+        if (back.querySelector("#np-img")) back.querySelector("#np-img").value = "";
+        toast("Menu ditambahkan: " + nama, "ok");
+        await reload();
+      } catch (e) { toast(e.message, "err"); }
+    }, "Menyimpan...");
+  };
+  renderList();
 }
 
 window.addEventListener("DOMContentLoaded", boot);
