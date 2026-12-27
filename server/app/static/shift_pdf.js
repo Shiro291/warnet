@@ -500,6 +500,7 @@
         <dt>F&amp;B (Tunai + QRIS)</dt><dd>${rp(fnbPaid)} <span class="small muted">(${r.fnb_count || 0} struk)</span></dd>
         <dt>Gratis / Bonus Promo</dt><dd>${freeCnt} sesi (${freeMin} mnt)${r.fnb_free_count ? ` · ${r.fnb_free_count} item` : ""} <span class="small muted">(Rp 0, di luar kas)</span></dd>
         <dt>Seharusnya di laci</dt><dd><b>${rp(r.kas_seharusnya || 0)}</b></dd>
+        ${r.auto_closed ? `<dt>Status Penutupan</dt><dd style="color:#fde68a"><b>Ditutup otomatis saat clock out</b><div class="small muted">Kas fisik belum dihitung manual - laporkan nominal laci ke Owner.</div></dd>` : ""}
         ${r.kas_fisik != null ? `<dt>Fisik / Selisih</dt><dd>${rp(r.kas_fisik)} / <span class="${Number(r.selisih || 0) < 0 ? "selisih-neg" : "selisih-pos"}">${rp(r.selisih || 0)}</span></dd>
         <dt>Setoran</dt><dd><b>${rp(r.setoran || 0)}</b></dd>` : ""}
       </dl>

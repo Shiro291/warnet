@@ -381,7 +381,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.2" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.3" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -873,19 +873,44 @@ Deno.serve(async (req: Request) => {
         const { data: upd, error: uErr } = await db.from("attendances").update({ clock_out: nowIso(), clock_out_lat: lat, clock_out_lng: lng, clock_out_distance_m: dist }).eq("id", openAtt.id).select().single();
         if (uErr) return err(500, "attendance_error", uErr.message);
         await recordAudit(uname, "attendance_clock_out", `Absen Pulang (${dist}m)`, `${fname} absen pulang (${dist}m dari rental)`, 0);
-        let { data: sh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-        if (!sh) {
-          const cutoff = new Date(Date.now() - 18 * 3600_000).toISOString();
-          sh = (await db.from("shifts").select("*").or(`opened_by.eq.${u.id},closed_by.eq.${uname}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle()).data;
-        }
         let shiftReport = null;
-        if (sh) {
-          const rep = await buildShiftReport(sh);
-          const freeLine = rep.sewa_free_count || rep.fnb_free_count ? `\nGratis/Bonus: ${rep.sewa_free_count} sesi (${rep.sewa_free_minutes} mnt), ${rep.fnb_free_count} item F&B` : "";
-          const waText = `*LAPORAN SHIFT (CLOCK OUT) - ${rep.cafe_name} (Shift #${sh.id})*\nKasir: ${fname} (@${uname})\nSewa Tunai: Rp${rep.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${rep.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${rep.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${rep.kas_seharusnya.toLocaleString("id-ID")}`;
-          shiftReport = { ...rep, closed_by: sh.closed_by || uname, closed_by_name: fname, wa_text: waText };
+        let shiftAutoClosed = false;
+        let shiftWarning: string | null = null;
+        const { data: openSh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        if (openSh) {
+          if (Number(openSh.opened_by) === Number(u.id)) {
+            const pre = await buildShiftReport(openSh);
+            const seh = Number(pre.kas_seharusnya || 0);
+            const autoNote = "Ditutup otomatis saat absen pulang (clock out). Kas fisik belum dihitung manual.";
+            const nextNote = openSh.catatan ? `${String(openSh.catatan)} | ${autoNote}` : autoNote;
+            const { data: cl } = await db.from("shifts").update({
+              status: "tutup", closed_at: nowIso(), kas_fisik: null, kas_seharusnya: seh,
+              selisih: null, kas_ditinggal: null, setoran: null, catatan: nextNote, closed_by: uname,
+            }).eq("id", openSh.id).eq("status", "buka").select().maybeSingle();
+            if (cl) {
+              shiftAutoClosed = true;
+              await recordAudit(uname, "shift_auto_close", `Shift #${openSh.id}`, `Otomatis ditutup saat clock out. Seharusnya di laci Rp${seh.toLocaleString("id-ID")} (kas fisik belum dihitung)`, 0);
+              const freeLine = pre.sewa_free_count || pre.fnb_free_count ? `\nGratis/Bonus: ${pre.sewa_free_count} sesi (${pre.sewa_free_minutes} mnt), ${pre.fnb_free_count} item F&B` : "";
+              const waText = `*TUTUP SHIFT OTOMATIS (CLOCK OUT) - ${pre.cafe_name} (Shift #${openSh.id})*\nKasir: ${fname} (@${uname})\nSewa Tunai: Rp${pre.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${pre.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${pre.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${seh.toLocaleString("id-ID")}\nCatatan: Kas fisik belum dihitung manual (ditutup otomatis saat absen pulang).`;
+              shiftReport = { ...pre, ...cl, closed_by: uname, closed_by_name: fname, auto_closed: true, wa_text: waText };
+            }
+          } else {
+            const { data: opener } = openSh.opened_by ? await db.from("users").select("username,full_name").eq("id", Number(openSh.opened_by)).maybeSingle() : { data: null };
+            const ownerName = opener?.username || opener?.full_name || "kasir lain";
+            shiftWarning = `Shift #${openSh.id} dibuka oleh ${ownerName}, jadi tidak ditutup otomatis.`;
+          }
         }
-        return json({ action: "clock_out", distance_m: dist, radius_m: gf.radius_m, attendance: upd, shift_report: shiftReport });
+        if (!shiftReport) {
+          const cutoff = new Date(Date.now() - 18 * 3600_000).toISOString();
+          const { data: lastClosed } = await db.from("shifts").select("*").eq("status", "tutup").or(`opened_by.eq.${u.id},closed_by.eq.${uname}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle();
+          if (lastClosed) {
+            const rep = await buildShiftReport(lastClosed);
+            const freeLine = rep.sewa_free_count || rep.fnb_free_count ? `\nGratis/Bonus: ${rep.sewa_free_count} sesi (${rep.sewa_free_minutes} mnt), ${rep.fnb_free_count} item F&B` : "";
+            const waText = `*LAPORAN SHIFT (CLOCK OUT) - ${rep.cafe_name} (Shift #${lastClosed.id})*\nKasir: ${fname} (@${uname})\nSewa Tunai: Rp${rep.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${rep.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${rep.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${rep.kas_seharusnya.toLocaleString("id-ID")}`;
+            shiftReport = { ...rep, closed_by: lastClosed.closed_by || uname, closed_by_name: fname, auto_closed: false, wa_text: waText };
+          }
+        }
+        return json({ action: "clock_out", distance_m: dist, radius_m: gf.radius_m, attendance: upd, shift_auto_closed: shiftAutoClosed, shift_warning: shiftWarning, shift_report: shiftReport });
       }
       const { data: empMatch } = await db.from("employees").select("id").ilike("nama", `%${uname}%`).eq("is_active", true).limit(1).maybeSingle();
       const { data: ins, error: iErr } = await db.from("attendances").insert({ employee_id: empMatch ? empMatch.id : null, user_id: u.id, username: uname, full_name: fname, clock_in: nowIso(), clock_in_lat: lat, clock_in_lng: lng, clock_in_distance_m: dist }).select().single();

@@ -92,13 +92,25 @@ function parseRupiah(text: string): number | null {
   return null;
 }
 const isGenericKasir = (u?: unknown) => /^kasir[\s_-]?[12]$/i.test(String(u || "").trim());
-async function buildShiftReportForClockOut(userId: number, username: string) {
-  let { data: sh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+async function buildShiftReportForClockOut(userId: number, username: string, fullName?: string) {
+  const fname = fullName || username;
+  let autoClosed = false;
+  let warning: string | null = null;
+  let sh: Record<string, unknown> | null = null;
+  const { data: openSh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+  if (openSh) {
+    if (Number(openSh.opened_by) === Number(userId)) {
+      sh = openSh;
+    } else {
+      const { data: opener } = openSh.opened_by ? await db.from("users").select("username,full_name").eq("id", Number(openSh.opened_by)).maybeSingle() : { data: null };
+      warning = `Shift #${openSh.id} dibuka oleh ${opener?.username || opener?.full_name || "kasir lain"}, jadi tidak ditutup otomatis.`;
+    }
+  }
   if (!sh) {
     const cutoff = new Date(Date.now() - 18 * 3600_000).toISOString();
-    sh = (await db.from("shifts").select("*").or(`opened_by.eq.${userId},closed_by.eq.${username}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle()).data;
+    sh = (await db.from("shifts").select("*").eq("status", "tutup").or(`opened_by.eq.${userId},closed_by.eq.${username}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle()).data;
   }
-  if (!sh) return null;
+  if (!sh) return { shift_auto_closed: false, shift_warning: warning, shift_report: null };
   const [txsR, salesR, expsR, brR] = await Promise.all([
     db.from("transactions").select("id,pc_name,kind,tier,duration_minutes,amount_paid,discount_amount,pay_method,cashier,note,is_void,sold_at").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
     db.from("pos_sales").select("id,pay_method,seat,note,total,cashier,sold_at,pos_sale_items(nama,qty,harga,subtotal)").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
@@ -120,22 +132,42 @@ async function buildShiftReportForClockOut(userId: number, username: string) {
   const pr = activeExps.filter((e) => e.sumber !== "laci").reduce((a, e) => a + (e.jumlah || 0), 0);
   const freeMin = freeTx.reduce((a, t) => a + (t.duration_minutes || 0), 0);
   const seh = Number(sh.kas_awal || 0) + st + ft - pl;
+  if (sh.status === "buka" && Number(sh.opened_by) === Number(userId)) {
+    const autoNote = "Ditutup otomatis saat absen pulang (clock out). Kas fisik belum dihitung manual.";
+    const nextNote = sh.catatan ? `${String(sh.catatan)} | ${autoNote}` : autoNote;
+    const { data: cl } = await db.from("shifts").update({
+      status: "tutup", closed_at: nowIso(), kas_fisik: null, kas_seharusnya: seh,
+      selisih: null, kas_ditinggal: null, setoran: null, catatan: nextNote, closed_by: username,
+    }).eq("id", Number(sh.id)).eq("status", "buka").select().maybeSingle();
+    if (cl) {
+      sh = cl;
+      autoClosed = true;
+      await recordAudit(username, "shift_auto_close", `Shift #${sh.id}`, `Otomatis ditutup saat clock out. Seharusnya di laci Rp${seh.toLocaleString("id-ID")} (kas fisik belum dihitung)`, 0);
+    }
+  }
   const cafeName = brR.data?.cafe_name || "Premium Gaming";
-  const waText = `*LAPORAN SHIFT (CLOCK OUT) - ${cafeName} (Shift #${sh.id})*\nKasir: ${username}\nSewa Tunai: Rp${st.toLocaleString("id-ID")} | QRIS: Rp${sq.toLocaleString("id-ID")}\nF&B Tunai: Rp${ft.toLocaleString("id-ID")} | QRIS: Rp${fq.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${pl.toLocaleString("id-ID")}${freeTx.length || freeSales.length ? `\nGratis/Bonus: ${freeTx.length} sesi (${freeMin} mnt), ${freeSales.length} item F&B` : ""}\nSeharusnya di laci: Rp${seh.toLocaleString("id-ID")}${sh.kas_fisik != null ? `\nFisik: Rp${Number(sh.kas_fisik).toLocaleString("id-ID")} | Selisih: Rp${Number(sh.selisih || 0).toLocaleString("id-ID")}` : ""}`;
+  const head = autoClosed ? `*TUTUP SHIFT OTOMATIS (CLOCK OUT) - ${cafeName} (Shift #${sh.id})*` : `*LAPORAN SHIFT (CLOCK OUT) - ${cafeName} (Shift #${sh.id})*`;
+  const waText = `${head}\nKasir: ${fname} (@${username})\nSewa Tunai: Rp${st.toLocaleString("id-ID")} | QRIS: Rp${sq.toLocaleString("id-ID")}\nF&B Tunai: Rp${ft.toLocaleString("id-ID")} | QRIS: Rp${fq.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${pl.toLocaleString("id-ID")}${freeTx.length || freeSales.length ? `\nGratis/Bonus: ${freeTx.length} sesi (${freeMin} mnt), ${freeSales.length} item F&B` : ""}\nSeharusnya di laci: Rp${seh.toLocaleString("id-ID")}${sh.kas_fisik != null ? `\nFisik: Rp${Number(sh.kas_fisik).toLocaleString("id-ID")} | Selisih: Rp${Number(sh.selisih || 0).toLocaleString("id-ID")}` : (autoClosed ? "\nCatatan: Kas fisik belum dihitung manual (ditutup otomatis saat absen pulang)." : "")}`;
   return {
-    ...sh,
-    cafe_name: cafeName,
-    cafe_phone: brR.data?.cafe_phone || "",
-    closed_by: sh.closed_by || username,
-    sewa_tunai: st, sewa_qris: sq, sewa_count: paidTx.length, sewa_minutes: paidTx.reduce((a, t) => a + (t.duration_minutes || 0), 0),
-    sewa_free_count: freeTx.length, sewa_free_minutes: freeMin,
-    fnb_tunai: ft, fnb_qris: fq, fnb_count: paidSales.length, fnb_free_count: freeSales.length,
-    pengeluaran_laci: pl, pengeluaran_rekening: pr,
-    kas_seharusnya: seh,
-    transactions: validTx,
-    pos_sales: allSales.map((s) => ({ ...s, items: s.pos_sale_items || [] })),
-    expenses: activeExps,
-    wa_text: waText,
+    shift_auto_closed: autoClosed,
+    shift_warning: warning,
+    shift_report: {
+      ...sh,
+      cafe_name: cafeName,
+      cafe_phone: brR.data?.cafe_phone || "",
+      closed_by: sh.closed_by || username,
+      closed_by_name: fname,
+      auto_closed: autoClosed,
+      sewa_tunai: st, sewa_qris: sq, sewa_count: paidTx.length, sewa_minutes: paidTx.reduce((a, t) => a + (t.duration_minutes || 0), 0),
+      sewa_free_count: freeTx.length, sewa_free_minutes: freeMin,
+      fnb_tunai: ft, fnb_qris: fq, fnb_count: paidSales.length, fnb_free_count: freeSales.length,
+      pengeluaran_laci: pl, pengeluaran_rekening: pr,
+      kas_seharusnya: seh,
+      transactions: validTx,
+      pos_sales: allSales.map((s) => ({ ...s, items: s.pos_sale_items || [] })),
+      expenses: activeExps,
+      wa_text: waText,
+    },
   };
 }
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -225,7 +257,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.2" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.3" });
 
     // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
     if (path === "/api/unit-logs" && method === "GET") {
@@ -405,8 +437,8 @@ Deno.serve(async (req: Request) => {
           .single();
         if (uErr) return err(500, "attendance_error", uErr.message);
         await recordAudit(uname, "attendance_clock_out", `Absen Pulang (${dist}m)`, `${fname} absen pulang (${dist}m dari rental)`, 0);
-        const shiftReport = await buildShiftReportForClockOut(Number(u.id), uname);
-        return json({ action: "clock_out", distance_m: dist, radius_m: gf.radius_m, attendance: upd, shift_report: shiftReport });
+        const sr = await buildShiftReportForClockOut(Number(u.id), uname, fname);
+        return json({ action: "clock_out", distance_m: dist, radius_m: gf.radius_m, attendance: upd, ...sr });
       }
       const { data: empMatch } = await db
         .from("employees")

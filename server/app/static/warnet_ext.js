@@ -1002,10 +1002,17 @@ async function loadOpsTab() {
       try {
         const g = await readGps();
         const res = await api("/api/attendance/check", { method: "POST", body: JSON.stringify({ lat: g.lat, lng: g.lng }) });
-        const lbl = res.action === "clock_in" ? "Absen Masuk berhasil" : "Absen Pulang berhasil";
-        toast(`${lbl} (${res.distance_m} m dari rental)`, "ok", 5000);
+        const lbl = res.action === "clock_in"
+          ? "Absen Masuk berhasil"
+          : (res.shift_auto_closed && res.shift_report ? `Absen Pulang berhasil & Shift #${res.shift_report.id} ditutup otomatis` : "Absen Pulang berhasil");
+        toast(`${lbl} (${res.distance_m} m dari rental)`, "ok", 5500);
+        if (res.shift_warning) toast(res.shift_warning, "err", 6500);
+        if (res.shift_auto_closed) {
+          if (typeof loadShift === "function") loadShift();
+          if (typeof refreshToday === "function") refreshToday();
+        }
         if (res.action === "clock_out" && res.shift_report && window.showShiftWaReminderCard) {
-          window.showShiftWaReminderCard(res.shift_report, "Clock Out (Absen Pulang)");
+          window.showShiftWaReminderCard(res.shift_report, res.shift_auto_closed ? "Clock Out & Tutup Shift Otomatis" : "Clock Out (Absen Pulang)");
         }
         loadOpsTab();
       } catch (e) {
