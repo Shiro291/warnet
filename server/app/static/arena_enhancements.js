@@ -225,7 +225,54 @@
     });
   }
 
-  // ---- Unit Card Quick Actions & Tab Badges ----
+  // ---- Unit Card Quick Actions & Tab Badges (synchronous, zero layout shift!) ----
+  const PROMO_2J_END_MS = new Date("2027-01-05T16:59:59Z").getTime();
+  function promo2jLabelFor(p) {
+    const active = Date.now() <= PROMO_2J_END_MS;
+    const cm = String((p && (p.console_model || p.name)) || "").toLowerCase();
+    const eligible = active && (cm.includes("ps4") || cm.includes("ps5"));
+    return { eligible, text: eligible ? "+2J (+30m!)" : "+2 Jam", bonusMin: eligible ? 30 : 0 };
+  }
+  function estPriceFor(p, mins) {
+    const tiers = (window.S && window.S.tiers) || [];
+    const t = tiers.find((x) => p.default_tier_id && x.id === p.default_tier_id)
+      || tiers.find((x) => p.active_tier && String(x.tier_name).toUpperCase() === String(p.active_tier).toUpperCase())
+      || tiers.find((x) => p.console_model && String(x.tier_name).toUpperCase().includes(String(p.console_model).toUpperCase()));
+    const pph = t ? Number(t.price_per_hour || 0) : 0;
+    return { price: pph ? Math.round(((pph * mins) / 60) / 100) * 100 : 0, tierName: t ? t.tier_name : String(p.console_model || "PS").toUpperCase() };
+  }
+  function openQuickPayModal(p, mins, isExtend) {
+    const est = estPriceFor(p, mins);
+    const pr = mins >= 120 ? promo2jLabelFor(p) : { eligible: false, bonusMin: 0 };
+    openModal(`${isExtend ? "Tambah Waktu" : "Mulai Sesi"} · ${p.name}`, `
+      <div class="ae-kpi" style="margin-bottom:12px">
+        <small>${escHtml(est.tierName)} · ${mins / 60} Jam${pr.bonusMin ? ` + ${pr.bonusMin}m GRATIS` : ""}</small>
+        <b>${est.price ? rp(est.price) : "Sesuai tarif aktif"}</b>
+      </div>
+      <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Pilih metode pembayaran:</div>
+      <div class="ae-grid2">
+        <button type="button" class="ae-qbtn green" id="ae-qp-tunai" style="min-height:48px;font-size:14px">Tunai (Laci)</button>
+        <button type="button" class="ae-qbtn primary" id="ae-qp-qris" style="min-height:48px;font-size:14px">QRIS</button>
+      </div>`, { narrow: true });
+    const go = async (pay) => {
+      el("ae-qp-tunai").disabled = true;
+      el("ae-qp-qris").disabled = true;
+      try {
+        const res = isExtend
+          ? await billing(`/api/sessions/${p.id}/extend`, { method: "POST", body: { minutes: mins, pay_method: pay, apply_promo: true } })
+          : await billing(`/api/pcs/${p.id}/sessions`, { method: "POST", body: { minutes: mins, tier_id: p.default_tier_id || null, pay_method: pay, apply_promo: true } });
+        toastMsg(`${p.name} ${isExtend ? "+" + mins + "m" : "dimulai"} (${pay.toUpperCase()})${res.bonus_minutes ? ` (+${res.bonus_minutes}m GRATIS!)` : ""}`, "ok");
+        closeModal();
+        if (typeof window.api === "function") { const d = await window.api("/api/pcs"); window.ingestPcs(d); window.updateGrid(true); }
+      } catch (e) {
+        toastMsg(e.message || "Gagal memproses aksi cepat", "err");
+        el("ae-qp-tunai").disabled = false;
+        el("ae-qp-qris").disabled = false;
+      }
+    };
+    el("ae-qp-tunai").addEventListener("click", () => go("tunai"));
+    el("ae-qp-qris").addEventListener("click", () => go("qris"));
+  }
   function enhanceUnitCards() {
     if (!isStaff()) return;
     document.querySelectorAll("#grid .card[data-pc]").forEach((card) => {
@@ -236,69 +283,39 @@
         let tb = nameWrap.querySelector(".ae-tab-badge");
         if (tab && tab.total > 0) {
           if (!tb) { tb = document.createElement("span"); tb.className = "ae-tab-badge"; nameWrap.appendChild(tb); }
-          tb.textContent = `Tab ${rp(tab.total)}`;
+          const want = `Tab ${rp(tab.total)}`;
+          if (tb.textContent !== want) tb.textContent = want;
         } else if (tb) tb.remove();
       }
       if (card.querySelector(".ae-bar")) return;
       const p = window.S && window.S.pcs ? window.S.pcs.get(pcId) : null;
       if (!p) return;
       const st = p.status || (p.online ? "available" : "offline");
+      if (st !== "available" && st !== "in_use") return;
       const bar = document.createElement("div");
       bar.className = "ae-bar";
       bar.addEventListener("click", (e) => e.stopPropagation());
       bar.addEventListener("keydown", (e) => e.stopPropagation());
       if (st === "available") {
+        const p2 = promo2jLabelFor(p);
         bar.innerHTML = `
           <button type="button" class="ae-qbtn primary" data-act="start60">+1 Jam</button>
-          <button type="button" class="ae-qbtn green" data-act="start120">+2J (+30m!)</button>
+          <button type="button" class="ae-qbtn ${p2.eligible ? "green" : ""}" data-act="start120">${p2.text}</button>
           <button type="button" class="ae-qbtn amber" data-act="tab">Tab F&amp;B</button>`;
-      } else if (st === "in_use") {
+      } else {
         bar.innerHTML = `
           <button type="button" class="ae-qbtn primary" data-act="ext60">+1 Jam</button>
           <button type="button" class="ae-qbtn amber" data-act="tab">Tab F&amp;B</button>
           <button type="button" class="ae-qbtn" data-act="print">Cetak</button>`;
-      } else {
-        return;
       }
       bar.querySelectorAll("button[data-act]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
+        btn.addEventListener("click", () => {
           const act = btn.dataset.act;
-          btn.disabled = true;
-          try {
-            if (act === "start60" || act === "start120") {
-              const mins = act === "start120" ? 120 : 60;
-              const ok = window.UIModal && window.UIModal.confirm
-                ? await window.UIModal.confirm(`Mulai ${p.name} selama ${mins / 60} jam (TUNAI)?`)
-                : true;
-              if (!ok) return;
-              const res = await billing(`/api/pcs/${pcId}/sessions`, {
-                method: "POST",
-                body: { minutes: mins, tier_id: p.default_tier_id || null, pay_method: "tunai", apply_promo: true },
-              });
-              toastMsg(`${p.name} dimulai${res.bonus_minutes ? ` (+${res.bonus_minutes}m GRATIS!)` : ""}`, "ok");
-              if (typeof window.refreshPcs === "function") window.refreshPcs();
-              else if (typeof window.api === "function") { const d = await window.api("/api/pcs"); window.ingestPcs(d); window.updateGrid(); }
-            } else if (act === "ext60") {
-              const ok = window.UIModal && window.UIModal.confirm
-                ? await window.UIModal.confirm(`Tambah 1 jam ke ${p.name} (TUNAI)?`)
-                : true;
-              if (!ok) return;
-              const res = await billing(`/api/sessions/${pcId}/extend`, {
-                method: "POST",
-                body: { minutes: 60, pay_method: "tunai", apply_promo: true },
-              });
-              toastMsg(`${p.name} +60m${res.bonus_minutes ? ` (+${res.bonus_minutes}m GRATIS)` : ""}`, "ok");
-              if (typeof window.api === "function") { const d = await window.api("/api/pcs"); window.ingestPcs(d); window.updateGrid(); }
-            } else if (act === "tab") {
-              await openUnitTabModal(pcId);
-            } else if (act === "print") {
-              await printUnifiedReceipt(pcId);
-            }
-          } catch (e) {
-            toastMsg(e.message || "Gagal memproses aksi cepat", "err");
-          } finally {
-            btn.disabled = false;
-          }
+          if (act === "start60") openQuickPayModal(p, 60, false);
+          else if (act === "start120") openQuickPayModal(p, 120, false);
+          else if (act === "ext60") openQuickPayModal(p, 60, true);
+          else if (act === "tab") openUnitTabModal(pcId);
+          else if (act === "print") printUnifiedReceipt(pcId);
         });
       });
       card.appendChild(bar);
@@ -900,20 +917,39 @@
     }
   }
 
-  const mo = new MutationObserver(() => {
+  // Ignore text-only timer ticks so MutationObserver doesn't fire every second!
+  const mo = new MutationObserver((mutations) => {
+    let needs = false;
+    for (const m of mutations) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.id === "grid-bar" || n.id === "xlist" || n.id === "st-next" || n.classList.contains("backdrop") || n.classList.contains("shell") || (n.querySelector && n.querySelector("#grid-bar, #xlist, #st-next"))) {
+          needs = true; break;
+        }
+      }
+      if (needs) break;
+    }
+    if (!needs) return;
     clearTimeout(state.enhTimer);
-    state.enhTimer = setTimeout(tick, 180);
+    state.enhTimer = setTimeout(tick, 60);
   });
   mo.observe(document.body, { childList: true, subtree: true });
 
   wireRealtime();
-  setTimeout(() => { tick(); refreshArenaState(); }, 800);
-  // Gentle 60s fallback heartbeat (Realtime handles instant updates!)
+  setTimeout(() => { tick(); refreshArenaState(); }, 600);
+  // Gentle 60s fallback (Realtime broadcasts handle instant updates without polling flicker!)
   setInterval(() => {
     if (document.hidden || !authToken()) return;
     refreshArenaState();
-    if (isStaff() && typeof window.loadShift === "function") window.loadShift();
+    if (!(window.ArenaRealtime && window.ArenaRealtime.isConnected()) && isStaff() && typeof window.loadShift === "function") {
+      window.loadShift();
+    }
   }, 60000);
 
-  window.ArenaEnh = { openCommandPalette, openKdsModal, openUnitTabModal, openOwnerPulseModal, openBulkHppModal, openHappyHourModal, openTvHealthModal, openBookingsModal, openExportModal, refreshArenaState };
+  window.ArenaEnh = {
+    decorateGrid: enhanceUnitCards,
+    openCommandPalette, openKdsModal, openUnitTabModal, openOwnerPulseModal,
+    openBulkHppModal, openHappyHourModal, openTvHealthModal, openBookingsModal,
+    openExportModal, refreshArenaState,
+  };
 })();

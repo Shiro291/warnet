@@ -374,17 +374,22 @@ main.panel-plain{background:transparent;border:none;padding:0;min-height:360px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .card{
   background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);
-  padding:16px;cursor:pointer;display:flex;flex-direction:column;gap:12px;
-  transition:border-color .14s ease,background .14s ease,transform .14s ease;
+  padding:16px;cursor:pointer;display:flex;flex-direction:column;gap:10px;min-height:208px;
+  transition:border-color .16s ease,background .16s ease,transform .16s ease,box-shadow .16s ease;
 }
-.card:hover{border-color:var(--line-strong);background:var(--surface2);transform:translateY(-1px)}
-.card.in_use{border-color:rgba(236,72,153,.4);background:linear-gradient(180deg,rgba(236,72,153,.07) 0%,var(--surface) 48%)}
-.card.in_use:hover{border-color:rgba(236,72,153,.65)}
-.card.in_use.warn{border-color:rgba(245,158,11,.55)}
-.card.in_use.expired{border-color:var(--red);background:linear-gradient(180deg,rgba(239,68,68,.13) 0%,var(--surface) 52%)}
-.card.available{border-color:rgba(34,197,94,.28)}
-.card.available:hover{border-color:rgba(34,197,94,.55)}
+.card:hover{border-color:var(--line-strong);background:var(--surface2);transform:translateY(-1px);box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.card:focus-visible{outline:2px solid var(--neon-blue);outline-offset:2px}
+.card.in_use{border-color:rgba(236,72,153,.42);background:linear-gradient(180deg,rgba(236,72,153,.08) 0%,var(--surface) 52%)}
+.card.in_use:hover{border-color:rgba(236,72,153,.7)}
+.card.in_use.warn{border-color:rgba(245,158,11,.62);background:linear-gradient(180deg,rgba(245,158,11,.09) 0%,var(--surface) 52%)}
+.card.in_use.expired{border-color:var(--red);background:linear-gradient(180deg,rgba(239,68,68,.15) 0%,var(--surface) 55%);animation:uc-pulse 1.8s ease-in-out infinite}
+@keyframes uc-pulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.0)}50%{box-shadow:0 0 0 4px rgba(239,68,68,.18)}}
+@media(prefers-reduced-motion:reduce){.card,.card.in_use.expired{animation:none;transition:none}}
+.card.available{border-color:rgba(34,197,94,.3);background:linear-gradient(180deg,rgba(34,197,94,.04) 0%,var(--surface) 45%)}
+.card.available:hover{border-color:rgba(34,197,94,.6)}
 .card.offline{opacity:.64}
+.uc-key{font:700 10px/1 var(--font-mono);color:var(--subtle);background:var(--surface2);border:1px solid var(--line);border-radius:5px;padding:3px 5px;flex-shrink:0}
+.uc-end{font:600 11px/1 var(--font-mono);color:#bae6fd;background:var(--accent-soft);border:1px solid rgba(14,165,233,.28);border-radius:5px;padding:2px 6px;margin-left:auto;white-space:nowrap}
 
 .uc-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .uc-name-wrap{display:flex;align-items:center;gap:8px;min-width:0}
@@ -1520,30 +1525,54 @@ function setConn(cls, txt) {
   if (d) d.className = "dot " + cls;
   if (t) t.textContent = txt;
 }
+let LAST_GRID_SIG = "";
+let LAST_OV_SIG = "";
+let LAST_SHIFT_SIG = "";
+let LAST_POLL_TICK = 0;
+function isRealtimeLive() {
+  return Boolean(window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected());
+}
 setInterval(function () {
-  if (!S.wsOk && S.token && $("#grid")) api("/api/pcs").then(ingestPcs).then(updateGrid).catch(function () {});
+  if (document.hidden || S.wsOk || !S.token || !$("#grid")) return;
+  const now = Date.now();
+  const minGap = isRealtimeLive() ? 58000 : 14000;
+  if (now - LAST_POLL_TICK < minGap) return;
+  LAST_POLL_TICK = now;
+  api("/api/pcs").then(ingestPcs).then(function () { if (S.tab === "grid") updateGrid(); }).catch(function () {});
 }, 10000);
 
-/* countdown tick */
+/* countdown tick — updates text/bar/state in place (zero innerHTML flicker!) */
 setInterval(function () {
+  if (document.hidden || S.tab !== "grid") return;
+  let crossedState = false;
   document.querySelectorAll("[data-rem]").forEach(function (el) {
     const p = S.pcs.get(+el.dataset.pc); if (!p || !p.session) return;
     const left = p.session.remaining_seconds - (Date.now() - p.receivedAt) / 1000;
     el.textContent = fmtClock(left);
-    el.className = "timer " + (left <= 60 ? "low" : left <= 300 ? "warn" : "");
+    const nextCls = "timer " + (left <= 60 ? "low" : left <= 300 ? "warn" : "");
+    if (el.className !== nextCls) el.className = nextCls;
     const bar = document.querySelector('[data-rem-bar="' + p.id + '"]');
     if (bar && p.session.total_minutes > 0) {
       const pct = Math.max(0, Math.min(100, (left / (p.session.total_minutes * 60)) * 100));
       bar.style.width = pct.toFixed(1) + "%";
-      bar.className = "uc-prog-fill" + (left <= 60 ? " low" : left <= 300 ? " warn" : "");
+      const nextBar = "uc-prog-fill" + (left <= 60 ? " low" : left <= 300 ? " warn" : "");
+      if (bar.className !== nextBar) bar.className = nextBar;
     }
-    // one soft beep per unit when the last minute starts (consoles especially)
+    const card = el.closest(".card");
+    if (card) {
+      const wantExp = left <= 0;
+      const wantWarn = left > 0 && left <= 300;
+      if (wantExp !== card.classList.contains("expired") || wantWarn !== (card.classList.contains("warn") && card.classList.contains("in_use"))) {
+        crossedState = true;
+      }
+    }
     if (left <= 60 && left > 0 && !S.beeped.has(p.id)) {
       S.beeped.set(p.id, true);
       if (p.device_type && p.device_type !== "pc") beep([[660, 0.12], [660, 0.12]]);
     }
     if (left > 90) S.beeped.delete(p.id);
   });
+  if (crossedState) updateGrid(true);
 }, 1000);
 
 /* ---------- grid (at-a-glance control desk) ---------- */
@@ -1580,7 +1609,22 @@ function renderGridAlerts(expiredPcs) {
   const go = $("#ga-open-orders"); if (go) go.onclick = () => switchTab("ops", { navKey: "orders", opsSub: "orders" });
   const ge = $("#ga-end-first"); if (ge && expiredPcs[0]) ge.onclick = () => openPc(expiredPcs[0].id);
 }
-function updateGrid() {
+function unitStateKey(p) {
+  const st = p.status || (p.online ? "available" : "offline");
+  const rem = p.session ? (p.session.remaining_seconds - (Date.now() - p.receivedAt) / 1000) : 0;
+  const band = p.session ? (rem <= 0 ? "exp" : rem <= 300 ? "warn" : "run") : "none";
+  return [
+    p.id, p.name, st, band, p.console_model || "", p.device_type || "", p.catatan || "", p.ip_address || "", p.default_tier_id || "",
+    p.session ? [p.session.id || "", p.session.tier || "", p.session.total_minutes || 0, p.session.total_paid || 0, p.session.member_name || "", p.session.cashier || "", p.session.is_paused ? 1 : 0, Math.floor(p.session.remaining_seconds / 60)].join(":") : ""
+  ].join("|");
+}
+function fmtEndTime(remSec) {
+  if (!Number.isFinite(remSec) || remSec <= 0) return "";
+  try {
+    return new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jakarta" }).format(new Date(Date.now() + remSec * 1000));
+  } catch (e) { return ""; }
+}
+function updateGrid(force) {
   const grid = $("#grid"); if (!grid) return;
   const pcs = Array.from(S.pcs.values()).sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); });
   const cntAvail = pcs.filter(p => (p.status || (p.online ? "available" : "offline")) === "available").length;
@@ -1600,60 +1644,67 @@ function updateGrid() {
     const pctUse = Math.round((cntUse / tot) * 100);
     const pctAvail = Math.round((cntAvail / tot) * 100);
     const pctOff = Math.max(0, 100 - pctUse - pctAvail);
-    ovBox.innerHTML = `
-    <div class="desk-overview">
-      <div class="ov-lead">
-        <div>
-          <div class="ov-lead-k"><span>Omzet Hari Ini</span><span class="badge ${S.shift ? "available" : "warn"}">${S.shift ? esc(shiftShortLabel(S.shift)) : "Shift Tutup"}</span></div>
-          <div class="ov-lead-v" id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</div>
-          <div class="ov-lead-sub" id="today-tx">${S.today ? (S.today.transaction_count || 0) : 0} transaksi hari ini</div>
+    const ovSig = [S.shift ? `${S.shift.id}:${S.shift.status}:${shiftShortLabel(S.shift)}:${canCloseShift(S.shift)}` : "none", GRID_FILTER, cntAvail, cntUse, cntWarn, cntOff, pcs.length].join("|");
+    if (force || ovSig !== LAST_OV_SIG || !ovBox.firstElementChild) {
+      LAST_OV_SIG = ovSig;
+      ovBox.innerHTML = `
+      <div class="desk-overview">
+        <div class="ov-lead">
+          <div>
+            <div class="ov-lead-k"><span>Omzet Hari Ini</span><span class="badge ${S.shift ? "available" : "warn"}">${S.shift ? esc(shiftShortLabel(S.shift)) : "Shift Tutup"}</span></div>
+            <div class="ov-lead-v" id="today-income">${fmtMoney(S.today ? S.today.total_amount : 0)}</div>
+            <div class="ov-lead-sub" id="today-tx">${S.today ? (S.today.transaction_count || 0) : 0} transaksi hari ini</div>
+          </div>
+          <div class="ov-lead-acts">
+            ${!S.shift
+              ? `<button type="button" class="primary small" id="ov-shift-btn">Buka Shift</button>`
+              : canCloseShift(S.shift)
+              ? `<button type="button" class="danger small" id="ov-shift-btn">${isShiftOwner(S.shift) ? "Tutup Shift" : "Tutup Shift (Owner)"}</button>`
+              : `<span class="badge warn" title="Tidak bisa memulai shift baru, menunggu ${esc(shiftOwnerLabel(S.shift))} mengakhiri shiftnya">Menunggu ${esc(shiftOwnerLabel(S.shift))}</span>`}
+            <button type="button" class="small" id="ov-kasir-btn">Jual F&amp;B</button>
+            <button type="button" class="small" id="ov-orders-btn">Order Masuk</button>
+          </div>
         </div>
-        <div class="ov-lead-acts">
-          ${!S.shift
-            ? `<button type="button" class="primary small" id="ov-shift-btn">Buka Shift</button>`
-            : canCloseShift(S.shift)
-            ? `<button type="button" class="danger small" id="ov-shift-btn">${isShiftOwner(S.shift) ? "Tutup Shift" : "Tutup Shift (Owner)"}</button>`
-            : `<span class="badge warn" title="Tidak bisa memulai shift baru, menunggu ${esc(shiftOwnerLabel(S.shift))} mengakhiri shiftnya">Menunggu ${esc(shiftOwnerLabel(S.shift))}</span>`}
-          <button type="button" class="small" id="ov-kasir-btn">Jual F&amp;B</button>
-          <button type="button" class="small" id="ov-orders-btn">Order Masuk</button>
+        <div class="ov-fleet">
+          <div class="ov-lead-k"><span>Okupansi Unit</span><span style="font-family:var(--font-mono);color:var(--text)">${cntUse} / ${pcs.length} dipakai (${pctUse}%)</span></div>
+          <div class="occ-bar" role="img" aria-label="${cntUse} dipakai, ${cntAvail} siap, ${cntOff} offline">
+            <div class="occ-seg-use" style="width:${pctUse}%"></div>
+            <div class="occ-seg-avail" style="width:${pctAvail}%"></div>
+            <div class="occ-seg-off" style="width:${pctOff}%"></div>
+          </div>
+          <div class="ov-counts">
+            <button type="button" class="ov-chip ${GRID_FILTER === "available" ? "active" : ""}" data-gf="available">
+              <span class="ok-n">${cntAvail}</span>
+              <span class="ok-l"><span class="dot ok"></span>Siap Pakai</span>
+            </button>
+            <button type="button" class="ov-chip ${GRID_FILTER === "in_use" ? "active" : ""}" data-gf="in_use">
+              <span class="ok-n">${cntUse}</span>
+              <span class="ok-l"><span class="dot pink"></span>Sedang Main</span>
+            </button>
+            <button type="button" class="ov-chip ${GRID_FILTER === "warn" ? "active" : ""}" data-gf="warn">
+              <span class="ok-n">${cntWarn}</span>
+              <span class="ok-l"><span class="dot warn"></span>Sisa &lt;5 mnt</span>
+            </button>
+            <button type="button" class="ov-chip ${GRID_FILTER === "offline" ? "active" : ""}" data-gf="offline">
+              <span class="ok-n">${cntOff}</span>
+              <span class="ok-l"><span class="dot"></span>Offline</span>
+            </button>
+          </div>
         </div>
-      </div>
-      <div class="ov-fleet">
-        <div class="ov-lead-k"><span>Okupansi Unit</span><span style="font-family:var(--font-mono);color:var(--text)">${cntUse} / ${pcs.length} dipakai (${pctUse}%)</span></div>
-        <div class="occ-bar" role="img" aria-label="${cntUse} dipakai, ${cntAvail} siap, ${cntOff} offline">
-          <div class="occ-seg-use" style="width:${pctUse}%"></div>
-          <div class="occ-seg-avail" style="width:${pctAvail}%"></div>
-          <div class="occ-seg-off" style="width:${pctOff}%"></div>
-        </div>
-        <div class="ov-counts">
-          <button type="button" class="ov-chip ${GRID_FILTER === "available" ? "active" : ""}" data-gf="available">
-            <span class="ok-n">${cntAvail}</span>
-            <span class="ok-l"><span class="dot ok"></span>Siap Pakai</span>
-          </button>
-          <button type="button" class="ov-chip ${GRID_FILTER === "in_use" ? "active" : ""}" data-gf="in_use">
-            <span class="ok-n">${cntUse}</span>
-            <span class="ok-l"><span class="dot pink"></span>Sedang Main</span>
-          </button>
-          <button type="button" class="ov-chip ${GRID_FILTER === "warn" ? "active" : ""}" data-gf="warn">
-            <span class="ok-n">${cntWarn}</span>
-            <span class="ok-l"><span class="dot warn"></span>Sisa &lt;5 mnt</span>
-          </button>
-          <button type="button" class="ov-chip ${GRID_FILTER === "offline" ? "active" : ""}" data-gf="offline">
-            <span class="ok-n">${cntOff}</span>
-            <span class="ok-l"><span class="dot"></span>Offline</span>
-          </button>
-        </div>
-      </div>
-    </div>`;
-    const osb = $("#ov-shift-btn"); if (osb) osb.onclick = () => (S.shift ? tutupKasModal() : bukaShiftModal());
-    const okb = $("#ov-kasir-btn"); if (okb) okb.onclick = () => switchTab("kasir");
-    const oob = $("#ov-orders-btn"); if (oob) oob.onclick = () => switchTab("ops", { navKey: "orders", opsSub: "orders" });
-    ovBox.querySelectorAll("[data-gf]").forEach(btn => {
-      btn.onclick = () => {
-        GRID_FILTER = GRID_FILTER === btn.dataset.gf ? "all" : btn.dataset.gf;
-        updateGrid();
-      };
-    });
+      </div>`;
+      const osb = $("#ov-shift-btn"); if (osb) osb.onclick = () => (S.shift ? tutupKasModal() : bukaShiftModal());
+      const okb = $("#ov-kasir-btn"); if (okb) okb.onclick = () => switchTab("kasir");
+      const oob = $("#ov-orders-btn"); if (oob) oob.onclick = () => switchTab("ops", { navKey: "orders", opsSub: "orders" });
+      ovBox.querySelectorAll("[data-gf]").forEach(btn => {
+        btn.onclick = () => {
+          GRID_FILTER = GRID_FILTER === btn.dataset.gf ? "all" : btn.dataset.gf;
+          updateGrid(true);
+        };
+      });
+    } else {
+      const incEl = $("#today-income"); if (incEl) incEl.textContent = fmtMoney(S.today ? S.today.total_amount : 0);
+      const txEl = $("#today-tx"); if (txEl) txEl.textContent = (S.today ? (S.today.transaction_count || 0) : 0) + " transaksi hari ini";
+    }
   }
 
   const barBox = $("#grid-bar");
@@ -1664,7 +1715,7 @@ function updateGrid() {
       <input class="grid-search" id="grid-search" type="search" placeholder="Cari unit (mis. PS5 01)..." value="${esc(GRID_QUERY)}">
     </div>`;
     const sInp = $("#grid-search");
-    if (sInp) sInp.oninput = () => { GRID_QUERY = sInp.value.trim().toLowerCase(); updateGrid(); };
+    if (sInp) sInp.oninput = () => { GRID_QUERY = sInp.value.trim().toLowerCase(); updateGrid(true); };
   }
   const chipsEl = $("#grid-chips");
   if (chipsEl) {
@@ -1675,11 +1726,16 @@ function updateGrid() {
       ["warn", "Hampir Habis (" + cntWarn + ")"],
       ["offline", "Offline (" + cntOff + ")"],
     ];
-    chipsEl.innerHTML = defs.map(([k, lbl]) => `<button type="button" class="chip-btn ${GRID_FILTER === k ? "active" : ""}" data-cf="${k}">${lbl}</button>`).join("");
-    chipsEl.querySelectorAll("[data-cf]").forEach(b => b.onclick = () => { GRID_FILTER = b.dataset.cf; updateGrid(); });
+    const chipHtml = defs.map(([k, lbl]) => `<button type="button" class="chip-btn ${GRID_FILTER === k ? "active" : ""}" data-cf="${k}">${lbl}</button>`).join("");
+    if (chipsEl.dataset.sig !== chipHtml) {
+      chipsEl.dataset.sig = chipHtml;
+      chipsEl.innerHTML = chipHtml;
+      chipsEl.querySelectorAll("[data-cf]").forEach(b => b.onclick = () => { GRID_FILTER = b.dataset.cf; updateGrid(true); });
+    }
   }
 
   if (!pcs.length) {
+    LAST_GRID_SIG = "empty";
     grid.innerHTML = `<div class="empty" style="grid-column:1/-1">Belum ada unit TV atau PS terdaftar.${isOwnerRole() ? '<br>Buka menu <b>Pengaturan &amp; TV</b> untuk menambahkan unit pertama.' : '<br>Minta pemilik (owner) menambahkan unit terlebih dahulu.'}</div>`;
     return;
   }
@@ -1692,12 +1748,20 @@ function updateGrid() {
     return st === GRID_FILTER;
   });
 
+  const gridSig = [GRID_FILTER, GRID_QUERY, shown.map(unitStateKey).join(";")].join("##");
+  if (!force && gridSig === LAST_GRID_SIG && grid.querySelector(".card[data-pc]")) {
+    if (window.ArenaEnh && typeof window.ArenaEnh.decorateGrid === "function") window.ArenaEnh.decorateGrid();
+    return;
+  }
+  LAST_GRID_SIG = gridSig;
+
   if (!shown.length) {
     grid.innerHTML = `<div class="empty" style="grid-column:1/-1">Tidak ada unit yang cocok dengan filter ini. <button type="button" class="small" id="gf-reset" style="margin-left:8px">Tampilkan Semua</button></div>`;
-    const rst = $("#gf-reset"); if (rst) rst.onclick = () => { GRID_FILTER = "all"; GRID_QUERY = ""; const si = $("#grid-search"); if (si) si.value = ""; updateGrid(); };
+    const rst = $("#gf-reset"); if (rst) rst.onclick = () => { GRID_FILTER = "all"; GRID_QUERY = ""; const si = $("#grid-search"); if (si) si.value = ""; updateGrid(true); };
     return;
   }
 
+  const idxMap = new Map(pcs.map((p, i) => [p.id, i + 1]));
   grid.innerHTML = shown.map(function (p) {
     const st = p.status || (p.online ? "available" : "offline");
     const rem = p.session ? (p.session.remaining_seconds - (Date.now() - p.receivedAt) / 1000) : 0;
@@ -1718,6 +1782,8 @@ function updateGrid() {
     const tInfo = tierRateForUnit(p);
     const totalSec = p.session && p.session.total_minutes ? Math.max(60, p.session.total_minutes * 60) : 3600;
     const pctLeft = p.session ? Math.max(0, Math.min(100, (rem / totalSec) * 100)) : 0;
+    const endWib = p.session && !isExp ? fmtEndTime(rem) : "";
+    const slotNum = idxMap.get(p.id) || "";
     const ctaHtml = st === "available"
       ? `<span class="uc-cta start">Mulai Sesi</span>`
       : st === "in_use"
@@ -1726,12 +1792,12 @@ function updateGrid() {
 
     return `<div class="card ${st} ${kind}${isExp ? " expired" : (isWarn || isIssue ? " warn" : "")}" data-pc="${p.id}" role="button" tabindex="0">
       <div class="uc-top">
-        <div class="uc-name-wrap"><h3>${esc(p.name)}</h3>${typeTag}${noteBadge}</div>
+        <div class="uc-name-wrap">${slotNum && slotNum <= 6 ? `<span class="uc-key" title="Tekan ${slotNum} di keyboard">${slotNum}</span>` : ""}<h3>${esc(p.name)}</h3>${typeTag}${noteBadge}</div>
         <span class="badge ${statusCls}">${statusText}</span>
       </div>
       <div class="uc-mid">
         ${p.session ? `
-          <div class="timer ${isExp || rem <= 60 ? "low" : (isWarn ? "warn" : "")}" data-rem data-pc="${p.id}">${fmtClock(rem)}</div>
+          <div style="display:flex;align-items:baseline;gap:8px"><div class="timer ${isExp || rem <= 60 ? "low" : (isWarn ? "warn" : "")}" data-rem data-pc="${p.id}">${fmtClock(rem)}</div>${endWib ? `<span class="uc-end" title="Perkiraan jam selesai WIB">s/d ${endWib}</span>` : ""}</div>
           <div class="uc-prog"><div class="uc-prog-fill ${isExp || rem <= 60 ? "low" : (isWarn ? "warn" : "")}" data-rem-bar="${p.id}" style="width:${pctLeft.toFixed(1)}%"></div></div>
           <div class="uc-sub">${esc(p.session.tier || "PS")} · ${p.session.total_minutes} mnt · ${fmtMoney(p.session.total_paid)}${p.session.member_name ? " · " + esc(p.session.member_name) : ""}</div>
         ` : st === "available" ? `
@@ -1751,6 +1817,8 @@ function updateGrid() {
     el.onclick = function () { openPc(+el.dataset.pc); };
     el.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openPc(+el.dataset.pc); } };
   });
+  // Synchronous decorate right after DOM build — zero 180ms height pop / twitch!
+  if (window.ArenaEnh && typeof window.ArenaEnh.decorateGrid === "function") window.ArenaEnh.decorateGrid();
 }
 
 /* ---------- PC dialog ---------- */
@@ -2480,8 +2548,12 @@ async function loadShift() {
           <button type="button" class="sb-shift-btn wait-s" id="sb-shift-action" disabled>Menunggu ${esc(other)}</button>`;
       }
     }
-    if (S.tab === "kasir") renderKasirShift();
-    if (S.tab === "grid") updateGrid();
+    const shiftSig = r.shift ? [r.shift.id, r.shift.status, r.shift.kas_seharusnya, r.shift.opened_by, r.shift.kas_awal].join("|") : "closed";
+    if (shiftSig !== LAST_SHIFT_SIG) {
+      LAST_SHIFT_SIG = shiftSig;
+      if (S.tab === "kasir") renderKasirShift();
+      if (S.tab === "grid") updateGrid();
+    }
   } catch (e) { /* keep default */ }
 }
 

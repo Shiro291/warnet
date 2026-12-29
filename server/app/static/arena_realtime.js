@@ -31,6 +31,13 @@
     }
   }
 
+  function setConnBadge(ok) {
+    const d = document.getElementById("conn-dot");
+    const t = document.getElementById("conn-txt");
+    if (d) d.className = "dot " + (ok ? "ok" : "warn");
+    if (t) t.textContent = ok ? "live realtime" : "sync cadangan";
+  }
+
   function connect() {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     clearTimeout(retryTimer);
@@ -44,6 +51,7 @@
     ws.onopen = () => {
       connected = true;
       retryMs = 2000;
+      setConnBadge(true);
       send({ topic: TOPIC, event: "phx_join", payload: { config: { broadcast: { self: false } } }, ref: String(ref++) });
       clearInterval(hbTimer);
       hbTimer = setInterval(() => {
@@ -65,6 +73,7 @@
     ws.onerror = () => { /* handled by onclose */ };
     ws.onclose = () => {
       connected = false;
+      setConnBadge(false);
       clearInterval(hbTimer);
       emit("__status", { connected: false });
       scheduleReconnect();
