@@ -1,27 +1,11 @@
 // Supabase Edge Function: auth-api (v1.2.0 - rate limits, 2FA enforced on Google Sign-In, owner lock check, Fonnte username vars, masked errors)
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { corsFor, withCors } from "../_shared/cors.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const ALLOWED_ORIGINS = new Set([
-  "https://premiumgaming.vercel.app",
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://127.0.0.1:3000",
-  "http://127.0.0.1:8000",
-]);
-function corsFor(req?: Request): Record<string, string> {
-  const origin = req?.headers.get("origin") || "";
-  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
-  return {
-    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
-    "Vary": "Origin",
-  };
-}
 let CORS: Record<string, string> = corsFor();
 async function piiDec(val?: unknown): Promise<string | null> {
   if (val == null || val === "") return null;

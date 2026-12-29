@@ -115,7 +115,7 @@ function downloadFile(inv) {
     $("#root").innerHTML = `
       <div class="receipt">
         <div class="head">
-          <img src="${esc(logoSrc)}" alt="${esc(cafe)}" onerror="this.src='/static/logo.png'">
+          <img src="${esc(logoSrc)}" alt="${esc(cafe)}" data-fb="/static/logo.webp">
           <h1>${esc(cafe)}</h1>
           <small>${esc(inv.tagline || "PS Rental")}${inv.cafe_address ? " · " + esc(inv.cafe_address) : ""}</small>
           ${inv.cafe_phone ? `<small>WA: ${esc(inv.cafe_phone)}</small>` : ""}

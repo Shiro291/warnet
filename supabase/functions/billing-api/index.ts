@@ -6,30 +6,14 @@
 // session controls, idempotency lock, thermal receipt endpoints, multi-PS auto-promo engine, and itemized expenses CRUD.
 // Security hardened: whitelisted pay_method, CORS allowlist, username passed to Fonnte invoice, masked 500 errors.
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { corsFor, withCors } from "../_shared/cors.ts";
+import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const ALLOWED_ORIGINS = new Set([
-  "https://premiumgaming.vercel.app",
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://127.0.0.1:3000",
-  "http://127.0.0.1:8000",
-  "https://dgmltfhweiisxadmvhpm.supabase.co",
-]);
-function corsFor(req?: Request): Record<string, string> {
-  const origin = req?.headers.get("origin") || "";
-  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
-  return {
-    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret, X-Idempotency-Key",
-    "Vary": "Origin",
-  };
-}
-const CORS: Record<string, string> = corsFor();
+const CORS: Record<string, string> = corsFor(undefined, "Authorization, Content-Type, X-Webhook-Secret, X-Idempotency-Key");
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const PUB_DEFAULT = "https://premiumgaming.vercel.app";
@@ -234,7 +218,7 @@ async function evalAutoPromos(paidMins: number, tierName?: string | null, consol
   const empty = { bonus_minutes: 0, bonus_items: [] as Array<Record<string, unknown>>, discount_auto: 0, matched_promos: [] as Array<Record<string, unknown>> };
   if (paidMins <= 0) return empty;
   const nowMs = Date.now();
-  const { data: rows } = await db.from("vouchers").select("*").eq("is_active", true).eq("auto_apply", true).order("id", { ascending: true });
+  const { data: rows } = await db.from("vouchers").select("*").eq("is_active", true).eq("auto_apply", true).order("priority", { ascending: true }).order("id", { ascending: true });
   const active = (rows || []).filter((v: Record<string, unknown>) => voucherStatus(v, nowMs) === "active" && Number(v.min_minutes || 0) > 0 && paidMins >= Number(v.min_minutes));
   if (!active.length) return empty;
   const prodIds = active.map((v: Record<string, unknown>) => v.bonus_product_id).filter(Boolean).map(Number);
@@ -243,11 +227,12 @@ async function evalAutoPromos(paidMins: number, tierName?: string | null, consol
     const { data: prods } = await db.from("products").select("id,nama,harga,stok,is_active").in("id", prodIds);
     for (const p of prods || []) prodMap.set(Number(p.id), p);
   }
-  const tn = String(tierName || "").toLowerCase(), cm = String(consoleModel || "").toLowerCase();
   let bonusMinutes = 0, discountAuto = 0;
+  let nonStackLocked = false;
   const bonusItems: Array<Record<string, unknown>> = [];
   const matched: Array<Record<string, unknown>> = [];
   for (const v of active) {
+    if (nonStackLocked && !v.stackable) continue;
     if (!deviceFilterMatches(v.device_filter, tierName, consoleModel)) continue;
     const minM = Number(v.min_minutes || 0);
     const reps = v.kelipatan ? Math.max(1, Math.floor(paidMins / minM)) : 1;
@@ -265,7 +250,8 @@ async function evalAutoPromos(paidMins: number, tierName?: string | null, consol
     }
     if (jenis === "nominal" && Number(v.nilai || 0) > 0) { addedDisc = Number(v.nilai) * reps; discountAuto += addedDisc; }
     if (addedMin > 0 || addedItem || addedDisc > 0) {
-      matched.push({ id: v.id, kode: v.kode, nama: v.nama, jenis, reps, bonus_minutes: addedMin, bonus_item: addedItem ? `${addedItem.qty}x ${addedItem.product_nama}` : null, discount_auto: addedDisc, terpakai: Number(v.terpakai || 0), expires_at: v.expires_at });
+      matched.push({ id: v.id, kode: v.kode, nama: v.nama, jenis, reps, bonus_minutes: addedMin, bonus_item: addedItem ? `${addedItem.qty}x ${addedItem.product_nama}` : null, discount_auto: addedDisc, terpakai: Number(v.terpakai || 0), expires_at: v.expires_at, stackable: Boolean(v.stackable), priority: Number(v.priority || 100) });
+      if (!v.stackable) nonStackLocked = true;
     }
   }
   return { bonus_minutes: bonusMinutes, bonus_items: bonusItems, discount_auto: discountAuto, matched_promos: matched };
@@ -488,13 +474,9 @@ async function hasRecentDupTx(pcId: number, cashier: string, kind: string, durMi
 }
 
 Deno.serve(async (req: Request) => {
-  const reqCors = corsFor(req);
+  const reqCors = corsFor(req, "Authorization, Content-Type, X-Webhook-Secret, X-Idempotency-Key");
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
-  const applyCors = (res: Response) => {
-    const h = new Headers(res.headers);
-    for (const [k, v] of Object.entries(reqCors)) h.set(k, v);
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
-  };
+  const applyCors = (res: Response) => withCors(res, reqCors);
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
@@ -636,6 +618,7 @@ Deno.serve(async (req: Request) => {
           : 0;
         const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 201, out);
+        await broadcastPing(["pcs", "shifts"]);
         return json(out, 201);
       } catch (e) { await clearIdempotency(idem.key); throw e; }
     }
@@ -687,6 +670,7 @@ Deno.serve(async (req: Request) => {
           : 0;
         const out = { transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 200, out);
+        await broadcastPing(["pcs", "shifts"]);
         return json(out);
       } catch (e) { await clearIdempotency(idem.key); throw e; }
     }
@@ -823,6 +807,7 @@ Deno.serve(async (req: Request) => {
         await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
         await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "saved_to_member" }).eq("pc_id", pc.id).eq("status", "active");
         await recordAudit(String(u.username), "session_save_time", String(pc.name), `${remM} mnt (Rp${creditRp.toLocaleString("id-ID")}) -> ${m.nama} (${m.kode})`, 0);
+        await broadcastPing("pcs");
         return json({ saved_minutes: remM, saved_credit_rp: creditRp, member_saved_total: nextSaved, member_saved_credit_rp: nextCredit, member_name: m.nama });
       }
     }
@@ -900,6 +885,7 @@ Deno.serve(async (req: Request) => {
       } else if (cfg.float_standar == null && kasAwalInt === 0) {
         await recordAudit(String(u.username), "kas_awal_zero", `Shift #${ins.id}`, `Kas awal dibuka Rp0${kasAwalNote ? ` | Alasan: ${kasAwalNote}` : " | Tanpa alasan"}`, 1);
       }
+      await broadcastPing(["shifts", "notifications"]);
       return json({ shift: ins, prev_shift: prevClosed, config: cfg }, 201);
     }
     if (path === "/api/shifts/handover-cash" && method === "POST") {
@@ -935,6 +921,7 @@ Deno.serve(async (req: Request) => {
       const pre = await buildShiftReport(rpcRes.closed_shift as Record<string, unknown>);
       const cl = rpcRes.closed_shift as Record<string, unknown>;
       const waText = formatShiftWaText(pre, cl, "SERAH TERIMA SHIFT", String(u.full_name || u.username), String(u.username));
+      await broadcastPing(["shifts", "notifications"]);
       return json({
         closed_shift: { ...pre, ...cl, closed_by_name: u.full_name || u.username, wa_text: waText },
         opened_shift: rpcRes.opened_shift,
@@ -1046,6 +1033,7 @@ Deno.serve(async (req: Request) => {
         await recordAudit(String(u.username), "kas_awal_off_float", `Shift #${sh.id}`, `Uang ditinggal Rp${ditInt.toLocaleString("id-ID")} != target Owner Rp${cfg.float_standar.toLocaleString("id-ID")}${noteClean ? ` | ${noteClean}` : ""}`, 0);
       }
       const waText = formatShiftWaText(pre, cl, "TUTUP KAS", String(u.full_name || u.username), String(u.username));
+      await broadcastPing(["shifts", "notifications"]);
       return json({ ...pre, ...cl, closed_by_name: u.full_name || u.username, wa_text: waText });
     }
 
@@ -1161,6 +1149,7 @@ Deno.serve(async (req: Request) => {
       }).select().single();
       if (error) return err(400, "voucher_error", error.message);
       await recordAudit(String(u.username), "promo_create", kode, `${nama} (${jenis})`, 0);
+      await broadcastPing("promos");
       return json({ voucher: data }, 201);
     }
     const vcPatchM = path.match(/^\/api\/vouchers\/(\d+)$/);

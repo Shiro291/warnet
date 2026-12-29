@@ -1,30 +1,14 @@
 // Supabase Edge Function: portal-api (v9.3 - Phase 0 strict CORS allowlist + saved_credit_rp anti cross-tier arbitrage)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
+import { corsFor, withCors } from "../_shared/cors.ts";
+import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const ALLOWED_ORIGINS = new Set([
-  "https://premiumgaming.vercel.app",
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://127.0.0.1:3000",
-  "http://127.0.0.1:8000",
-  "https://dgmltfhweiisxadmvhpm.supabase.co",
-]);
-function corsFor(req?: Request): Record<string, string> {
-  const origin = req?.headers.get("origin") || "";
-  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
-  return {
-    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
-    "Vary": "Origin",
-  };
-}
-const CORS: Record<string, string> = corsFor();
+const CORS: Record<string, string> = corsFor(undefined, "Authorization, Content-Type, X-Webhook-Secret");
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const SENSITIVE_KEYS = new Set(["fonnte_token", "fonnte_account_token", "kirimi_secret_key", "kirimi_api_key", "brevo_api_key", "resend_api_key", "telegram_bot_token", "qris_webhook_secret"]);
@@ -493,13 +477,9 @@ async function todaySum(dateStr?: string | null) {
 }
 
 Deno.serve(async (req: Request) => {
-  const reqCors = corsFor(req);
+  const reqCors = corsFor(req, "Authorization, Content-Type, X-Webhook-Secret");
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
-  const applyCors = (res: Response) => {
-    const h = new Headers(res.headers);
-    for (const [k, v] of Object.entries(reqCors)) h.set(k, v);
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
-  };
+  const applyCors = (res: Response) => withCors(res, reqCors);
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
@@ -1202,8 +1182,9 @@ Deno.serve(async (req: Request) => {
       }
       const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
       const memId = b.member_id ? parsePosInt(b.member_id, 1, 9999999) : null;
-      const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: payMethod, seat: b.seat ? String(b.seat) : null, total, cashier: u.username, receipt_token: rTok, member_id: memId }).select().single();
+      const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: payMethod, seat: b.seat ? String(b.seat) : null, total, cashier: u.username, receipt_token: rTok, member_id: memId, kds_status: lines.length ? "pending" : "served" }).select().single();
       if (sale && lines.length) await db.from("pos_sale_items").insert(lines.map((l) => ({ ...l, sale_id: sale.id })));
+      await broadcastPing(["kds", "shifts"]);
       return json({ sale: { ...sale, items: lines }, invoice_url: invUrl }, 201);
     }
 

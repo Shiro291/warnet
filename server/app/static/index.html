@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Premium Gaming - PS Rental</title>
+<meta name="theme-color" content="#080a0f">
+<link rel="manifest" href="/static/manifest.json">
 <link rel="icon" type="image/png" href="/static/favicon.png">
 <script src="/static/ui_modal.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -904,7 +906,7 @@ async function renderLanding() {
   <div class="lp-wrap">
     <header class="lp-nav">
       <div class="brand" style="margin:0">
-        <div class="logo"><img src="${esc(logoSrc)}" alt="${esc(cafeName)}" onerror="this.src='/static/logo.png'"></div>
+        <div class="logo"><img src="${esc(logoSrc)}" alt="${esc(cafeName)}" data-fb="/static/logo.webp"></div>
         <div><h1>${esc(cafeName)}</h1><small>${esc(tagline)}</small></div>
       </div>
       <div class="lp-nav-links">
@@ -1054,7 +1056,7 @@ function renderLogin(message, startMode) {
   $("#app").innerHTML = `
   <div id="login">
     <button type="button" class="lp-back" id="l-back">${IC.arrowLeft} Beranda</button>
-    <img class="login-logo" src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeName)}" onerror="this.src='/static/logo.png'">
+    <img class="login-logo" src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeName)}" data-fb="/static/logo.webp">
     <h1>${esc(cafeName)}</h1>
     <div class="login-sub">${esc(tagline)}</div>
     <div class="login-tabs" role="tablist">
@@ -1284,7 +1286,7 @@ function renderShell() {
     <div class="sb-overlay" id="sb-overlay"></div>
     <aside class="sidebar" id="sidebar" aria-label="Menu utama">
       <div class="sb-brand">
-        <div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" width="38" height="38" onerror="this.src='/static/logo.png'"></div>
+        <div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" width="38" height="38" data-fb="/static/logo.webp"></div>
         <div class="sb-brand-txt"><h1>${esc(cafeTitle)}</h1><small>${esc(tagline)}</small></div>
         <button type="button" class="ghost icon-btn sb-close" id="sb-close" aria-label="Tutup menu">${IC.x}</button>
       </div>
@@ -1759,7 +1761,7 @@ function openPc(id) {
   const tiers = S.tiers.filter(function (t) { return t.is_active; });
   const d = document.createElement("div");
   d.className = "back"; d.id = "pcdlg"; d.dataset.pcId = id;
-  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal">
     <h2>${esc(p.name)} ${isConsole ? `<span class="typetag ${kind}">${esc((p.console_model || kind).toUpperCase())}</span>` : ""} <span class="badge ${st}">${st === "in_use" ? "Main" : (st === "available" ? "Siap" : esc(st))}</span><button class="close" id="dclose" aria-label="Tutup">${IC.x}</button></h2>
     ${p.desynced && !isConsole ? `<div class="warnbox">The agent's lock state disagrees with the server (a command may still be pending). It resolves on the next heartbeat.</div>` : ""}
     ${p.catatan ? `<div class="warnbox" style="${/bermasalah|rusak|non-google/i.test(p.catatan) ? "border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.14);color:#fde68a" : "border-color:rgba(14,165,233,.4);background:rgba(14,165,233,.1);color:#bae6fd"}"><b>${/bermasalah|rusak|non-google/i.test(p.catatan) ? "PERHATIAN UNIT BERMASALAH:" : "Catatan Unit:"}</b> ${esc(p.catatan)}</div>` : ""}
@@ -2503,7 +2505,7 @@ function bukaShiftModal() {
   const customFloat = meta.config && meta.config.float_standar ? Number(meta.config.float_standar) : null;
   const prevDit = prev && prev.kas_ditinggal != null ? Number(prev.kas_ditinggal) : null;
   const d = document.createElement("div"); d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:480px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:480px">
     <h2>Buka Shift Baru (${esc(period)} · ${esc(todayLbl)})<button class="close" id="sclose" aria-label="Tutup">${IC.x}</button></h2>
     <div class="shift-rule">
       <b>Sebelum mulai:</b> hitung dulu uang di laci sekarang, lalu masukkan angkanya di bawah.
@@ -2609,7 +2611,7 @@ function openTutupKasModalBody() {
   const meta = S.shiftMeta || {};
   const customFloat = meta.config && meta.config.float_standar ? Number(meta.config.float_standar) : null;
   const d = document.createElement("div"); d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:520px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:520px">
     <h2>Tutup Shift (${esc(shiftShortLabel(r))} · #${r.id})<button class="close" id="tclose" aria-label="Tutup">${IC.x}</button></h2>
     <div class="shift-rule">
       <b>Sebelum tutup kas:</b> mohon hitung dulu semua uang di laci dengan teliti, lalu ketik hasilnya.
@@ -2715,7 +2717,7 @@ function openSerahTerimaModalBody() {
   const customFloat = meta.config && meta.config.float_standar ? Number(meta.config.float_standar) : null;
   const cands = Array.isArray(meta.staff_candidates) ? meta.staff_candidates : [];
   const d = document.createElement("div"); d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:540px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:540px">
     <h2>Serah Terima Kas (Sekali Hitung · #${r.id})<button class="close" id="hf-x" aria-label="Tutup">${IC.x}</button></h2>
     <div class="shift-note" style="margin-top:8px">
       <b>Penting:</b> fitur Serah Terima cuma <b>BOLEH DIPAKAI</b> jika kasir pengganti sudah ada di tempat dan ikut menghitung uang laci bersama.
@@ -2824,7 +2826,7 @@ function laporanModal(r, titleOverride) {
     return;
   }
   const d = document.createElement("div"); d.className = "back";
-  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal">
     <h2>Laporan tutup kas - Shift #${r.id}<button class="close" id="lclose" aria-label="Tutup">${IC.x}</button></h2>
     ${shiftRows(r)}
     <dl class="kv">
@@ -3205,7 +3207,7 @@ function openMenuManagerModal(initialProducts) {
   let q = "";
   const back = document.createElement("div");
   back.className = "back";
-  back.innerHTML = `<div class="modal" style="max-width:780px;width:95vw;max-height:88vh;overflow-y:auto" onclick="event.stopPropagation()">
+  back.innerHTML = `<div class="modal" style="max-width:780px;width:95vw;max-height:88vh;overflow-y:auto">
     <h2><span>Kelola Menu F&amp;B</span><button type="button" class="close" id="mm-close">x</button></h2>
     <div style="background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:14px">
       <div style="font-weight:700;font-size:13.5px;margin-bottom:8px">+ Tambah Menu Baru</div>
@@ -3239,7 +3241,7 @@ function openMenuManagerModal(initialProducts) {
   const openEdit = p => {
     const ed = document.createElement("div");
     ed.className = "back";
-    ed.innerHTML = `<div class="modal" style="max-width:460px" onclick="event.stopPropagation()">
+    ed.innerHTML = `<div class="modal" style="max-width:460px">
       <h2><span>Edit Menu: ${esc(p.nama)}</span><button type="button" class="close" id="me-x">x</button></h2>
       <label>Nama Menu</label><input id="me-nama" value="${esc(p.nama)}">
       <div class="filters" style="padding:0;border:none;background:transparent;margin:10px 0 0">
@@ -3361,10 +3363,12 @@ function openMenuManagerModal(initialProducts) {
 
 window.addEventListener("DOMContentLoaded", boot);
 </script>
-<script src="/static/jsqr.min.js"></script>
-<script src="/static/shift_pdf.js"></script>
+<script src="/static/jsqr.min.js" defer></script>
+<script src="/static/shift_pdf.js" defer></script>
 <script src="/static/thermal_receipt.js"></script>
+<script src="/static/arena_realtime.js"></script>
 <script src="/static/warnet_ext.js"></script>
-<script src="/static/help_tour.js"></script>
+<script src="/static/arena_enhancements.js"></script>
+<script src="/static/help_tour.js" defer></script>
 </body>
 </html>

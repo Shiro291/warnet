@@ -1,30 +1,14 @@
 // Supabase Edge Function: member-api (v3.4.0 - Strict CORS allowlist, saved_credit_rp anti-arbitrage, atomic wallet order RPC, masked errors)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
+import { corsFor, withCors } from "../_shared/cors.ts";
+import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const ALLOWED_ORIGINS = new Set([
-  "https://premiumgaming.vercel.app",
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://127.0.0.1:3000",
-  "http://127.0.0.1:8000",
-  "https://dgmltfhweiisxadmvhpm.supabase.co",
-]);
-function corsFor(req?: Request): Record<string, string> {
-  const origin = req?.headers.get("origin") || "";
-  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
-  return {
-    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
-    "Vary": "Origin",
-  };
-}
-const CORS: Record<string, string> = corsFor();
+const CORS: Record<string, string> = corsFor(undefined, "Authorization, Content-Type");
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const MAX_IMAGE_LEN = 1_048_576;
@@ -202,13 +186,9 @@ async function sendWaInvoice(hp: string, slug: string, vars: Record<string, unkn
 }
 
 Deno.serve(async (req: Request) => {
-  const reqCors = corsFor(req);
+  const reqCors = corsFor(req, "Authorization, Content-Type");
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
-  const applyCors = (res: Response) => {
-    const h = new Headers(res.headers);
-    for (const [k, v] of Object.entries(reqCors)) h.set(k, v);
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
-  };
+  const applyCors = (res: Response) => withCors(res, reqCors);
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
@@ -284,13 +264,13 @@ Deno.serve(async (req: Request) => {
         const { data: res, error: rpcErr } = await db.rpc("tv_checkin_saldo_atomic", { p_tv_token: token, p_user_id: Number(u.id), p_member_id: Number(u.member_id), p_minutes: mins, p_tier_id: tid });
         if (rpcErr) { console.error("tv_checkin_saldo:", rpcErr); return err(500, "rpc_error", "Gagal memulai sesi TV."); }
         if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkin_failed"), String(res?.detail || "Gagal memulai sesi."));
-        if (res.result === "started") await rotateTvNonce(Number(pcCur.id));
+        if (res.result === "started") { await rotateTvNonce(Number(pcCur.id)); await broadcastPing("pcs"); }
         return json({ status: res.result, pay_method: "saldo", minutes_used: res.minutes_used || 0, amount_paid: res.amount_paid || 0, points_earned: Number(res.points_earned || 0), remaining_seconds: res.remaining_seconds || 0, expires_at: res.expires_at, unit: { id: res.pc_id, name: res.pc_name, device_type: res.device_type, tv_token: token }, member: mDict({ ...mBase, saved_minutes: res.saved_minutes, saved_credit_rp: res.saved_credit_rp ?? mBase.saved_credit_rp ?? 0, saldo: res.saldo, poin: res.poin }), tiers: tiers || [] }, res.result === "started" ? 201 : 200);
       }
       const { data: res, error: rpcErr } = await db.rpc("tv_checkin_saved_atomic", { p_tv_token: token, p_user_id: Number(u.id), p_member_id: Number(u.member_id), p_req_minutes: body.minutes ? Number(body.minutes) : 0 });
       if (rpcErr) { console.error("tv_checkin_saved:", rpcErr); return err(500, "rpc_error", "Gagal login TV."); }
       if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkin_failed"), String(res?.detail || "Gagal login TV."));
-      if (res.result === "started") await rotateTvNonce(Number(pcCur.id));
+      if (res.result === "started") { await rotateTvNonce(Number(pcCur.id)); await broadcastPing("pcs"); }
       return json({ status: res.result, pay_method: res.pay_method || "saved_minutes", minutes_used: res.minutes_used || 0, credit_used_rp: Number(res.credit_used_rp || 0), amount_paid: 0, remaining_seconds: res.remaining_seconds || 0, expires_at: res.expires_at || null, unit: { id: res.pc_id, name: res.pc_name, device_type: res.device_type, tv_token: token, default_tier_id: res.default_tier_id || null }, member: mDict({ ...mBase, saved_minutes: res.saved_minutes, saved_credit_rp: res.saved_credit_rp ?? mBase.saved_credit_rp ?? 0, saldo: res.saldo, poin: res.poin }), tiers: tiers || [] }, res.result === "started" ? 201 : 200);
     }
 
@@ -301,7 +281,7 @@ Deno.serve(async (req: Request) => {
       const { data: res, error: rpcErr } = await db.rpc("tv_checkout_atomic", { p_tv_token: tvOutM[1], p_member_id: Number(u.member_id) });
       if (rpcErr) { console.error("tv_checkout:", rpcErr); return err(500, "rpc_error", "Gagal mengakhiri sesi."); }
       if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkout_failed"), String(res?.detail || "Gagal mengakhiri sesi."));
-      if (res.pc_id) await rotateTvNonce(Number(res.pc_id));
+      if (res.pc_id) { await rotateTvNonce(Number(res.pc_id)); await broadcastPing("pcs"); }
       return json({ status: "checked_out", saved_back_minutes: res.saved_back_minutes || 0, saved_back_credit_rp: Number(res.saved_back_credit_rp || 0), member: mBase ? mDict({ ...mBase, saved_minutes: res.saved_minutes, saved_credit_rp: res.saved_credit_rp ?? mBase.saved_credit_rp ?? 0, saldo: res.saldo, poin: res.poin }) : null });
     }
 

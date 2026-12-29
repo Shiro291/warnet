@@ -1,29 +1,12 @@
 // Supabase Edge Function: ops-api (v1.6.7 - strict CORS allowlist + staff promo & voucher CRUD + cashier transparency + geofenced GPS attendance + smart QRIS webhook)
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { corsFor, withCors } from "../_shared/cors.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const ALLOWED_ORIGINS = new Set([
-  "https://premiumgaming.vercel.app",
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://127.0.0.1:3000",
-  "http://127.0.0.1:8000",
-  "https://dgmltfhweiisxadmvhpm.supabase.co",
-]);
-function corsFor(req?: Request): Record<string, string> {
-  const origin = req?.headers.get("origin") || "";
-  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
-  return {
-    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
-    "Vary": "Origin",
-  };
-}
-const CORS: Record<string, string> = corsFor();
+const CORS: Record<string, string> = corsFor(undefined, "Authorization, Content-Type, X-Webhook-Secret");
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 async function piiDecMany(vals: Array<string | null | undefined>): Promise<Array<string | null>> {
@@ -269,13 +252,9 @@ async function computeTax(year: number, month: number) {
 }
 
 Deno.serve(async (req: Request) => {
-  const reqCors = corsFor(req);
+  const reqCors = corsFor(req, "Authorization, Content-Type, X-Webhook-Secret");
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
-  const applyCors = (res: Response) => {
-    const h = new Headers(res.headers);
-    for (const [k, v] of Object.entries(reqCors)) h.set(k, v);
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
-  };
+  const applyCors = (res: Response) => withCors(res, reqCors);
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {

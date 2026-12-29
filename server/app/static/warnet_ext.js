@@ -13,7 +13,7 @@ async function openBellModal() {
   const r = await api("/api/notifications");
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal">
     <h2>Notifikasi (${r.unread} belum dibaca)<button class="close" id="bclose">✕</button></h2>
     <div class="actions"><button id="breadall" class="primary">Tandai semua dibaca</button></div>
     <div style="max-height:55vh;overflow:auto">${r.notifications.length ? r.notifications.map(n => `
@@ -41,7 +41,7 @@ async function openHpModal() {
     <div style="flex:1;min-width:0"><b>${esc(label)}</b><div class="small muted">${esc(desc)}</div>
     <div style="display:flex;gap:6px;margin-top:6px"><input readonly value="${esc(url)}"><button type="button" class="hp-copy-btn" data-copy-url="${esc(url)}">Salin</button></div></div>
   </div>`;
-  d.innerHTML = `<div class="modal" style="max-width:640px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:640px">
     <h2>Scan QR dari HP<button class="close" id="hpclose">✕</button></h2>
     <p class="small muted">${pubBase ? "QR Pelanggan memakai URL Publik Vercel/Tunnel (bisa pakai kuota data tanpa Wi-Fi rental)." : "Arahkan kamera HP ke QR Code di bawah (pastikan HP di Wi-Fi yang sama, atau isi URL Publik Vercel di Setup):"}</p>
     ${row("Portal Member (Daftar & Cek TV)", pubBase ? `${pubBase}/member` : `${location.origin}/member`, "Pelanggan daftar gratis via WA, lihat QR member, TV kosong & pesan F&B")}
@@ -71,12 +71,12 @@ async function openQrisModal(amount, label) {
   const staticImg = "/static/qris.jpg";
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:420px;text-align:center" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:420px;text-align:center">
     <h2><span>Pembayaran QRIS</span><button class="close" id="qclose">x</button></h2>
     <p class="small muted" style="margin:2px 0 8px">${esc(label || merchant)}</p>
     <div id="qris-themed-wrap" class="qris-theme-card">
       <div class="qris-theme-head">
-        <img src="${esc(logoSrc)}" alt="Logo" onerror="this.src='/static/logo.png'">
+        <img src="${esc(logoSrc)}" alt="Logo" data-fb="/static/logo.webp">
         <div>
           <div class="nm">${esc(merchant)}</div>
           <div class="nmid">NMID: ${esc(nmid)}</div>
@@ -156,7 +156,7 @@ window.openQrisModal = openQrisModal;
 function openQuickWizard() {
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal">
     <h2>Setup Cepat Rental (1 Klik)<button class="close" id="wz-close">x</button></h2>
     <p class="small muted">Isi nama rental dan jumlah unit PS/TV Anda. Tarif promo otomatis disesuaikan per jenis konsol (PS3 / PS4 / PS5).</p>
     <label>Nama Rental</label><input id="wz-cafe" value="${esc((S.meta && S.meta.cafe_name) || "Premium Gaming")}">
@@ -610,7 +610,7 @@ window.loadPromosTab = async function () {
       const curRaw = String(b.dataset.pdev || "all").toLowerCase();
       const curList = curRaw === "all" ? ["ps3", "ps4", "ps5"] : curRaw.split(",").map(s => s.trim());
       const m = document.createElement("div"); m.className = "back";
-      m.innerHTML = `<div class="modal" style="max-width:380px" onclick="event.stopPropagation()">
+      m.innerHTML = `<div class="modal" style="max-width:380px">
         <h2>Atur Unit Promo<button class="close" id="pe-x">x</button></h2>
         <p class="small muted">${esc(b.dataset.pname || "")}</p>
         <div style="display:flex;gap:14px;padding:12px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;margin:10px 0">
@@ -1377,7 +1377,7 @@ window.renderMemberShell = async function () {
   const cafeTitle = b.cafe_name || (S.meta && S.meta.cafe_name) || "Premium Gaming";
   $("#app").innerHTML = `<div class="mbr-wrap">
   <header class="mbr-top">
-    <div class="brand"><div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" width="36" height="36" onerror="this.src='/static/logo.png'"></div>
+    <div class="brand"><div class="logo"><img src="${esc(brandLogoSrc(b.logo_url))}" alt="${esc(cafeTitle)}" width="36" height="36" data-fb="/static/logo.webp"></div>
       <div><h1>${esc(cafeTitle)}</h1><small>Portal Member · ${esc((S.user && (S.user.full_name || S.user.username)) || "")}</small></div>
     </div>
     <span class="role-tag member">MEMBER</span>
@@ -1482,7 +1482,7 @@ function openMemberTvScanModal() {
   };
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:440px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:440px">
     <h2>Scan QR di Layar TV<button class="close" id="mtv-c">x</button></h2>
     <p class="small muted">Scan QR yang tampil di layar TV langsung lewat kamera web ini (mendukung Android, iPhone &amp; semua browser).</p>
     <video id="mtv-vid" class="cam-box" hidden playsinline muted></video>
@@ -1538,7 +1538,7 @@ function openMemberQrZoom(kode, nama) {
   const qrUrl = `${apiBase()}/api/public/qr?text=${encodeURIComponent(kode)}`;
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:380px;text-align:center" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:380px;text-align:center">
     <h2>QR Member<button class="close" id="mqz-c">✕</button></h2>
     <p class="small muted">Tunjukkan ke kasir untuk pakai sisa waktu / saldo Anda.</p>
     <div style="background:#fff;padding:14px;border-radius:16px;display:inline-block;margin:8px 0">
@@ -1651,7 +1651,7 @@ function renderMemberBody() {
       const pd = document.createElement("div");
       pd.className = "back";
       let qty = 1;
-      pd.innerHTML = `<div class="modal" style="max-width:440px" onclick="event.stopPropagation()">
+      pd.innerHTML = `<div class="modal" style="max-width:440px">
         <h2><span>${esc(pr.nama)}</span><button class="close" id="pd-x">x</button></h2>
         ${pr.image_url ? `<img src="${esc(pr.image_url)}" alt="${esc(pr.nama)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:12px;border:1px solid var(--line);margin:6px 0 12px">` : ""}
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -2028,7 +2028,7 @@ window.openMemberQrScanModal = function (preselectPcId) {
   };
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:540px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:540px">
     <h2>Scan QR Member<button class="close" id="mq-close">×</button></h2>
     <p class="small muted">Scan dengan scanner USB, kamera perangkat, atau ketik kode <b>MBR-XXXXXX</b> / nomor WhatsApp.</p>
     <div class="filters">
@@ -2142,7 +2142,7 @@ window.openMoveUnitModal = async function (fromPc) {
   if (!avail.length) return toast("Tidak ada unit kosong untuk tujuan pindah.", "err");
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:460px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:460px">
     <h2>Pindah Unit - ${esc(fromPc.name)}<button class="close" id="mv-c">×</button></h2>
     <label for="mv-to">Pindah ke Unit Kosong</label>
     <select id="mv-to">${avail.map(u => `<option value="${u.id}">${esc(u.name)} (${esc((u.console_model || u.device_type || "ps").toUpperCase())})</option>`).join("")}</select>
@@ -2412,7 +2412,7 @@ window.loadOwnerTab = async function () {
     const b = await api("/api/platform/branding");
     body.innerHTML = `<h3 style="margin-top:0">Custom Nama Brand, Logo & Warna Tema</h3>
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
-        <img id="br-logo-prev" class="logo-prev" src="${esc(brandLogoSrc(b.logo_url))}" onerror="this.src='/static/logo.png'">
+        <img id="br-logo-prev" class="logo-prev" src="${esc(brandLogoSrc(b.logo_url))}" data-fb="/static/logo.webp">
         <div>
           <label style="margin-top:0">Upload Logo Baru (PNG/JPG/WebP, maks 2 MB)</label>
           <input id="br-logo-file" type="file" accept="image/png,image/jpeg,image/webp">
@@ -2717,7 +2717,7 @@ window.loadDevTab = async function () {
 window.openAccountModal = async function () {
   const d = document.createElement("div");
   d.className = "back";
-  d.innerHTML = `<div class="modal" style="max-width:520px" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:520px">
     <h2>Keamanan Akun<button class="close" id="acc-x">x</button></h2>
     <div id="acc-body" class="small muted">Memuat profil...</div>
   </div>`;

@@ -1,0 +1,106 @@
+/* ArenaOS Non-PII Realtime Broadcast Client (Supabase Phoenix WebSocket v1.0.0)
+   Subscribes only to invalidation pings ("pcs","shifts","orders","kds","notifications","bookings","tv","promos").
+   Zero PII travels over the WebSocket; authorized fetches still run through Edge Functions with JWT. */
+"use strict";
+
+(function () {
+  if (window.ArenaRealtime) return;
+
+  const WS_BASE = "wss://dgmltfhweiisxadmvhpm.supabase.co/realtime/v1/websocket";
+  const PUB_KEY = "sb_publishable_geKSa8efsLn5AXBrI5dsbQ_iInMGnav";
+  const TOPIC = "realtime:arena-pings";
+
+  let ws = null;
+  let hbTimer = null;
+  let retryTimer = null;
+  let retryMs = 2000;
+  let ref = 1;
+  let connected = false;
+  const listeners = new Map();
+
+  function emit(target, payload) {
+    const set = listeners.get(target);
+    if (set) set.forEach((fn) => { try { fn(payload); } catch { /* noop */ } });
+    const all = listeners.get("*");
+    if (all) all.forEach((fn) => { try { fn(target, payload); } catch { /* noop */ } });
+  }
+
+  function send(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify(msg)); } catch { /* noop */ }
+    }
+  }
+
+  function connect() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    clearTimeout(retryTimer);
+    try {
+      ws = new WebSocket(`${WS_BASE}?apikey=${encodeURIComponent(PUB_KEY)}&vsn=1.0.0`);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.onopen = () => {
+      connected = true;
+      retryMs = 2000;
+      send({ topic: TOPIC, event: "phx_join", payload: { config: { broadcast: { self: false } } }, ref: String(ref++) });
+      clearInterval(hbTimer);
+      hbTimer = setInterval(() => {
+        send({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(ref++) });
+      }, 25000);
+      emit("__status", { connected: true });
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.event === "broadcast" && msg.payload && msg.payload.event === "invalidate") {
+          const inner = msg.payload.payload || {};
+          if (inner.target) emit(String(inner.target), inner);
+        }
+      } catch { /* ignore malformed frame */ }
+    };
+
+    ws.onerror = () => { /* handled by onclose */ };
+    ws.onclose = () => {
+      connected = false;
+      clearInterval(hbTimer);
+      emit("__status", { connected: false });
+      scheduleReconnect();
+    };
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(retryTimer);
+    retryMs = Math.min(30000, Math.round(retryMs * 1.6));
+    retryTimer = setTimeout(connect, retryMs);
+  }
+
+  function on(target, fn) {
+    if (!listeners.has(target)) listeners.set(target, new Set());
+    listeners.get(target).add(fn);
+    connect();
+    return () => { const s = listeners.get(target); if (s) s.delete(fn); };
+  }
+
+  window.ArenaRealtime = {
+    on,
+    connect,
+    isConnected: () => connected,
+  };
+
+  // CSP-safe global guards: fallback broken <img> & stop modal click bubbling
+  document.addEventListener("error", (ev) => {
+    const t = ev.target;
+    if (t && t.tagName === "IMG" && t.dataset && t.dataset.fb && t.src !== location.origin + t.dataset.fb) {
+      t.src = t.dataset.fb;
+    }
+  }, true);
+  document.addEventListener("click", (ev) => {
+    const m = ev.target && ev.target.closest && ev.target.closest(".modal");
+    if (m && m.parentElement && m.parentElement.classList.contains("backdrop")) {
+      ev.stopPropagation();
+    }
+  }, false);
+})();

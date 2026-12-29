@@ -1,0 +1,30 @@
+{
+  "name": "Premium Gaming — ArenaOS",
+  "short_name": "PremiumGaming",
+  "description": "Portal Member, Booking Kursi, Promo, & Dashboard Kasir Premium Gaming.",
+  "start_url": "/member",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#080a0f",
+  "theme_color": "#080a0f",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/static/logo.webp",
+      "sizes": "256x256",
+      "type": "image/webp",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    }
+  ],
+  "shortcuts": [
+    { "name": "Cek Kursi & Booking", "url": "/billboard" },
+    { "name": "Portal Member", "url": "/member" },
+    { "name": "Dashboard Kasir", "url": "/" }
+  ]
+}
