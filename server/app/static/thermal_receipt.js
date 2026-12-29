@@ -326,7 +326,7 @@
     push([0x1B, 0x40]); // ESC @ initialize
     push([0x1B, 0x61, 0x01]); // center
     if (cfg.show_logo !== false) {
-      const rawLogo = data.logo_url || "/static/logo.png";
+      const rawLogo = data.logo_url || "/static/logo.webp";
       const logoSrc = rawLogo.startsWith("http") || rawLogo.startsWith("data:") ? rawLogo : (rawLogo.startsWith("/") ? rawLogo : "/static/logo.png");
       const dots = safePaperMm(cfg.paper_mm) >= 76 ? 240 : 160;
       const raster = await imageToEscPosRaster(logoSrc, dots);
@@ -452,7 +452,7 @@
     const lines = buildLines(data, cfg);
     const padMm = mm >= 74 ? 4 : 3.5;
     const fpx = mm >= 76 ? 11 : 10.2;
-    const rawLogo = data.logo_url || "/static/logo.png";
+    const rawLogo = data.logo_url || "/static/logo.webp";
     const logoSrc = rawLogo.startsWith("http") || rawLogo.startsWith("data:") ? rawLogo : (rawLogo.startsWith("/") ? rawLogo : "/static/logo.png");
     const socItems = [];
     const bodyParts = [];
@@ -500,7 +500,7 @@
         .tic{width:12px;height:12px;flex-shrink:0;display:block}
         .tlogo{display:block;width:${mm >= 76 ? 18 : 14}mm;height:${mm >= 76 ? 18 : 14}mm;object-fit:contain;margin:0 auto 2.5mm;filter:grayscale(1) contrast(2.2) brightness(1.06);border-radius:50%}
       `,
-      inner: `<div class="tp">${cfg.show_logo !== false ? `<img class="tlogo" src="${esc(logoSrc)}" alt="" onerror="this.style.display='none'">` : ""}${bodyParts.join("")}</div>`,
+      inner: `<div class="tp">${cfg.show_logo !== false ? `<img class="tlogo" src="${esc(logoSrc)}" alt="" data-fb="hide">` : ""}${bodyParts.join("")}</div>`,
     };
   }
 
@@ -588,7 +588,7 @@
       cafe_address: b.cafe_address || "",
       cafe_phone: b.cafe_phone || "",
       is_sample: true,
-      logo_url: b.logo_url || "/static/logo.png",
+      logo_url: b.logo_url || "/static/logo.webp",
       invoice_no: "SES-69",
       sold_at: new Date().toISOString(),
       printed_at: new Date().toISOString(),
@@ -625,7 +625,7 @@
       tagline: inv.tagline || "PS Rental",
       cafe_address: inv.cafe_address || "",
       cafe_phone: inv.cafe_phone || "",
-      logo_url: inv.logo_url || "/static/logo.png",
+      logo_url: inv.logo_url || "/static/logo.webp",
       invoice_no: inv.invoice_no || "-",
       sold_at: inv.sold_at,
       printed_at: new Date().toISOString(),
@@ -697,7 +697,7 @@
     back.className = "pg-tr-back";
 
     back.innerHTML = `
-      <div class="pg-tr-modal" onclick="event.stopPropagation()">
+      <div class="pg-tr-modal">
         <div class="pg-tr-head">
           <h3>${isSettingsOnly ? "Pengaturan Printer & Preview Struk 58mm" : "Struk Thermal 58mm (32 Karakter/Baris)"}</h3>
           <button type="button" class="pg-tr-x" id="tr-x" aria-label="Tutup">&times;</button>

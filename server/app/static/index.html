@@ -724,7 +724,6 @@ function apiUrl(path, method) {
       p.startsWith("/api/backup/gdrive") ||
       p.startsWith("/api/public/qris-webhook") ||
       /^\/api\/transactions\/\d+\/(void|receipt)$/.test(p) ||
-      (p.startsWith("/api/vouchers") && m !== "GET") ||
       (p.startsWith("/api/queue") && m !== "GET") ||
       (p.startsWith("/api/tournaments") && m !== "GET");
     if (isOps) return base.replace("/functions/v1/portal-api", "/functions/v1/ops-api") + path;
@@ -775,7 +774,7 @@ const isOwnerRole = () => !!(S.user && ["developer", "owner", "admin"].includes(
 const isDevRole = () => !!(S.user && S.user.role === "developer");
 const isMemberRole = () => !!(S.user && S.user.role === "member");
 function brandLogoSrc(u) {
-  const src = u || (S.brand && S.brand.logo_url) || "/static/logo.png";
+  const src = u || (S.brand && S.brand.logo_url) || "/static/logo.webp";
   return src.startsWith("/api/") ? apiBase() + src : src;
 }
 function applyBrand(b) {

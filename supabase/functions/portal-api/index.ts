@@ -2,6 +2,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 import { corsFor, withCors } from "../_shared/cors.ts";
+import { b64uDec, enc, getApiPath, getClientIp, nowIso, parsePosInt, randHex, rBody, toHex, tsEq } from "../_shared/http.ts";
+import { computePrice, DEFAULT_QRIS, detectConsole, invoiceUrl, normWa, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -12,13 +14,6 @@ const CORS: Record<string, string> = corsFor(undefined, "Authorization, Content-
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const SENSITIVE_KEYS = new Set(["fonnte_token", "fonnte_account_token", "kirimi_secret_key", "kirimi_api_key", "brevo_api_key", "resend_api_key", "telegram_bot_token", "qris_webhook_secret"]);
-function getClientIp(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip");
-  if (cf) return cf.trim().slice(0, 64);
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0].trim().slice(0, 64);
-  return (req.headers.get("x-real-ip") || "unknown").trim().slice(0, 64);
-}
 async function checkRate(bucket: string, limit: number, windowSeconds: number): Promise<Response | null> {
   const { data, error } = await db.rpc("check_rate_limit", { p_bucket: bucket, p_limit: limit, p_window_seconds: windowSeconds });
   if (error || !data) return null;
@@ -33,43 +28,15 @@ const validEmail = (e?: string | null) => !!e && e.trim().length <= 160 && /^[^\
 const WEAK_PWS = new Set(["123456", "12345678", "password", "qwerty", "111111", "000000", "654321", "123123"]);
 const PBKDF2_ITERS = 120_000;
 const MAX_IMAGE_LEN = 1_048_576; // strictly <= 1 MB base64 data URL
-const DEFAULT_QRIS = "00020101021126610016ID.CO.SHOPEE.WWW01189360091800245327800208245327800303UMI51440014ID.CO.QRIS.WWW0215ID10266707592280303UMI5204581653033605802ID5914Premium Gaming6013JAKARTA PUSAT61051061062070703A01630446A4";
-const PUB_DEFAULT = "https://premiumgaming.vercel.app";
-const enc = new TextEncoder();
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
 const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
-const toHex = (b: Uint8Array) => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
 const fromHex = (h: string) => Uint8Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.slice(i * 2, i * 2 + 2), 16));
 const b64uEnc = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
-const tsEq = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
-const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return toHex(b); };
-const nowIso = () => new Date().toISOString();
-const computePrice = (pph: number, m: number) => (m <= 0 || pph <= 0 ? 0 : Math.round(((pph * m) / 60) / 100) * 100);
-const parsePosInt = (v: unknown, min: number, max: number): number | null => {
-  const n = Number(v); return Number.isFinite(n) && Number.isInteger(n) && n >= min && n <= max ? n : null;
-};
 const isValidImageUrl = (v: string): boolean => {
   if (!v) return true;
   if (v.length > MAX_IMAGE_LEN) return false;
   return /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/.test(v) || /^https?:\/\//i.test(v);
-};
-const detectConsole = (name: string, deviceType = "ps"): string => {
-  const s = `${name}`.toLowerCase();
-  if (s.includes("ps5") || s.includes("ps 5") || s.includes("playstation 5")) return "ps5";
-  if (s.includes("ps4") || s.includes("ps 4") || s.includes("playstation 4")) return "ps4";
-  if (s.includes("ps3") || s.includes("ps 3") || s.includes("playstation 3")) return "ps3";
-  if (deviceType === "pc") return "pc";
-  return s.includes("vip") ? "ps5" : "ps4";
-};
-const normWa = (raw?: string | null) => {
-  if (!raw) return null;
-  let d = raw.replace(/\D+/g, "");
-  if (d.startsWith("00")) d = d.slice(2);
-  if (d.startsWith("08")) d = "62" + d.slice(1);
-  else if (d.startsWith("8") && d.length >= 9) d = "62" + d;
-  return d.startsWith("628") && d.length >= 10 && d.length <= 15 ? d : null;
 };
 
 function crc16(payload: string): string {
@@ -262,7 +229,6 @@ async function getBrand() {
     running_text: b?.running_text || "", public_url: b?.public_url || PUB_DEFAULT, branches: branches || [],
   };
 }
-const invoiceUrl = (pubUrl: string, tok: string) => `${pubUrl.replace(/\/+$/, "")}/invoice/${tok}`;
 async function curUser(req: Request) {
   const a = req.headers.get("authorization") || "";
   if (!a.toLowerCase().startsWith("bearer ")) return null;
@@ -284,13 +250,7 @@ async function reqRole(req: Request, role: "any" | "member" | "staff" | "owner" 
   if (role === "developer" && r !== "developer") return err(403, "forbidden", "Khusus akun master developer.");
   return u;
 }
-const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
-const getPath = (u: URL) => {
-  let p = u.pathname;
-  const idx = p.indexOf("/api/");
-  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/portal-api/, "").replace(/^\/portal-api/, "") || "/";
-  return p.length > 1 ? p.replace(/\/+$/, "") : p;
-};
+const getPath = (u: URL) => getApiPath(u, "portal-api");
 const isGenericKasir = (u?: unknown) => /^kasir[\s_-]?[12]$/i.test(String(u || "").trim());
 const DEFAULT_POINTS_CFG = { enabled: true, rate_pct: 10, start_at: "2027-01-05T17:00:00+00:00", active_now: false, value_per_point_rp: 1, universal_time_rate_rp: 20000 };
 async function getPointsConfig() {
@@ -485,7 +445,7 @@ Deno.serve(async (req: Request) => {
   try {
     if (path === "/api/health" && method === "GET") {
       const { count } = await db.from("pcs").select("*", { count: "exact", head: true });
-      return json({ status: "ok", backend: "supabase", version: "cloud-1.9.3-phase0", server_time: nowIso(), pcs_total: count || 0 });
+      return json({ status: "ok", backend: "supabase", version: "cloud-1.9.4-clean", server_time: nowIso(), pcs_total: count || 0 });
     }
     if (path === "/api/platform/branding" && method === "GET") {
       const { qris_static_payload: _, ...pub } = await getBrand();

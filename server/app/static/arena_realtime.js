@@ -99,16 +99,16 @@
     isConnected: () => connected,
   };
 
-  // CSP-safe global guards: fallback broken <img> & stop modal click bubbling
+  // CSP-safe global guards: fallback/hide broken <img> & stop modal click bubbling (.back & .backdrop)
   document.addEventListener("error", (ev) => {
     const t = ev.target;
-    if (t && t.tagName === "IMG" && t.dataset && t.dataset.fb && t.src !== location.origin + t.dataset.fb) {
-      t.src = t.dataset.fb;
-    }
+    if (!t || t.tagName !== "IMG" || !t.dataset || !t.dataset.fb) return;
+    if (t.dataset.fb === "hide") { t.style.display = "none"; return; }
+    if (t.src !== location.origin + t.dataset.fb) t.src = t.dataset.fb;
   }, true);
   document.addEventListener("click", (ev) => {
-    const m = ev.target && ev.target.closest && ev.target.closest(".modal");
-    if (m && m.parentElement && m.parentElement.classList.contains("backdrop")) {
+    const m = ev.target && ev.target.closest && ev.target.closest(".modal, #pg-tour-menu-box, .pg-tr-modal");
+    if (m && m.parentElement && (m.parentElement.classList.contains("back") || m.parentElement.classList.contains("backdrop") || m.parentElement.classList.contains("pg-tr-back") || m.parentElement.id === "pg-tour-menu")) {
       ev.stopPropagation();
     }
   }, false);

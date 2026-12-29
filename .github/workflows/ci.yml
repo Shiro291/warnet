@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  verify:
+  frontend-and-security:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,5 +16,19 @@ jobs:
           node-version: "22"
       - name: Build hashed strict-CSP bundle
         run: node tools/vercel-build.mjs
-      - name: Syntax, CSP & secret checks
+      - name: Syntax, CSP, asset, Edge hygiene & secret checks
         run: node tools/ci-check.mjs
+
+  edge-functions-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Deno check all Edge Functions
+        run: |
+          for fn in supabase/functions/*/index.ts; do
+            echo "Checking $fn..."
+            deno check "$fn"
+          done

@@ -24,7 +24,7 @@
   body{
     background:
       linear-gradient(180deg, rgba(7,9,16,.38) 0%, rgba(7,9,16,.52) 100%),
-      url("/static/tv-bg.jpg") center center / cover no-repeat fixed,
+      url("/static/tv-bg.webp") center center / cover no-repeat fixed,
       var(--bg);
     color:var(--text);font-family:var(--font-sans);
     display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased;
@@ -432,7 +432,17 @@ async function pair() {
 
   await poll();
   clearInterval(pollTimer);
-  pollTimer = setInterval(poll, 3000);
+  let lastTvPoll = Date.now();
+  if (window.ArenaRealtime) {
+    window.ArenaRealtime.on("pcs", () => { lastTvPoll = Date.now(); poll(); });
+  }
+  pollTimer = setInterval(() => {
+    const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
+    const minGap = rtOk ? 29000 : 5000;
+    if (Date.now() - lastTvPoll < minGap) return;
+    lastTvPoll = Date.now();
+    poll();
+  }, 5000);
   setInterval(() => render(false), 1000);
 })();
 </script>

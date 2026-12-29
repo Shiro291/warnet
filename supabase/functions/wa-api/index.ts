@@ -2,7 +2,8 @@
 // Verified against official docs.fonnte.com via Context7 and kirimi.id/docs.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { maskPhone } from "../_shared/money.ts";
+import { b64uDec, enc, getApiPath, rBody } from "../_shared/http.ts";
+import { maskPhone, normWa, PUB_DEFAULT } from "../_shared/money.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -16,29 +17,11 @@ async function piiDecMany(vals: Array<string | null | undefined>): Promise<Array
 }
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
-const PUB_DEFAULT = "https://premiumgaming.vercel.app";
-const enc = new TextEncoder();
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
 const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
-const b64uDec = (s: string) =>
-  Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
-const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
-const getPath = (u: URL) => {
-  let p = u.pathname;
-  const idx = p.indexOf("/api/");
-  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/wa-api/, "").replace(/^\/wa-api/, "") || "/";
-  return p.length > 1 ? p.replace(/\/+$/, "") : p;
-};
-const normWa = (raw?: unknown): string | null => {
-  if (!raw) return null;
-  let d = String(raw).replace(/\D+/g, "");
-  if (d.startsWith("00")) d = d.slice(2);
-  if (d.startsWith("08")) d = "62" + d.slice(1);
-  else if (d.startsWith("8") && d.length >= 9) d = "62" + d;
-  return d.startsWith("628") && d.length >= 10 && d.length <= 15 ? d : null;
-};
+const getPath = (u: URL) => getApiPath(u, "wa-api");
 
 async function getSet(k: string, fb: unknown = null) {
   const { data } = await db.from("app_settings").select("value_json").eq("key", k).maybeSingle();
@@ -394,7 +377,7 @@ Deno.serve(async (req: Request) => {
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "wa-api", version: "1.2.0", auto_reply: false });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "wa-api", version: "1.2.1", auto_reply: false });
 
     // Internal / staff send endpoint (Kirimi first -> Fonnte link-only fallback)
     if (path === "/api/wa/send" && method === "POST") {

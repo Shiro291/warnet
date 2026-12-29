@@ -7,6 +7,8 @@
 // Security hardened: whitelisted pay_method, CORS allowlist, username passed to Fonnte invoice, masked 500 errors.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
+import { b64uDec, enc, getApiPath, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
+import { computePrice, detectConsole, invoiceUrl, normWa, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -16,44 +18,11 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 const CORS: Record<string, string> = corsFor(undefined, "Authorization, Content-Type, X-Webhook-Secret, X-Idempotency-Key");
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
-const PUB_DEFAULT = "https://premiumgaming.vercel.app";
-const enc = new TextEncoder();
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
 const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
-const toHex = (b: Uint8Array) => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
-const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
-const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return toHex(b); };
-const nowIso = () => new Date().toISOString();
-const computePrice = (pph: number, m: number) => (m <= 0 || pph <= 0 ? 0 : Math.round(((pph * m) / 60) / 100) * 100);
-const parsePosInt = (v: unknown, min: number, max: number): number | null => {
-  const n = Number(v); return Number.isFinite(n) && Number.isInteger(n) && n >= min && n <= max ? n : null;
-};
 const isGenericKasir = (u?: unknown) => /^kasir[\s_-]?[12]$/i.test(String(u || "").trim());
-const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
-const getPath = (u: URL) => {
-  let p = u.pathname;
-  const idx = p.indexOf("/api/");
-  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/billing-api/, "").replace(/^\/billing-api/, "") || "/";
-  return p.length > 1 ? p.replace(/\/+$/, "") : p;
-};
-const normWa = (raw?: string | null) => {
-  if (!raw) return null;
-  let d = raw.replace(/\D+/g, "");
-  if (d.startsWith("00")) d = d.slice(2);
-  if (d.startsWith("08")) d = "62" + d.slice(1);
-  else if (d.startsWith("8") && d.length >= 9) d = "62" + d;
-  return d.startsWith("628") && d.length >= 10 && d.length <= 15 ? d : null;
-};
-const detectConsole = (name: string, deviceType = "ps"): string => {
-  const s = `${name}`.toLowerCase();
-  if (s.includes("ps5") || s.includes("ps 5")) return "ps5";
-  if (s.includes("ps4") || s.includes("ps 4")) return "ps4";
-  if (s.includes("ps3") || s.includes("ps 3")) return "ps3";
-  if (deviceType === "pc") return "pc";
-  return s.includes("vip") ? "ps5" : "ps4";
-};
-const invoiceUrl = (pubUrl: string, tok: string) => `${pubUrl.replace(/\/+$/, "")}/invoice/${tok}`;
+const getPath = (u: URL) => getApiPath(u, "billing-api");
 const getSet = async (k: string, fb: unknown = null) => {
   const { data } = await db.from("app_settings").select("value_json").eq("key", k).maybeSingle();
   if (!data?.value_json) return fb;
@@ -480,7 +449,7 @@ Deno.serve(async (req: Request) => {
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.6.1" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.6.2" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([

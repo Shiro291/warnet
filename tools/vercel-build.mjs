@@ -46,7 +46,6 @@ const PLAIN_ASSETS = [
   "manifest.json",
   "logo.webp",
   "logo.png",
-  "logo.jpg",
   "favicon.png",
   "qris.webp",
   "qris.jpg",

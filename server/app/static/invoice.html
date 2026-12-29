@@ -109,8 +109,8 @@ function downloadFile(inv) {
     if (!r.ok) throw new Error(inv.detail || "Struk tidak ditemukan.");
     const cafe = inv.cafe_name || "Premium Gaming";
     const items = inv.items || [];
-    const logoSrc = (inv.logo_url || "/static/logo.png").startsWith("http") || (inv.logo_url || "").startsWith("data:")
-      ? inv.logo_url : "/static/logo.png";
+    const logoSrc = (inv.logo_url || "/static/logo.webp").startsWith("http") || (inv.logo_url || "").startsWith("data:")
+      ? inv.logo_url : "/static/logo.webp";
 
     $("#root").innerHTML = `
       <div class="receipt">

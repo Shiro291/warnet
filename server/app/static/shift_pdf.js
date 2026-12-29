@@ -410,7 +410,7 @@
     d.id = "pg-rename-gate";
     d.className = "back";
     d.style.zIndex = "120";
-    d.innerHTML = `<div class="modal" style="max-width:460px;border-color:rgba(245,158,11,.6)" onclick="event.stopPropagation()">
+    d.innerHTML = `<div class="modal" style="max-width:460px;border-color:rgba(245,158,11,.6)">
       <h2 style="color:#fde68a">Wajib Ganti Username ke Nama Asli</h2>
       <div class="warnbox" style="margin:10px 0">
         Akun kamu masih memakai username bawaan <b>${esc(u.username)}</b>.
@@ -485,7 +485,7 @@
     d.id = "pg-kas-fisik-modal";
     d.className = "back";
     d.style.zIndex = "125";
-    d.innerHTML = `<div class="modal" style="max-width:460px" onclick="event.stopPropagation()">
+    d.innerHTML = `<div class="modal" style="max-width:460px">
       <h2><span>Hitung Kas Fisik Shift #${r.id}</span><button type="button" class="close" id="kf-x">x</button></h2>
       <div class="shift-rule">
         Masukkan jumlah uang fisik di laci sekarang untuk Shift #${r.id}. Angka seharusnya di laci tetap disembunyikan dulu sampai kamu kirim, supaya hasil hitungan murni.
@@ -572,7 +572,7 @@
     const fnbPaid = Number(r.fnb_tunai || 0) + Number(r.fnb_qris || 0);
     const freeCnt = Number(r.sewa_free_count || 0), freeMin = Number(r.sewa_free_minutes || 0);
     const uncountedAuto = Boolean(r.auto_closed && r.kas_fisik == null);
-    d.innerHTML = `<div class="modal" style="max-width:540px;border-color:rgba(34,197,94,.55)" onclick="event.stopPropagation()">
+    d.innerHTML = `<div class="modal" style="max-width:540px;border-color:rgba(34,197,94,.55)">
       <h2><span>${esc(contextLabel || "Laporan Shift")} - Selesai</span><button class="close" id="wr-x" aria-label="Tutup">x</button></h2>
       <div class="shift-note" style="padding:13px 14px;margin:10px 0">
         <b style="display:block;font-size:14px;margin-bottom:3px">Pengingat: Jangan lupa kirim laporan ke WhatsApp!</b>

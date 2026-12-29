@@ -1,6 +1,7 @@
 // Supabase Edge Function: ops-api (v1.6.7 - strict CORS allowlist + staff promo & voucher CRUD + cashier transparency + geofenced GPS attendance + smart QRIS webhook)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
+import { b64uDec, enc, getApiPath, nowIso, parsePosInt, randHex, rBody, tsEq } from "../_shared/http.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -14,24 +15,10 @@ async function piiDecMany(vals: Array<string | null | undefined>): Promise<Array
   const { data } = await db.rpc("pii_dec_many", { p_vals: vals.map((v) => v ?? null) });
   return Array.isArray(data) ? data.map((x) => (x == null ? null : String(x))) : vals.map((v) => (v ? String(v) : null));
 }
-const enc = new TextEncoder();
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
 const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
-const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
-const tsEq = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
-const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join(""); };
-const nowIso = () => new Date().toISOString();
-const parsePosInt = (v: unknown, min: number, max: number): number | null => {
-  const n = Number(v); return Number.isFinite(n) && Number.isInteger(n) && n >= min && n <= max ? n : null;
-};
-const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
-const getPath = (u: URL) => {
-  let p = u.pathname;
-  const idx = p.indexOf("/api/");
-  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/ops-api/, "").replace(/^\/ops-api/, "") || "/";
-  return p.length > 1 ? p.replace(/\/+$/, "") : p;
-};
+const getPath = (u: URL) => getApiPath(u, "ops-api");
 const getSet = async (k: string, fb: unknown = null) => {
   const { data } = await db.from("app_settings").select("value_json").eq("key", k).maybeSingle();
   if (!data?.value_json) return fb;
@@ -258,7 +245,7 @@ Deno.serve(async (req: Request) => {
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.7" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.8" });
 
     // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
     if (path === "/api/unit-logs" && method === "GET") {

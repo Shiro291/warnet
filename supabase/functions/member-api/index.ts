@@ -2,6 +2,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 import { corsFor, withCors } from "../_shared/cors.ts";
+import { b64uDec, enc, getApiPath, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
+import { computePrice, DEFAULT_QRIS, detectConsole, invoiceUrl, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -12,29 +14,10 @@ const CORS: Record<string, string> = corsFor(undefined, "Authorization, Content-
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const MAX_IMAGE_LEN = 1_048_576;
-const PUB_DEFAULT = "https://premiumgaming.vercel.app";
-const DEFAULT_QRIS = "00020101021126610016ID.CO.SHOPEE.WWW01189360091800245327800208245327800303UMI51440014ID.CO.QRIS.WWW0215ID10266707592280303UMI5204581653033605802ID5914Premium Gaming6013JAKARTA PUSAT61051061062070703A01630446A4";
-const enc = new TextEncoder();
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
 const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
-const toHex = (b: Uint8Array) => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
-const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
-const tsEq = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
-const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return toHex(b); };
-const nowIso = () => new Date().toISOString();
-const computePrice = (pph: number, m: number) => (m <= 0 || pph <= 0 ? 0 : Math.round(((pph * m) / 60) / 100) * 100);
-const parsePosInt = (v: unknown, min: number, max: number): number | null => {
-  const n = Number(v); return Number.isFinite(n) && Number.isInteger(n) && n >= min && n <= max ? n : null;
-};
 const isValidImageUrl = (v: string): boolean => !v || (v.length <= MAX_IMAGE_LEN && (/^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/.test(v) || /^https?:\/\//i.test(v)));
-const detectConsole = (name: string, dt = "ps"): string => {
-  const s = name.toLowerCase();
-  if (s.includes("ps5") || s.includes("ps 5")) return "ps5";
-  if (s.includes("ps4") || s.includes("ps 4")) return "ps4";
-  if (s.includes("ps3") || s.includes("ps 3")) return "ps3";
-  return dt === "pc" ? "pc" : s.includes("vip") ? "ps5" : "ps4";
-};
 function crc16(payload: string): string {
   let c = 0xffff;
   for (let i = 0; i < payload.length; i++) {
@@ -105,12 +88,7 @@ async function reqRole(req: Request, role: "member" | "staff" | "owner") {
   if (role === "owner" && !OWNER_ROLES.has(r)) return err(403, "forbidden", "Khusus pemilik (owner) / admin.");
   return u;
 }
-const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
-const getPath = (u: URL) => {
-  let p = u.pathname; const idx = p.indexOf("/api/");
-  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/member-api/, "").replace(/^\/member-api/, "") || "/";
-  return p.length > 1 ? p.replace(/\/+$/, "") : p;
-};
+const getPath = (u: URL) => getApiPath(u, "member-api");
 const mDict = (m: Record<string, unknown>) => ({
   id: m.id, kode: m.kode, nama: m.nama, hp: m.hp, email: m.email, saldo: m.saldo, poin: m.poin,
   stamp: m.stamp, tier: m.tier, discount_pct: m.discount_pct, saved_minutes: m.saved_minutes,
@@ -192,7 +170,7 @@ Deno.serve(async (req: Request) => {
   const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.4.0", qris_mode: "hybrid", unique_code_max: 99 });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "member-api", version: "3.4.1", qris_mode: "hybrid", unique_code_max: 99 });
 
     if (path === "/api/public/qris-payload" && method === "GET") {
       const amt = Math.max(0, Math.round(Number(url.searchParams.get("amount") || 0)));

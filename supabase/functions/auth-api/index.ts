@@ -1,12 +1,16 @@
-// Supabase Edge Function: auth-api (v1.2.0 - rate limits, 2FA enforced on Google Sign-In, owner lock check, Fonnte username vars, masked errors)
+// Supabase Edge Function: auth-api (v1.3.0 - race-free CORS, escaped email HTML, Google rate limit, _shared helpers)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
+import { b64uDec, enc, getApiPath, getClientIp, nowIso, randHex, rBody, toHex, tsEq } from "../_shared/http.ts";
+import { normWa } from "../_shared/money.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-let CORS: Record<string, string> = corsFor();
+const CORS: Record<string, string> = corsFor();
+const escHtml = (v: unknown): string =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c));
 async function piiDec(val?: unknown): Promise<string | null> {
   if (val == null || val === "") return null;
   const s = String(val);
@@ -24,13 +28,6 @@ async function decUser(u: Record<string, unknown> | null): Promise<Record<string
   const [wa, em, totp] = await Promise.all([piiDec(u.whatsapp), piiDec(u.email), piiDec(u.totp_secret)]);
   return { ...u, whatsapp: wa, email: em, totp_secret: totp };
 }
-function getClientIp(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip");
-  if (cf) return cf.trim().slice(0, 64);
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0].trim().slice(0, 64);
-  return (req.headers.get("x-real-ip") || "unknown").trim().slice(0, 64);
-}
 async function checkRate(bucket: string, limit: number, windowSeconds: number): Promise<Response | null> {
   const { data, error } = await db.rpc("check_rate_limit", { p_bucket: bucket, p_limit: limit, p_window_seconds: windowSeconds });
   if (error || !data) return null;
@@ -44,26 +41,12 @@ async function checkRate(bucket: string, limit: number, windowSeconds: number): 
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const PBKDF2_ITERS = 120_000;
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-const enc = new TextEncoder();
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
 const err = (status: number, code: string, detail: string) => json({ code, detail }, status);
-const toHex = (b: Uint8Array) => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
 const fromHex = (h: string) => Uint8Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.slice(i * 2, i * 2 + 2), 16));
 const b64uEnc = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const b64uDec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + (s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "")), (c) => c.charCodeAt(0));
-const tsEq = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
-const randHex = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return toHex(b); };
 const randOtp = () => { const b = new Uint32Array(1); crypto.getRandomValues(b); return String(100000 + (b[0] % 900000)); };
-const nowIso = () => new Date().toISOString();
-const normWa = (raw?: string | null) => {
-  if (!raw) return null;
-  let d = raw.replace(/\D+/g, "");
-  if (d.startsWith("00")) d = d.slice(2);
-  if (d.startsWith("08")) d = "62" + d.slice(1);
-  else if (d.startsWith("8") && d.length >= 9) d = "62" + d;
-  return d.startsWith("628") && d.length >= 10 && d.length <= 15 ? d : null;
-};
 const validEmail = (e?: string | null) => !!e && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
 
 async function sha256Hex(s: string): Promise<string> {
@@ -154,13 +137,7 @@ const getSet = async (k: string, fb: unknown = null) => {
   try { return JSON.parse(data.value_json); } catch { return fb; }
 };
 const setSet = (k: string, v: unknown) => db.from("app_settings").upsert({ key: k, value_json: JSON.stringify(v), updated_at: nowIso() });
-const rBody = async (req: Request): Promise<Record<string, unknown>> => { try { return await req.json(); } catch { return {}; } };
-const getPath = (u: URL) => {
-  let p = u.pathname;
-  const idx = p.indexOf("/api/");
-  p = idx >= 0 ? p.slice(idx) : p.endsWith("/api") ? "/api" : p.replace(/^\/functions\/v1\/auth-api/, "").replace(/^\/auth-api/, "") || "/";
-  return p.length > 1 ? p.replace(/\/+$/, "") : p;
-};
+const getPath = (u: URL) => getApiPath(u, "auth-api");
 const uDict = (u: Record<string, unknown>) => ({
   id: u.id, username: u.username, full_name: u.full_name, role: u.role,
   whatsapp: u.whatsapp, email: u.email, email_verified: Boolean(u.email_verified),
@@ -238,35 +215,38 @@ async function sendEmail(to: string, subject: string, html: string) {
 }
 
 function renderOtpEmailHtml(cafeName: string, username: string, code: string, purposeLabel: string): string {
+  const cName = escHtml(cafeName), uName = escHtml(username), otp = escHtml(code), purp = escHtml(purposeLabel);
   return `<!doctype html><html lang="id"><body style="margin:0;padding:24px;background:#09090d;font-family:Arial,sans-serif;color:#ededf2;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;margin:0 auto;background:#111117;border:1px solid #242432;border-radius:14px;overflow:hidden;">
-    <tr><td style="padding:20px 24px;border-bottom:1px solid #242432;background:#171721;"><div style="font-size:18px;font-weight:700;color:#0ea5e9;">${cafeName}</div><div style="font-size:12px;color:#9898aa;">Verifikasi Keamanan Akun (2FA)</div></td></tr>
+    <tr><td style="padding:20px 24px;border-bottom:1px solid #242432;background:#171721;"><div style="font-size:18px;font-weight:700;color:#0ea5e9;">${cName}</div><div style="font-size:12px;color:#9898aa;">Verifikasi Keamanan Akun (2FA)</div></td></tr>
     <tr><td style="padding:24px;text-align:center;">
-      <div style="font-size:14px;margin-bottom:14px;">Halo <b>${username}</b>, gunakan kode berikut untuk ${purposeLabel}:</div>
-      <div style="display:inline-block;padding:14px 28px;background:#09090d;border:1px solid #0ea5e9;border-radius:10px;font-family:monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#0ea5e9;">${code}</div>
+      <div style="font-size:14px;margin-bottom:14px;">Halo <b>${uName}</b>, gunakan kode berikut untuk ${purp}:</div>
+      <div style="display:inline-block;padding:14px 28px;background:#09090d;border:1px solid #0ea5e9;border-radius:10px;font-family:monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#0ea5e9;">${otp}</div>
       <p style="font-size:12.5px;color:#9898aa;margin:18px 0 0;">Berlaku <b>10 menit</b>. Jangan bagikan kode ini kepada siapa pun.</p>
     </td></tr>
-    <tr><td style="padding:12px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">${cafeName} · ArenaOS</td></tr>
+    <tr><td style="padding:12px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">${cName} · ArenaOS</td></tr>
   </table></body></html>`;
 }
 function renderInvoiceEmailHtml(opts: { cafeName: string; customerName: string; invoiceNo: string; unitName: string; detail: string; payMethod: string; soldAt: string; totalRp: string; invoiceUrl: string }): string {
+  const safeUrl = /^https?:\/\//i.test(opts.invoiceUrl) ? escHtml(opts.invoiceUrl) : "https://premiumgaming.vercel.app";
+  const cName = escHtml(opts.cafeName);
   return `<!doctype html><html lang="id"><body style="margin:0;padding:24px;background:#09090d;font-family:Arial,sans-serif;color:#ededf2;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#111117;border:1px solid #242432;border-radius:14px;overflow:hidden;">
-    <tr><td style="padding:20px 24px;border-bottom:1px solid #242432;background:#171721;"><div style="font-size:18px;font-weight:700;color:#0ea5e9;">${opts.cafeName}</div><div style="font-size:12px;color:#9898aa;">Struk Digital / Invoice Resmi</div></td></tr>
+    <tr><td style="padding:20px 24px;border-bottom:1px solid #242432;background:#171721;"><div style="font-size:18px;font-weight:700;color:#0ea5e9;">${cName}</div><div style="font-size:12px;color:#9898aa;">Struk Digital / Invoice Resmi</div></td></tr>
     <tr><td style="padding:22px 24px;">
-      <div style="font-size:14px;margin-bottom:12px;">Halo <b>${opts.customerName}</b>, terima kasih telah bermain di ${opts.cafeName}.</div>
+      <div style="font-size:14px;margin-bottom:12px;">Halo <b>${escHtml(opts.customerName)}</b>, terima kasih telah bermain di ${cName}.</div>
       <table width="100%" cellspacing="0" cellpadding="6" style="font-size:13px;background:#09090d;border:1px solid #242432;border-radius:10px;margin-bottom:16px;">
-        <tr><td style="color:#9898aa;">No. Struk</td><td align="right" style="font-weight:600;">${opts.invoiceNo}</td></tr>
-        <tr><td style="color:#9898aa;">Unit / Meja</td><td align="right">${opts.unitName}</td></tr>
-        <tr><td style="color:#9898aa;">Detail</td><td align="right">${opts.detail}</td></tr>
-        <tr><td style="color:#9898aa;">Metode Bayar</td><td align="right">${opts.payMethod}</td></tr>
-        <tr><td style="color:#9898aa;">Waktu</td><td align="right">${opts.soldAt}</td></tr>
-        <tr><td style="border-top:1px solid #242432;padding-top:10px;font-weight:700;">Total</td><td align="right" style="border-top:1px solid #242432;padding-top:10px;font-size:18px;font-weight:700;color:#22c55e;">${opts.totalRp}</td></tr>
+        <tr><td style="color:#9898aa;">No. Struk</td><td align="right" style="font-weight:600;">${escHtml(opts.invoiceNo)}</td></tr>
+        <tr><td style="color:#9898aa;">Unit / Meja</td><td align="right">${escHtml(opts.unitName)}</td></tr>
+        <tr><td style="color:#9898aa;">Detail</td><td align="right">${escHtml(opts.detail)}</td></tr>
+        <tr><td style="color:#9898aa;">Metode Bayar</td><td align="right">${escHtml(opts.payMethod)}</td></tr>
+        <tr><td style="color:#9898aa;">Waktu</td><td align="right">${escHtml(opts.soldAt)}</td></tr>
+        <tr><td style="border-top:1px solid #242432;padding-top:10px;font-weight:700;">Total</td><td align="right" style="border-top:1px solid #242432;padding-top:10px;font-size:18px;font-weight:700;color:#22c55e;">${escHtml(opts.totalRp)}</td></tr>
       </table>
-      <div style="text-align:center;margin:18px 0 8px;"><a href="${opts.invoiceUrl}" style="display:inline-block;padding:12px 22px;background:#0ea5e9;color:#04121d;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;">Unduh Struk Digital</a></div>
-      <div style="font-size:11px;color:#6e6e82;text-align:center;">Link: <a href="${opts.invoiceUrl}" style="color:#0ea5e9;word-break:break-all;">${opts.invoiceUrl}</a></div>
+      <div style="text-align:center;margin:18px 0 8px;"><a href="${safeUrl}" style="display:inline-block;padding:12px 22px;background:#0ea5e9;color:#04121d;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;">Unduh Struk Digital</a></div>
+      <div style="font-size:11px;color:#6e6e82;text-align:center;">Link: <a href="${safeUrl}" style="color:#0ea5e9;word-break:break-all;">${safeUrl}</a></div>
     </td></tr>
-    <tr><td style="padding:12px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">${opts.cafeName} · ArenaOS</td></tr>
+    <tr><td style="padding:12px 24px;border-top:1px solid #242432;font-size:11px;color:#6e6e82;text-align:center;">${cName} · ArenaOS</td></tr>
   </table></body></html>`;
 }
 
@@ -296,12 +276,13 @@ async function verifyOtp(userId: number, code: string, purpose?: string): Promis
 }
 
 Deno.serve(async (req: Request) => {
-  CORS = corsFor(req);
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const reqCors = corsFor(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
+  const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   const ip = getClientIp(req);
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "auth-api", version: "1.2.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "auth-api", version: "1.3.0" });
 
     // Public auth config (Google Client ID + whether email provider is ready)
     if (path === "/api/auth/providers" && method === "GET") {
@@ -379,8 +360,10 @@ Deno.serve(async (req: Request) => {
       return json({ access_token: await signJwt(user), token_type: "bearer", user: uDict(user) });
     }
 
-    // Google Sign-In / Sign-Up via verified Google ID token
+    // Google Sign-In / Sign-Up via verified Google ID token (rate limited)
     if (path === "/api/auth/google" && method === "POST") {
+      const googIpLim = await checkRate(`goog:ip:${ip}`, 15, 60);
+      if (googIpLim) return googIpLim;
       const b = await rBody(req);
       const idToken = String(b.credential || "").trim();
       const configuredCid = String((await getSet("google_client_id", "")) || "").trim();
@@ -615,4 +598,6 @@ Deno.serve(async (req: Request) => {
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di auth-api.`);
   } catch (e) { console.error("auth-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
+  };
+  return withCors(await handle(), reqCors);
 });

@@ -284,7 +284,7 @@
     menuEl = document.createElement("div");
     menuEl.id = "pg-tour-menu";
     menuEl.onclick = e => { if (e.target === menuEl) closeTour(); };
-    menuEl.innerHTML = `<div id="pg-tour-menu-box" onclick="event.stopPropagation()">
+    menuEl.innerHTML = `<div id="pg-tour-menu-box">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
         <div>
           <h3 style="margin:0;font-size:18px;color:#fff">Panduan Interaktif Premium Gaming</h3>

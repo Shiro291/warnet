@@ -794,19 +794,34 @@
       window.S.pcs.forEach((p) => items.push({ label: `Unit: ${p.name} (${p.status})`, run: () => window.openPc && window.openPc(p.id) }));
     }
     openModal("Cari Cepat & Aksi (Ctrl+K)", `
-      <input class="ae-inp" id="ae-cmd-q" placeholder="Ketik unit, tab, atau aksi..." autofocus>
-      <div id="ae-cmd-list" style="margin-top:10px;max-height:50vh;overflow:auto"></div>
+      <input class="ae-inp" id="ae-cmd-q" placeholder="Ketik unit, tab, atau aksi..." autofocus aria-label="Cari perintah atau unit">
+      <div id="ae-cmd-list" style="margin-top:10px;max-height:50vh;overflow:auto" role="listbox"></div>
     `, { narrow: true });
-    const render = (q) => {
-      const f = items.filter((i) => !q || i.label.toLowerCase().includes(q));
+    let selIdx = 0;
+    let curList = items;
+    const paint = () => {
       const box = el("ae-cmd-list");
-      box.innerHTML = f.map((i, idx) => `<div class="ae-cmd-item" data-idx="${idx}"><span>${escHtml(i.label)}</span><small style="color:var(--muted)">Enter</small></div>`).join("");
+      box.innerHTML = curList.length
+        ? curList.map((i, idx) => `<div class="ae-cmd-item" data-idx="${idx}" role="option" aria-selected="${idx === selIdx}" style="${idx === selIdx ? "background:var(--surface3,#1f2638);border-color:var(--neon-blue,#0ea5e9)" : ""}"><span>${escHtml(i.label)}</span><small style="color:var(--muted)">${idx === selIdx ? "Enter ↵" : ""}</small></div>`).join("")
+        : `<div style="color:var(--muted);padding:12px;text-align:center">Tidak ada hasil.</div>`;
       box.querySelectorAll(".ae-cmd-item").forEach((row) => {
-        row.addEventListener("click", () => { closeModal(); f[Number(row.dataset.idx)].run(); });
+        row.addEventListener("click", () => { closeModal(); curList[Number(row.dataset.idx)].run(); });
       });
     };
+    const render = (q) => {
+      curList = items.filter((i) => !q || i.label.toLowerCase().includes(q));
+      selIdx = 0;
+      paint();
+    };
     render("");
-    el("ae-cmd-q").addEventListener("input", (e) => render(e.target.value.trim().toLowerCase()));
+    const qInp = el("ae-cmd-q");
+    qInp.addEventListener("input", (e) => render(e.target.value.trim().toLowerCase()));
+    qInp.addEventListener("keydown", (e) => {
+      if (!curList.length) return;
+      if (e.key === "ArrowDown") { e.preventDefault(); selIdx = (selIdx + 1) % curList.length; paint(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); selIdx = (selIdx - 1 + curList.length) % curList.length; paint(); }
+      else if (e.key === "Enter") { e.preventDefault(); const pick = curList[selIdx]; closeModal(); if (pick) pick.run(); }
+    });
   }
 
   // ---- Attendance Badge inside Serah Terima Modal ----
@@ -835,13 +850,14 @@
   // ---- Member Tier Progression + Referral + PWA Install Card ----
   async function enhanceMemberView() {
     if (!isMember()) return;
-    const root = el("member-root") || el("app") || document.body;
+    const mbrMain = el("mbr-main");
+    const root = mbrMain ? mbrMain.parentNode : (el("member-root") || el("app"));
     if (!root || el("ae-mem-card")) return;
     try {
       const prog = await arena("/api/member/progression");
       const card = document.createElement("div");
       card.id = "ae-mem-card";
-      card.style.cssText = "background:var(--surface,#111520);border:1px solid var(--line-strong,#333d57);border-radius:12px;padding:14px;margin:12px 0";
+      card.style.cssText = "background:var(--surface,#111520);border:1px solid var(--line-strong,#333d57);border-radius:12px;padding:14px;margin:0 0 14px";
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <div><small style="color:var(--muted);font-weight:600">LEVEL MEMBER</small><div style="font-size:18px;font-weight:700">${escHtml(prog.tier)} <small style="font-size:12px;color:#7dd3fc">${prog.total_hours_played} jam main</small></div></div>
@@ -853,7 +869,8 @@
           ${prog.saved_credit_rp > 0 ? `<div style="color:#86efac;margin-top:4px">Kredit waktu tersimpan: ${rp(prog.saved_credit_rp)}</div>` : ""}
           ${!prog.has_referrer ? `<div style="display:flex;gap:6px;margin-top:6px"><input class="ae-inp" id="ae-ref-in" placeholder="Punya kode teman?" style="max-width:190px"><button type="button" class="ae-qbtn green" id="ae-ref-go">Pakai</button></div>` : ""}
         </div>`;
-      root.insertBefore(card, root.firstChild);
+      if (mbrMain) root.insertBefore(card, mbrMain);
+      else root.insertBefore(card, root.firstChild);
       const pi = el("ae-pwa-inst");
       if (pi) pi.addEventListener("click", async () => { state.deferredInstall.prompt(); await state.deferredInstall.userChoice; state.deferredInstall = null; pi.remove(); });
       const rg = el("ae-ref-go");
@@ -923,7 +940,7 @@
     for (const m of mutations) {
       for (const n of m.addedNodes) {
         if (n.nodeType !== 1) continue;
-        if (n.id === "grid-bar" || n.id === "xlist" || n.id === "st-next" || n.classList.contains("backdrop") || n.classList.contains("shell") || (n.querySelector && n.querySelector("#grid-bar, #xlist, #st-next"))) {
+        if (n.id === "grid-bar" || n.id === "xlist" || n.id === "st-next" || n.id === "mbr-main" || n.classList.contains("backdrop") || n.classList.contains("back") || n.classList.contains("shell") || (n.querySelector && n.querySelector("#grid-bar, #xlist, #st-next, #mbr-main"))) {
           needs = true; break;
         }
       }

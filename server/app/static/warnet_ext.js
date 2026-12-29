@@ -65,10 +65,10 @@ async function openQrisModal(amount, label) {
   const b = (typeof S !== "undefined" && S.brand) || {};
   const merchant = b.qris_merchant_name || "PREMIUM GAMING - GAME";
   const nmid = b.qris_nmid || "ID1026670759228";
-  const logoSrc = typeof brandLogoSrc === "function" ? brandLogoSrc(b.logo_url) : "/static/logo.png";
+  const logoSrc = typeof brandLogoSrc === "function" ? brandLogoSrc(b.logo_url) : "/static/logo.webp";
   // Hybrid QRIS (010211 + Tag 54 + CRC-16) via member-api v2: auto-fills exact amount on ShopeePay without expired-order error.
   const qrisHybridSvg = apiUrl(`/api/public/qris-svg?amount=${amt}`);
-  const staticImg = "/static/qris.jpg";
+  const staticImg = "/static/qris.webp";
   const d = document.createElement("div");
   d.className = "back";
   d.innerHTML = `<div class="modal" style="max-width:420px;text-align:center">
@@ -1403,8 +1403,14 @@ window.renderMemberShell = async function () {
     };
   });
   await loadMemberData(false);
+  let lastMbrPoll = 0;
   S.memberTimer = setInterval(() => {
-    if (isMemberRole()) loadMemberData(false);
+    if (document.hidden || !isMemberRole()) return;
+    const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
+    const minGap = rtOk ? 29000 : 10000;
+    if (Date.now() - lastMbrPoll < minGap) return;
+    lastMbrPoll = Date.now();
+    loadMemberData(false);
   }, 10000);
 };
 
@@ -1423,7 +1429,7 @@ async function loadMemberData(showToast) {
 }
 
 setInterval(() => {
-  if (!isMemberRole() || !MBR_DATA.live) return;
+  if (document.hidden || !isMemberRole() || !MBR_DATA.live) return;
   document.querySelectorAll("[data-mrem]").forEach(el => {
     const uid = +el.dataset.mrem;
     const u = (MBR_DATA.live.units || []).find(x => x.id === uid);
@@ -2962,7 +2968,15 @@ async function pollPendingOrders() {
   } catch (e) {}
 }
 
-setInterval(pollPendingOrders, 6000);
+let LAST_ORDER_POLL = 0;
+setInterval(() => {
+  if (document.hidden) return;
+  const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
+  const minGap = rtOk ? 44000 : 10000;
+  if (Date.now() - LAST_ORDER_POLL < minGap) return;
+  LAST_ORDER_POLL = Date.now();
+  pollPendingOrders();
+}, 6000);
 setTimeout(pollPendingOrders, 2200);
 document.addEventListener("pointerdown", () => { try { ensureAudio(); } catch (e) {} }, { once: true });
 
