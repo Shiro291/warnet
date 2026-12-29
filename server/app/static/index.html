@@ -583,11 +583,12 @@ tr:hover td{background:rgba(255,255,255,.025)}
 .lp-feat h4{margin:0 0 6px;font-size:14.5px;font-weight:600;color:var(--text)}
 .lp-feat p{margin:0;color:var(--muted);font-size:13px;line-height:1.58}
 .lp-prices{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
-.lp-price-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px}
-.lp-price-card .name-wrap{display:flex;flex-direction:column;gap:4px}
-.lp-price-card .name{font-size:15px;font-weight:600;white-space:nowrap}
-.lp-price-card .val-wrap{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.lp-price-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px 16px}
+.lp-price-card .name-wrap{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 180px}
+.lp-price-card .name{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.lp-price-card .val-wrap{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0}
 .lp-price-card .val{font:700 20px var(--font-mono);color:var(--text);white-space:nowrap}
+@media(max-width:480px){.lp-price-card{flex-direction:column;align-items:flex-start}.lp-price-card .val-wrap{align-items:flex-start}.lp-price-card .val{white-space:normal}}
 .lp-price-card .unit{font-size:12px;color:var(--muted);font-family:var(--font-sans)}
 .lp-cta-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .lp-footer{margin-top:56px;padding:20px 0;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;color:var(--subtle);font-size:12.5px}
@@ -764,6 +765,7 @@ const S = {
   ws: null, wsOk: false, tab: "grid", screenTimer: null,
   alarms: new Map(), beeped: new Map(), audioCtx: null, memberTimer: null,
 };
+window.S = S;
 const isOwnerRole = () => !!(S.user && ["developer", "owner", "admin"].includes(S.user.role));
 const isDevRole = () => !!(S.user && S.user.role === "developer");
 const isMemberRole = () => !!(S.user && S.user.role === "member");
@@ -1034,7 +1036,7 @@ async function renderLanding() {
           const df = String(pr.device_filter || "all").toLowerCase();
           const unitTxt = df === "all" ? "Semua PS" : "Khusus " + df.split(",").map(s => s.trim().toUpperCase()).join(" & ");
           return `<div class="lp-price-card" style="border-color:rgba(168,85,247,.45);background:rgba(168,85,247,.1)">
-            <div class="name-wrap"><span class="name" style="color:#e9d5ff">${esc(pr.nama)} <span class="promo-chip" style="background:var(--purple-soft);border-color:rgba(168,85,247,.45);color:#d8b4fe">PROMO</span></span><span class="small muted">${esc(unitTxt)} · Min. main ${Math.round(pr.min_minutes / 60 * 10) / 10} jam${pr.kelipatan ? " (berlaku kelipatan)" : ""}${exp ? " · Berlaku s/d sebelum " + esc(exp) : ""}</span></div>
+            <div class="name-wrap"><span class="name" style="color:#e9d5ff">${esc(pr.nama)} <span class="promo-chip" style="background:var(--purple-soft);border-color:rgba(168,85,247,.45);color:#d8b4fe">PROMO</span></span><span class="small muted">${esc(unitTxt)} · Min. main ${Math.round(pr.min_minutes / 60 * 10) / 10} jam${pr.kelipatan ? " (berlaku kelipatan)" : ""}${exp ? " · Berlaku s/d " + esc(exp) : ""}</span></div>
             <div class="val-wrap"><span class="val" style="color:#d8b4fe;font-size:15px">${esc(bonusTxt)}</span></div>
           </div>`;
         }).join("") : "";

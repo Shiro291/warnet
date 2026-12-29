@@ -883,15 +883,20 @@
   }
 
   // ---- Boot & DOM Observer ----
+  let loadedForUser = null;
   function tick() {
     injectStyles();
     if (isStaff()) {
+      const uid = window.S && window.S.user ? window.S.user.id : "staff";
+      if (loadedForUser !== uid) { loadedForUser = uid; refreshArenaState(); }
       injectActionBar();
       injectExpensePresets();
       enhanceUnitCards();
       annotateHandoverSelect();
     } else if (isMember()) {
       enhanceMemberView();
+    } else {
+      loadedForUser = null;
     }
   }
 
