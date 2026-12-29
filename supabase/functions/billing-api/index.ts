@@ -7,8 +7,8 @@
 // Security hardened: whitelisted pay_method, CORS allowlist, username passed to Fonnte invoice, masked 500 errors.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { b64uDec, enc, getApiPath, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
-import { computePrice, detectConsole, invoiceUrl, normWa, PUB_DEFAULT } from "../_shared/money.ts";
+import { b64uDec, enc, fetchWithTimeout, getApiPath, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
+import { computePrice, detectConsole, invoiceUrl, normWa, pickHappyHourPrice, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -96,15 +96,11 @@ async function sendWaHub(target: string, templateSlug: string, vars: Record<stri
   const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   if (supaUrl && srk) {
     try {
-      const ac = new AbortController();
-      const tm = setTimeout(() => ac.abort(), 7000);
-      const r = await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+      const r = await fetchWithTimeout(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
         body: JSON.stringify({ receiver: wa, template_slug: templateSlug, vars }),
-        signal: ac.signal,
-      });
-      clearTimeout(tm);
+      }, 7000);
       if (r.ok) {
         const d = await r.json().catch(() => ({}));
         return { ok: Boolean(d.ok), provider: d.provider || "fonnte", reason: d.reason || null };
@@ -115,7 +111,7 @@ async function sendWaHub(target: string, templateSlug: string, vars: Record<stri
   const tok = String(Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim();
   if (!en || !tok) return { ok: false, reason: "fonnte_not_configured" };
   try {
-    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
+    const r = await fetchWithTimeout("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) }, 9000);
     const d = await r.json().catch(() => ({}));
     return { ok: Boolean(r.ok && d.status !== false), provider: "fonnte", reason: d.reason || null };
   } catch (e) { return { ok: false, reason: String(e) }; }
@@ -329,6 +325,27 @@ async function awardPoints(memberId: unknown, amountPaid: number, ref: string, a
     return error ? 0 : Math.max(0, Number(data || 0));
   } catch { return 0; }
 }
+async function recordPlayActivity(memberId: unknown, minutes: number, paidRp: number, ref: string, actor: string): Promise<void> {
+  const mid = Number(memberId || 0), mins = Math.max(0, Math.floor(Number(minutes) || 0));
+  if (!mid || mins <= 0) return;
+  try {
+    await db.rpc("record_member_play_activity_atomic", {
+      p_member_id: mid, p_minutes: mins, p_paid_rp: Math.max(0, Math.floor(Number(paidRp) || 0)),
+      p_ref: ref.slice(0, 120), p_actor: actor.slice(0, 64),
+    });
+  } catch { /* non-blocking best effort */ }
+}
+async function resolveHourlyRate(tier: Record<string, unknown> | null): Promise<{ price_per_hour: number; happy_hour_name: string | null }> {
+  const fallback = Number(tier?.price_per_hour || 0);
+  if (!tier || fallback <= 0) return { price_per_hour: fallback, happy_hour_name: null };
+  try {
+    const { data: rules } = await db.from("happy_hour_rules").select("*").eq("is_active", true);
+    const hh = pickHappyHourPrice(rules || [], tier.id ? Number(tier.id) : null, fallback);
+    return { price_per_hour: hh.price, happy_hour_name: hh.rule_name };
+  } catch {
+    return { price_per_hour: fallback, happy_hour_name: null };
+  }
+}
 async function deductPointsRefundDetail(memberId: unknown, refundAmt: number, ref: string, actor: string, earnedAt?: string | null): Promise<{ deducted: number; owed: number; shortfall: number }> {
   const mid = Number(memberId || 0), amt = Math.floor(Number(refundAmt) || 0);
   if (!mid || amt <= 0) return { deducted: 0, owed: 0, shortfall: 0 };
@@ -492,10 +509,12 @@ Deno.serve(async (req: Request) => {
       const pay = String(url.searchParams.get("pay_method") || "tunai").toLowerCase();
       const cModel = url.searchParams.get("console_model") || "";
       const t = tid ? (await db.from("pricing").select("*").eq("id", tid).maybeSingle()).data : null;
-      const baseAmt = pay === "free" ? 0 : (t ? computePrice(t.price_per_hour, mins) : 0);
+      const effRate = t ? await resolveHourlyRate(t) : { price_per_hour: 0, happy_hour_name: null };
+      const baseAmt = pay === "free" ? 0 : (t ? computePrice(effRate.price_per_hour, mins) : 0);
       const promo = pay === "free" ? { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] } : await evalAutoPromos(mins, t?.tier_name, cModel);
       return json({
         tier: t?.tier_name || "PS", minutes: mins, amount: Math.max(0, baseAmt - promo.discount_auto), base_amount: baseAmt,
+        price_per_hour: effRate.price_per_hour, happy_hour_name: effRate.happy_hour_name,
         promo_preview: { ...promo, total_minutes: mins + promo.bonus_minutes },
       });
     }
@@ -522,10 +541,12 @@ Deno.serve(async (req: Request) => {
         const tierName = tier?.tier_name || String(pc.console_model || "PS").toUpperCase();
         const applyPromo = pay !== "free" && !body.is_open_billing && body.apply_promo !== false && mins > 0;
         const promo = applyPromo ? await evalAutoPromos(mins, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
+        const effRate = await resolveHourlyRate(tier);
         const totM = mins + useS + promo.bonus_minutes;
-        const manualDisc = Math.max(0, Math.floor(Number(body.discount_amount) || 0));
+        const grossAmt = mins > 0 && tier ? computePrice(effRate.price_per_hour, mins) : 0;
+        const manualDisc = Math.max(0, Math.min(grossAmt, Math.floor(Number(body.discount_amount) || 0)));
         const disc = pay === "free" ? 0 : (manualDisc > 0 ? manualDisc : promo.discount_auto);
-        const amt = pay === "free" ? 0 : Math.max(0, (mins > 0 && tier ? computePrice(tier.price_per_hour, mins) : 0) - disc);
+        const amt = pay === "free" ? 0 : Math.max(0, grossAmt - disc);
         let mName: string | null = null, mUser: string | null = null, mWa: string | null = null;
         if (body.member_id) {
           const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
@@ -563,7 +584,7 @@ Deno.serve(async (req: Request) => {
         if (shBlock) { await clearIdempotency(idem.key); return shBlock; }
         await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "replaced" }).eq("pc_id", pc.id).eq("status", "active");
         const { data: sess } = await db.from("sessions").insert({ pc_id: pc.id, tier_id: tier?.id || null, tier_name: tierName, status: "active", started_at: nowIso(), expires_at: expIso, minutes_purchased: totM, total_paid: amt, created_by: u.id, cashier: u.username, is_open_billing: Boolean(body.is_open_billing), member_id: body.member_id ? Number(body.member_id) : null }).select().single();
-        const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tierName, price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), start_time: nowIso(), end_time: expIso, duration_minutes: mins + useS, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
+        const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tierName, price_per_hour: pay === "free" ? 0 : effRate.price_per_hour, start_time: nowIso(), end_time: expIso, duration_minutes: mins + useS, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: [body.note ? String(body.note) : "", effRate.happy_hour_name ? `[${effRate.happy_hour_name}]` : ""].filter(Boolean).join(" ").trim() || null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
         if (promo.matched_promos.length) await applyAutoPromos(pc, sess?.id || null, tierName, expIso, sh?.id || null, String(u.username), body.member_id ? Number(body.member_id) : null, promo);
         await db.from("pcs").update({ status: "in_use", active_tier: tierName, session_started_at: nowIso(), session_expires_at: expIso, session_cashier: u.username, session_minutes: totM, session_total_paid: amt, session_member_id: body.member_id ? Number(body.member_id) : null, session_member_name: mName, is_open_billing: Boolean(body.is_open_billing), is_paused: false }).eq("id", pc.id);
         if (mWa) await sendWaHub(
@@ -585,7 +606,10 @@ Deno.serve(async (req: Request) => {
         const pointsEarned = (body.member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
           ? await awardPoints(body.member_id, amt, tx?.id ? `TX-${tx.id}` : `SES-${sess?.id || Date.now()}`, String(u.username))
           : 0;
-        const out = { session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
+        if (body.member_id && (mins + useS) > 0) {
+          await recordPlayActivity(body.member_id, mins + useS, amt, tx?.id ? `TX-${tx.id}` : `SES-${sess?.id || Date.now()}`, String(u.username));
+        }
+        const out = { session: sess, transaction: tx, invoice_url: invUrl, happy_hour_name: effRate.happy_hour_name, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 201, out);
         await broadcastPing(["pcs", "shifts"]);
         return json(out, 201);
@@ -617,27 +641,31 @@ Deno.serve(async (req: Request) => {
         const tierName = tier?.tier_name || String(pc.active_tier || pc.console_model || "PS").toUpperCase();
         const applyPromo = pay !== "free" && body.apply_promo !== false;
         const promo = applyPromo ? await evalAutoPromos(addM, tierName, pc.console_model) : { bonus_minutes: 0, bonus_items: [], discount_auto: 0, matched_promos: [] };
-        const amt = pay === "free" ? 0 : Math.max(0, (tier ? computePrice(tier.price_per_hour, addM) : 0) - promo.discount_auto);
+        const effRate = await resolveHourlyRate(tier);
+        const amt = pay === "free" ? 0 : Math.max(0, (tier ? computePrice(effRate.price_per_hour, addM) : 0) - promo.discount_auto);
         const totalAddM = addM + promo.bonus_minutes;
         const newExpIso = new Date(Math.max(Date.now(), ce) + totalAddM * 60_000).toISOString();
         const rTok = randHex(12), b = await getBrand();
         const { shift: sh, blocked: shBlock } = await requireShiftForCash(pay);
         if (shBlock) { await clearIdempotency(idem.key); return shBlock; }
-        await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: (pc.session_minutes || 0) + totalAddM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
+        await db.from("pcs").update({ status: "in_use", active_tier: tierName, is_paused: false, session_expires_at: newExpIso, session_minutes: (pc.session_minutes || 0) + totalAddM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
         const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
         if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: (actSess.minutes_added || 0) + totalAddM, total_paid: (actSess.total_paid || 0) + amt }).eq("id", actSess.id);
         const { data: tx } = await db.from("transactions").insert({
           pc_id: pc.id, pc_name: pc.name, session_id: actSess?.id || null, kind: "add_time", tier: tierName,
-          price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), duration_minutes: addM,
+          price_per_hour: pay === "free" ? 0 : effRate.price_per_hour, duration_minutes: addM,
           amount_paid: amt, discount_amount: pay === "free" ? 0 : promo.discount_auto, pay_method: pay,
-          shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null,
+          shift_id: sh?.id || null, cashier: u.username, note: [body.note ? String(body.note) : "", effRate.happy_hour_name ? `[${effRate.happy_hour_name}]` : ""].filter(Boolean).join(" ").trim() || null,
           member_id: pc.session_member_id || null, receipt_token: rTok,
         }).select().single();
         if (promo.matched_promos.length) await applyAutoPromos(pc, actSess?.id || null, tierName, newExpIso, sh?.id || null, String(u.username), pc.session_member_id || null, promo);
         const pointsEarned = (pc.session_member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
           ? await awardPoints(pc.session_member_id, amt, tx?.id ? `TX-${tx.id}` : `EXT-${pc.id}-${Date.now()}`, String(u.username))
           : 0;
-        const out = { transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
+        if (pc.session_member_id && addM > 0) {
+          await recordPlayActivity(pc.session_member_id, addM, amt, tx?.id ? `TX-${tx.id}` : `EXT-${pc.id}-${Date.now()}`, String(u.username));
+        }
+        const out = { transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, happy_hour_name: effRate.happy_hour_name, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned };
         await finishIdempotency(idem.key, 200, out);
         await broadcastPing(["pcs", "shifts"]);
         return json(out);
@@ -675,7 +703,7 @@ Deno.serve(async (req: Request) => {
         const newExpIso = endedNow ? nowIso() : new Date(newExpMs).toISOString();
         const { shift: sh, blocked: shBlock } = await requireShiftForCash(pay);
         if (shBlock) { await clearIdempotency(idem.key); return shBlock; }
-        const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+        const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid,started_at").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
         if (endedNow) {
           await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
           await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "reduced_to_zero" }).eq("pc_id", pc.id).eq("status", "active");

@@ -73,3 +73,24 @@ export function dynamicQris(staticPayload: string, amount?: number): string {
   const full = `${out}6304`;
   return full + crc16(full);
 }
+
+export function pickHappyHourPrice(
+  rules: Array<Record<string, unknown>>,
+  tierId: number | null,
+  fallback: number,
+  atMs = Date.now(),
+): { price: number; rule_name: string | null } {
+  const wib = new Date(atMs + 7 * 3600_000);
+  const dow = wib.getUTCDay(); // 0=Sun..6=Sat
+  const hr = wib.getUTCHours();
+  for (const r of rules) {
+    if (!r.is_active) continue;
+    if (r.tier_id != null && Number(r.tier_id) !== Number(tierId)) continue;
+    const days = Array.isArray(r.days_of_week) ? r.days_of_week.map(Number) : [];
+    if (days.length && !days.includes(dow)) continue;
+    if (hr >= Number(r.start_hour) && hr < Number(r.end_hour)) {
+      return { price: Number(r.price_per_hour), rule_name: String(r.nama || "Happy Hour") };
+    }
+  }
+  return { price: fallback, rule_name: null };
+}

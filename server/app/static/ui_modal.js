@@ -189,6 +189,12 @@
         if (e.key === "Escape") {
           e.preventDefault(); e.stopPropagation();
           close(cfg.cancelValue);
+        } else if (e.key === "Tab") {
+          const focusables = Array.from(back.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(el => el.offsetParent !== null);
+          if (!focusables.length) return;
+          const first = focusables[0], last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
         } else if (e.key === "Enter" && (!e.target || e.target.tagName !== "TEXTAREA")) {
           e.preventDefault(); e.stopPropagation();
           submit();

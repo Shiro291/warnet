@@ -74,7 +74,26 @@ for (const fn of fnDirs) {
 }
 console.log(`edge function hygiene ok: ${fnDirs.join(", ")}`);
 
-// 7. Secret pattern scan across tracked source folders
+// 7. Security & A11y link/image hygiene across static HTML & JS
+for (const dir of ["server/app/static"]) {
+  const files = (await readdir(join(root, dir))).filter((f) => /\.(html|js)$/i.test(f) && f !== "jsqr.min.js");
+  for (const f of files) {
+    const txt = await readFile(join(root, dir, f), "utf8");
+    const lines = txt.split(/\r?\n/);
+    lines.forEach((ln, idx) => {
+      if (/^\s*(\/\/|\*|\/\*)/.test(ln)) return;
+      if (/target=["']_blank["']/.test(ln) && !/noopener/.test(ln)) {
+        fail(`${dir}/${f}:${idx + 1} has target="_blank" without rel="noopener"`);
+      }
+      if (/<img\b[^>]*>/.test(ln) && !/\balt=/.test(ln)) {
+        fail(`${dir}/${f}:${idx + 1} has <img> missing alt attribute`);
+      }
+    });
+  }
+}
+console.log("a11y/link hygiene ok: target=_blank & img[alt]");
+
+// 8. Secret pattern scan across tracked source folders
 const secretRe = /(krm_[a-zA-Z0-9]{20,}|5jMW7c[a-zA-Z0-9]+|ZCthRx[a-zA-Z0-9]+|477e05fd[a-f0-9]+|ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,})/;
 for (const dir of ["server/app/static", "supabase/functions", "supabase/migrations", "tools", ".github"]) {
   const entries = await readdir(join(root, dir), { recursive: true });

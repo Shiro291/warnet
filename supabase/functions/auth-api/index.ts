@@ -1,7 +1,7 @@
 // Supabase Edge Function: auth-api (v1.3.0 - race-free CORS, escaped email HTML, Google rate limit, _shared helpers)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { b64uDec, enc, getApiPath, getClientIp, nowIso, randHex, rBody, toHex, tsEq } from "../_shared/http.ts";
+import { b64uDec, enc, fetchWithTimeout, getApiPath, getClientIp, nowIso, randHex, rBody, toHex, tsEq } from "../_shared/http.ts";
 import { normWa } from "../_shared/money.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -164,11 +164,11 @@ async function sendWaHub(target: string, templateSlug: string, vars: Record<stri
   const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   if (supaUrl && srk) {
     try {
-      const r = await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+      const r = await fetchWithTimeout(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
         body: JSON.stringify({ receiver: wa, template_slug: templateSlug, vars }),
-      });
+      }, 9000);
       if (r.ok) {
         const d = await r.json().catch(() => ({}));
         if (d.ok || d.reason) return d;
@@ -178,7 +178,7 @@ async function sendWaHub(target: string, templateSlug: string, vars: Record<stri
   const tok = String(Deno.env.get("FONNTE_DEVICE_TOKEN") || (await getSet("fonnte_token", "")) || "").trim();
   if (!tok) return { ok: false, skipped: true, reason: "wa_provider_not_ready" };
   try {
-    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
+    const r = await fetchWithTimeout("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) }, 9000);
     const b = await r.json().catch(() => ({}));
     return { ok: r.ok && b.status !== false, response: b };
   } catch (e) { return { ok: false, reason: String(e) }; }
@@ -194,20 +194,20 @@ async function sendEmail(to: string, subject: string, html: string) {
   const fromEmail = String((await getSet("email_from", "")) || "onboarding@resend.dev").trim();
   const fromName = "Premium Gaming";
   if (brevoKey) {
-    const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+    const r = await fetchWithTimeout("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
       headers: { "api-key": brevoKey, "Content-Type": "application/json" },
       body: JSON.stringify({ sender: { name: fromName, email: fromEmail }, to: [{ email: to }], subject, htmlContent: html }),
-    });
+    }, 9000);
     const b = await r.json().catch(() => ({}));
     return { ok: r.ok, provider: "brevo", response: b };
   }
   if (resendKey) {
-    const r = await fetch("https://api.resend.com/emails", {
+    const r = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ from: `${fromName} <${fromEmail}>`, to: [to], subject, html }),
-    });
+    }, 9000);
     const b = await r.json().catch(() => ({}));
     return { ok: r.ok, provider: "resend", response: b };
   }
@@ -369,7 +369,7 @@ Deno.serve(async (req: Request) => {
       const configuredCid = String((await getSet("google_client_id", "")) || "").trim();
       if (!configuredCid) return err(503, "google_not_configured", "Login Google belum diaktifkan (Google Client ID belum diisi owner/developer di Pengaturan).");
       if (!idToken) return err(422, "missing_token", "Token Google tidak ditemukan.");
-      const gRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+      const gRes = await fetchWithTimeout(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`, {}, 8000);
       if (!gRes.ok) return err(401, "invalid_google_token", "Token Google tidak valid atau kadaluarsa.");
       const g = await gRes.json();
       if (g.aud !== configuredCid || String(g.email_verified) !== "true") {

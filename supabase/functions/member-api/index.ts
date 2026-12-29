@@ -2,7 +2,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { b64uDec, enc, getApiPath, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
+import { b64uDec, enc, fetchWithTimeout, getApiPath, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
 import { computePrice, DEFAULT_QRIS, detectConsole, invoiceUrl, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
@@ -155,11 +155,11 @@ async function sendWaInvoice(hp: string, slug: string, vars: Record<string, unkn
   const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   if (!supaUrl || !srk || !hp) return;
   try {
-    await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+    await fetchWithTimeout(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
       method: "POST",
       headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
       body: JSON.stringify({ receiver: hp, template_slug: slug, vars }),
-    });
+    }, 8000);
   } catch { /* noop */ }
 }
 

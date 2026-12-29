@@ -863,7 +863,7 @@ async function loadOpsTab() {
         <button class="primary" id="tr-add">Buat Turnamen</button>
       </div>
       <table><tbody>${r.tournaments.map(t => `<tr>
-        <td><b>${esc(t.nama)}</b> (${esc(t.game)})<div class="small muted">Hadiah: ${esc(t.hadiah||"-")} · <a href="/turnamen/${esc(t.slug)}" target="_blank">Bagan Publik ↗</a></div></td>
+        <td><b>${esc(t.nama)}</b> (${esc(t.game)})<div class="small muted">Hadiah: ${esc(t.hadiah||"-")} · <a href="/turnamen/${esc(t.slug)}" target="_blank" rel="noopener noreferrer">Bagan Publik ↗</a></div></td>
         <td><button class="small" data-trpart="${t.id}">+ Peserta</button> <button class="primary small" data-trgen="${t.id}">Buat Bagan</button></td>
       </tr>`).join("")}</tbody></table>`;
     $("#tr-add").onclick = async () => { await api("/api/tournaments", { method: "POST", body: JSON.stringify({ nama: $("#tr-nm").value, game: $("#tr-gm").value, hadiah: $("#tr-hd").value }) }); loadOpsTab(); };
@@ -1285,8 +1285,8 @@ window.loadSetup = async function () {
         <button class="primary" id="st-wz">Wizard Buat Banyak Unit</button>
         <button id="st-bkp">Unduh Backup Database (.zip)</button>
         <button id="st-pin">Atur PIN Staf Saya</button>
-        <a href="/billboard" target="_blank"><button type="button">Buka Billboard Publik ↗</button></a>
-        <a href="/booking" target="_blank"><button type="button">Buka Portal Booking HP ↗</button></a>
+        <a href="/billboard" target="_blank" rel="noopener noreferrer"><button type="button">Buka Billboard Publik ↗</button></a>
+        <a href="/booking" target="_blank" rel="noopener noreferrer"><button type="button">Buka Portal Booking HP ↗</button></a>
       </div>
       <p class="small muted">Akses dari HP (satu Wi-Fi): <b>${esc(netRes.dashboard_url)}</b> · Billboard: <b>${esc(netRes.billboard_url)}</b></p>
       <hr><h3>Backup Otomatis ke Google Drive Pemilik (OAuth Device Code)</h3>
@@ -1341,7 +1341,7 @@ window.loadSetup = async function () {
     if ($("#gd-conn")) $("#gd-conn").onclick = async () => {
       try {
         const res = await api("/api/backup/gdrive/connect", { method: "POST" });
-        $("#gd-flow").innerHTML = `<div class="warnbox">1. Buka <a href="${esc(res.verification_url)}" target="_blank">${esc(res.verification_url)}</a><br>2. Masukkan kode: <b style="font-size:18px;letter-spacing:2px">${esc(res.user_code)}</b><br>3. Pilih akun Gmail Anda & klik <b>Izinkan</b>, lalu tekan: <button class="primary small" id="gd-poll">Cek Persetujuan</button></div>`;
+        $("#gd-flow").innerHTML = `<div class="warnbox">1. Buka <a href="${esc(res.verification_url)}" target="_blank" rel="noopener noreferrer">${esc(res.verification_url)}</a><br>2. Masukkan kode: <b style="font-size:18px;letter-spacing:2px">${esc(res.user_code)}</b><br>3. Pilih akun Gmail Anda & klik <b>Izinkan</b>, lalu tekan: <button class="primary small" id="gd-poll">Cek Persetujuan</button></div>`;
         $("#gd-poll").onclick = async () => {
           const pr = await api("/api/backup/gdrive/poll", { method: "POST" });
           if (pr.status === "connected") { toast(`Terhubung ke ${pr.email}`, "ok"); loadSetup(); }
@@ -2418,7 +2418,7 @@ window.loadOwnerTab = async function () {
     const b = await api("/api/platform/branding");
     body.innerHTML = `<h3 style="margin-top:0">Custom Nama Brand, Logo & Warna Tema</h3>
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
-        <img id="br-logo-prev" class="logo-prev" src="${esc(brandLogoSrc(b.logo_url))}" data-fb="/static/logo.webp">
+        <img id="br-logo-prev" class="logo-prev" src="${esc(brandLogoSrc(b.logo_url))}" alt="Preview logo toko" data-fb="/static/logo.webp">
         <div>
           <label style="margin-top:0">Upload Logo Baru (PNG/JPG/WebP, maks 2 MB)</label>
           <input id="br-logo-file" type="file" accept="image/png,image/jpeg,image/webp">
@@ -2678,7 +2678,7 @@ window.loadDevTab = async function () {
     <table><thead><tr><th>Owner</th><th>Custom Brand</th><th>Kasir / Cabang</th><th>Status Akses</th><th>Aksi</th></tr></thead><tbody>
       ${ow.owners.map(o => `<tr>
         <td><b>${esc(o.username)}</b> <span class="role-tag">${esc(o.role)}</span><div class="small muted">${esc(o.full_name || "-")} · ${esc(o.whatsapp || "-")}</div></td>
-        <td>${o.brand_logo_url ? `<img src="${esc(brandLogoSrc(o.brand_logo_url))}" style="width:24px;height:24px;border-radius:50%;vertical-align:middle;margin-right:6px">` : ""}${esc(o.brand_name || "Default")}</td>
+        <td>${o.brand_logo_url ? `<img src="${esc(brandLogoSrc(o.brand_logo_url))}" alt="Logo ${esc(o.brand_name || o.username)}" style="width:24px;height:24px;border-radius:50%;vertical-align:middle;margin-right:6px">` : ""}${esc(o.brand_name || "Default")}</td>
         <td>${o.cashier_count} kasir · ${o.branch_count} cabang</td>
         <td><span class="toggle-pill ${o.is_active ? "on" : "off"}">${o.is_active ? "Akses TERBUKA" : "Akses DITUTUP"}</span></td>
         <td>
@@ -2815,7 +2815,7 @@ window.openAccountModal = async function () {
         const s = await api("/api/auth/2fa/totp/setup", { method: "POST" });
         $("#acc-2fa-box").innerHTML = `<div class="warnbox">
           Scan QR ini pakai <b>Google Authenticator / Authy</b>:<br>
-          <img src="${esc(s.qr_svg_url)}" style="width:160px;height:160px;background:#fff;padding:6px;border-radius:8px;margin:8px 0;display:block">
+          <img src="${esc(s.qr_svg_url)}" alt="QR Code 2FA Authenticator" style="width:160px;height:160px;background:#fff;padding:6px;border-radius:8px;margin:8px 0;display:block">
           <div class="small">Kode manual: <code>${esc(s.secret)}</code></div>
           <div class="filters" style="margin-top:8px"><input id="acc-totp-code" maxlength="6" placeholder="Kode 6 digit"><button type="button" class="primary small" id="acc-totp-ok">Verifikasi</button></div>
         </div>`;

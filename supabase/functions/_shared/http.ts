@@ -68,3 +68,13 @@ export function csvCell(v: unknown): string {
   const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
   return `"${safe.replace(/"/g, '""')}"`;
 }
+
+export async function fetchWithTimeout(input: string | URL, init: RequestInit = {}, timeoutMs = 8000): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error(`timeout_${timeoutMs}ms`)), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: init.signal || ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}

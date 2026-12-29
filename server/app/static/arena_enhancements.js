@@ -18,9 +18,18 @@
   if (window.__arenaEnhLoaded) return;
   window.__arenaEnhLoaded = true;
 
-  const ARENA_API = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/arena-api";
-  const WA_API = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/wa-api";
-  const BILLING_API = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/billing-api";
+  const DEFAULT_FN_BASE = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1";
+  function fnUrl(fnName) {
+    try {
+      const raw = (typeof window.apiBase === "function" ? window.apiBase() : (localStorage.getItem("warnet_server") || "")).replace(/\/+$/, "");
+      const m = raw.match(/^(https?:\/\/[^/]+\/functions\/v1)\/[^/]+$/i);
+      if (m) return `${m[1]}/${fnName}`;
+    } catch { /* ignore */ }
+    return `${DEFAULT_FN_BASE}/${fnName}`;
+  }
+  const ARENA_API = fnUrl("arena-api");
+  const WA_API = fnUrl("wa-api");
+  const BILLING_API = fnUrl("billing-api");
   const MODIFIERS = ["Pedas", "Sedang", "Tidak Pedas", "Es Sedikit", "Tanpa Es", "Telur +Rp 5k"];
   const EXP_PRESETS = [
     { label: "Es Batu", kategori: "Operasional", harga: 10000, satuan: "kantong" },

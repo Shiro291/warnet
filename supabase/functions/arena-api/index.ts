@@ -5,8 +5,8 @@
 // TV Health & remote command queue, TV ad slides, Error telemetry & Export Center.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { csvCell, errRes, getApiPath, getClientIp, jsonRes, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
-import { computePrice, detectConsole, dynamicQris, invoiceUrl, maskPhone, normWa, PUB_DEFAULT, wibDayBounds } from "../_shared/money.ts";
+import { csvCell, errRes, fetchWithTimeout, getApiPath, getClientIp, jsonRes, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
+import { computePrice, detectConsole, dynamicQris, invoiceUrl, maskPhone, normWa, pickHappyHourPrice, PUB_DEFAULT, wibDayBounds } from "../_shared/money.ts";
 import { createEdgeHelpers, OWNER_ROLES } from "../_shared/auth.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
@@ -16,6 +16,11 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 
 const ALLOW_HEADERS = "Authorization, Content-Type, X-Tv-Token";
 const MAX_PHOTO_LEN = 524_288; // 512 KB compressed receipt photo
+const MODIFIER_PRICES: Record<string, number> = {
+  "telur": 5000,
+  "telur +rp 5k": 5000,
+  "extra telur": 5000,
+};
 const validPhotoUrl = (v: unknown): string | null => {
   const s = String(v || "").trim();
   if (!s) return null;
@@ -44,22 +49,6 @@ function tierForMinutes(totalMinutes: number) {
   if (hrs >= 40) return { tier: "Gold", next: { name: "VIP", target_hours: 100, remaining_hours: 100 - hrs }, progress_pct: Math.round(((hrs - 40) / 60) * 100), discount_hint: "Akses Happy Hour spesial" };
   if (hrs >= 10) return { tier: "Silver", next: { name: "Gold", target_hours: 40, remaining_hours: 40 - hrs }, progress_pct: Math.round(((hrs - 10) / 30) * 100), discount_hint: "Bonus streak mingguan" };
   return { tier: "Reguler", next: { name: "Silver", target_hours: 10, remaining_hours: 10 - hrs }, progress_pct: Math.round((hrs / 10) * 100), discount_hint: "Main 10 jam untuk naik ke Silver" };
-}
-
-function pickHappyHourPrice(rules: Array<Record<string, unknown>>, tierId: number | null, fallback: number, atMs = Date.now()): { price: number; rule_name: string | null } {
-  const wib = new Date(atMs + 7 * 3600_000);
-  const dow = wib.getUTCDay(); // 0=Sun..6=Sat
-  const hr = wib.getUTCHours();
-  for (const r of rules) {
-    if (!r.is_active) continue;
-    if (r.tier_id != null && Number(r.tier_id) !== Number(tierId)) continue;
-    const days = Array.isArray(r.days_of_week) ? r.days_of_week.map(Number) : [];
-    if (days.length && !days.includes(dow)) continue;
-    if (hr >= Number(r.start_hour) && hr < Number(r.end_hour)) {
-      return { price: Number(r.price_per_hour), rule_name: String(r.nama || "Happy Hour") };
-    }
-  }
-  return { price: fallback, rule_name: null };
 }
 
 Deno.serve(async (req: Request) => {
@@ -170,7 +159,9 @@ Deno.serve(async (req: Request) => {
           if (!pr || !pr.is_active) return err(404, "product_not_found", "Menu tidak ditemukan.");
           if (pr.stok !== null && Number(pr.stok) < qty) return err(409, "stock_insufficient", `Stok ${pr.nama} tidak cukup.`);
           const mods = String(it?.modifiers || "").trim().slice(0, 120);
-          const extraRp = mods.toLowerCase().includes("telur +rp 5k") ? 5000 : 0;
+          const extraRp = mods
+            ? mods.split(",").map((x) => x.trim().toLowerCase()).reduce((sum, key) => sum + (MODIFIER_PRICES[key] || 0), 0)
+            : 0;
           const unitPrice = Number(pr.harga) + extraRp;
           inserts.push({
             pc_id: pcId,
@@ -470,11 +461,11 @@ Deno.serve(async (req: Request) => {
         const exp = (expR.data || []).filter((e) => e.status === "aktif").reduce((a, e) => a + Number(e.jumlah || 0), 0);
         const msg = `*Ringkasan Harian ${br.cafe_name}* (${ymd})\n\nSewa Unit: Rp${sewa.toLocaleString("id-ID")}\nF&B POS: Rp${fnb.toLocaleString("id-ID")}\nPengeluaran: Rp${exp.toLocaleString("id-ID")}\n*Net Estimasi: Rp${(sewa + fnb - exp).toLocaleString("id-ID")}*\n\nDikirim otomatis oleh ArenaOS.`;
         const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-        const waRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/wa-api/api/wa/send`, {
+        const waRes = await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/wa-api/api/wa/send`, {
           method: "POST",
           headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
           body: JSON.stringify({ receiver: ownerWa, message: msg }),
-        });
+        }, 10_000);
         const waJson = await waRes.json().catch(() => ({}));
         return json({ sent: Boolean(waJson?.ok), to: maskPhone(ownerWa), detail: waJson?.reason || "ok" });
       }
@@ -554,17 +545,28 @@ Deno.serve(async (req: Request) => {
       const hhM = path.match(/^\/api\/happy-hours\/(\d+)$/);
       if (hhM && method === "PATCH") {
         const u = await h.reqRole(req, "owner"); if (u instanceof Response) return u;
+        const hhId = parsePosInt(hhM[1], 1, 999999999);
+        if (!hhId) return err(422, "invalid_id", "ID Happy Hour tidak valid.");
         const b = await rBody(req), upd: Record<string, unknown> = {};
         if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
-        if (b.price_per_hour !== undefined) upd.price_per_hour = Math.max(0, Math.floor(Number(b.price_per_hour) || 0));
+        if (b.price_per_hour !== undefined) {
+          const pph = Math.floor(Number(b.price_per_hour));
+          if (!Number.isFinite(pph) || pph < 0 || pph > 1_000_000) return err(422, "invalid_price", "Harga/jam tidak valid.");
+          upd.price_per_hour = pph;
+        }
         if (b.nama !== undefined) upd.nama = String(b.nama).trim().slice(0, 80);
-        const { data } = await db.from("happy_hour_rules").update(upd).eq("id", Number(hhM[1])).select().single();
+        if (!Object.keys(upd).length) return err(422, "empty_update", "Tidak ada perubahan.");
+        const { data } = await db.from("happy_hour_rules").update(upd).eq("id", hhId).select().maybeSingle();
+        if (!data) return err(404, "not_found", "Aturan Happy Hour tidak ditemukan.");
         await broadcastPing("promos");
         return json({ rule: data });
       }
       if (hhM && method === "DELETE") {
         const u = await h.reqRole(req, "owner"); if (u instanceof Response) return u;
-        await db.from("happy_hour_rules").delete().eq("id", Number(hhM[1]));
+        const hhId = parsePosInt(hhM[1], 1, 999999999);
+        if (!hhId) return err(422, "invalid_id", "ID Happy Hour tidak valid.");
+        const { data } = await db.from("happy_hour_rules").delete().eq("id", hhId).select("id").maybeSingle();
+        if (!data) return err(404, "not_found", "Aturan Happy Hour tidak ditemukan.");
         await broadcastPing("promos");
         return json({ deleted: true });
       }
@@ -666,6 +668,7 @@ Deno.serve(async (req: Request) => {
       if (path === "/api/public/booking" && method === "POST") {
         const lim = await h.checkRate(`bk:ip:${getClientIp(req)}`, 5, 60); if (lim) return lim;
         const b = await rBody(req);
+        if (b.website && String(b.website).trim() !== "") return err(422, "invalid_booking", "Permintaan tidak dapat diproses.");
         const pcId = parsePosInt(b.pc_id, 1, 999999);
         const durMin = parsePosInt(b.duration_minutes ?? 120, 60, 720);
         const cName = String(b.customer_name || "").trim().slice(0, 60);
@@ -776,13 +779,16 @@ Deno.serve(async (req: Request) => {
       const tvHbM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/heartbeat$/);
       if (tvHbM && method === "POST") {
         const tok = tvHbM[1];
+        const lim = await h.checkRate(`tvhb:${getClientIp(req)}:${tok.slice(0, 12)}`, 12, 60); if (lim) return lim;
         const b = await rBody(req);
         const { data: pc } = await db.from("pcs").select("id,name").eq("tv_token", tok).maybeSingle();
         if (!pc) return err(404, "tv_unknown", "Token TV tidak ditemukan.");
+        const rssiRaw = b.wifi_rssi != null && b.wifi_rssi !== "" ? Number(b.wifi_rssi) : NaN;
+        const rssiClean = Number.isFinite(rssiRaw) && rssiRaw >= -150 && rssiRaw <= 0 ? Math.round(rssiRaw) : undefined;
         await db.from("pcs").update({
           last_seen_at: nowIso(),
           agent_version: b.agent_version ? String(b.agent_version).slice(0, 32) : undefined,
-          tv_wifi_rssi: b.wifi_rssi != null ? Math.round(Number(b.wifi_rssi)) : undefined,
+          tv_wifi_rssi: rssiClean,
           tv_screen_state: b.screen_state ? String(b.screen_state).slice(0, 32) : undefined,
           agent_locked: b.agent_locked !== undefined ? Boolean(b.agent_locked) : undefined,
           ip_address: b.ip_address ? String(b.ip_address).slice(0, 45) : undefined,
@@ -794,6 +800,7 @@ Deno.serve(async (req: Request) => {
       const tvAckM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/command-ack$/);
       if (tvAckM && method === "POST") {
         const tok = tvAckM[1];
+        const lim = await h.checkRate(`tvack:${getClientIp(req)}:${tok.slice(0, 12)}`, 20, 60); if (lim) return lim;
         const b = await rBody(req);
         const { data: pc } = await db.from("pcs").select("id").eq("tv_token", tok).maybeSingle();
         if (!pc) return err(404, "tv_unknown", "Token TV tidak ditemukan.");
@@ -828,7 +835,10 @@ Deno.serve(async (req: Request) => {
       const slDelM = path.match(/^\/api\/tv-slides\/(\d+)$/);
       if (slDelM && method === "DELETE") {
         const u = await h.reqRole(req, "owner"); if (u instanceof Response) return u;
-        await db.from("tv_ad_slides").delete().eq("id", Number(slDelM[1]));
+        const slId = parsePosInt(slDelM[1], 1, 999999999);
+        if (!slId) return err(422, "invalid_id", "ID slide tidak valid.");
+        const { data } = await db.from("tv_ad_slides").delete().eq("id", slId).select("id").maybeSingle();
+        if (!data) return err(404, "not_found", "Slide tidak ditemukan.");
         await broadcastPing(["tv", "promos"]);
         return json({ deleted: true });
       }

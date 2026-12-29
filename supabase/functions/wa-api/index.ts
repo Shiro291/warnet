@@ -2,7 +2,7 @@
 // Verified against official docs.fonnte.com via Context7 and kirimi.id/docs.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { b64uDec, enc, getApiPath, rBody } from "../_shared/http.ts";
+import { b64uDec, enc, fetchWithTimeout, getApiPath, rBody } from "../_shared/http.ts";
 import { maskPhone, normWa, PUB_DEFAULT } from "../_shared/money.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -142,14 +142,14 @@ async function probeKirimi(cfg: WaConfig) {
   }
   try {
     const [uiRes, ldRes] = await Promise.all([
-      fetch("https://api.kirimi.id/v1/user-info", {
+      fetchWithTimeout("https://api.kirimi.id/v1/user-info", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_code: cfg.kirimiUserCode, secret: cfg.kirimiSecret }),
-      }),
-      fetch("https://api.kirimi.id/v1/list-devices", {
+      }, 8000),
+      fetchWithTimeout("https://api.kirimi.id/v1/list-devices", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_code: cfg.kirimiUserCode, secret: cfg.kirimiSecret, page: 1, limit: 10 }),
-      }),
+      }, 8000),
     ]);
     const ui = await uiRes.json().catch(() => ({}));
     const ld = await ldRes.json().catch(() => ({}));
@@ -195,12 +195,12 @@ async function probeFonnte(cfg: WaConfig) {
   try {
     let dev: Record<string, unknown> = {};
     if (cfg.fonnteDeviceToken) {
-      const r = await fetch("https://api.fonnte.com/device", { method: "POST", headers: { Authorization: cfg.fonnteDeviceToken } });
+      const r = await fetchWithTimeout("https://api.fonnte.com/device", { method: "POST", headers: { Authorization: cfg.fonnteDeviceToken } }, 8000);
       dev = await r.json().catch(() => ({}));
     }
     let accSummary: Record<string, unknown> | null = null;
     if (cfg.fonnteAccountToken) {
-      const r2 = await fetch("https://api.fonnte.com/get-devices", { method: "POST", headers: { Authorization: cfg.fonnteAccountToken } });
+      const r2 = await fetchWithTimeout("https://api.fonnte.com/get-devices", { method: "POST", headers: { Authorization: cfg.fonnteAccountToken } }, 8000);
       const d2 = await r2.json().catch(() => ({}));
       if (d2?.status) accSummary = { devices: Number(d2.devices || 0), connected: Number(d2.connected || 0), deposit: Number(d2.deposit || 0) };
     }
@@ -255,9 +255,9 @@ async function sendViaKirimi(cfg: WaConfig, receiver: string, message: string, m
     if (fileName) payload.fileName = fileName;
   }
   try {
-    const r = await fetch("https://api.kirimi.id/v1/send-message", {
+    const r = await fetchWithTimeout("https://api.kirimi.id/v1/send-message", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-    });
+    }, 10_000);
     const d = await r.json().catch(() => ({}));
     // Per official kirimi.id/docs: always verify `success` boolean, not just HTTP status
     if (r.ok && d.success === true) {
@@ -276,7 +276,7 @@ async function sendViaFonnte(cfg: WaConfig, target: string, message: string) {
   if (!cfg.fonnteEnabled) return { ok: false, reason: "fonnte_disabled", status: "skipped", httpStatus: 0 };
   try {
     // Check live quota/status before sending to avoid wasting requests on disconnected/empty devices
-    const devR = await fetch("https://api.fonnte.com/device", { method: "POST", headers: { Authorization: cfg.fonnteDeviceToken } });
+    const devR = await fetchWithTimeout("https://api.fonnte.com/device", { method: "POST", headers: { Authorization: cfg.fonnteDeviceToken } }, 8000);
     const dev = await devR.json().catch(() => ({}));
     if (dev?.status) {
       const ds = String(dev.device_status || "").toLowerCase();
@@ -288,11 +288,11 @@ async function sendViaFonnte(cfg: WaConfig, target: string, message: string) {
       }
     }
     // Per Context7 docs.fonnte.com: Authorization header WITHOUT Bearer prefix; Free tier = text + link only (no url/file!)
-    const r = await fetch("https://api.fonnte.com/send", {
+    const r = await fetchWithTimeout("https://api.fonnte.com/send", {
       method: "POST",
       headers: { Authorization: cfg.fonnteDeviceToken, "Content-Type": "application/json" },
       body: JSON.stringify({ target, message, countryCode: "62" }),
-    });
+    }, 10_000);
     const d = await r.json().catch(() => ({}));
     if (r.ok && d.status === true) {
       return { ok: true, status: "sent", httpStatus: r.status, response: d, hasMedia: false };

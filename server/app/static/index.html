@@ -291,11 +291,13 @@ header.top{
 .pill b{color:var(--text);font-family:var(--font-mono);font-size:12px;font-weight:600}
 
 .workspace{padding:22px 24px 72px;max-width:1380px;width:100%;margin:0 auto;flex:1}
-main.panel{
+.panel{
   background:var(--surface);border:1px solid var(--line);
   border-radius:var(--radius-lg);padding:22px;min-height:360px;
 }
-main.panel-plain{background:transparent;border:none;padding:0;min-height:360px}
+.panel-plain{background:transparent;border:none;padding:0;min-height:360px}
+.skip-link{position:fixed;top:-60px;left:12px;z-index:99999;background:#0ea5e9;color:#04121d;font-weight:700;padding:10px 14px;border-radius:8px;text-decoration:none;transition:top .15s}
+.skip-link:focus{top:12px;outline:2px solid #fff;outline-offset:2px}
 .panel-head{margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
 .panel-head h2,.panel-head h3{margin:0;font-size:16px;font-weight:700;letter-spacing:-.2px}
 .panel-head p{margin:2px 0 0;color:var(--muted);font-size:12.5px}
@@ -631,7 +633,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
   .hdr-actions button.icon-btn{width:34px;min-height:34px}
   #btn-scan-mbr,#btn-qris,#btn-bell{padding:0 10px;min-height:34px}
   .sb-nav{gap:10px}
-  main.panel{padding:14px}
+  .panel{padding:14px}
   .grid{grid-template-columns:1fr}
   .filters>div,.filters input,.filters select{width:100%;min-width:0}
   .subtabs{width:100%;overflow-x:auto;flex-wrap:nowrap}
@@ -643,9 +645,10 @@ tr:hover td{background:rgba(255,255,255,.025)}
 </style>
 </head>
 <body>
+<a class="skip-link" href="#main-content">Langsung ke konten utama</a>
 <div id="alarmbar"><span id="alarm-title">WAKTU HABIS:</span><span class="ab-list" id="alarm-list"></span><button id="alarm-dismiss">OK, ditangani</button></div>
 <div id="app"><div class="empty">Memuat…</div></div>
-<div id="toasts"></div>
+<div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -1369,20 +1372,20 @@ function renderShell() {
         </div>
       </header>
 
-      <div class="workspace">
-        <main id="tab-grid" class="panel-plain"><div id="grid-alerts"></div><div id="grid-overview"></div><div id="grid-bar"></div><div class="grid" id="grid"></div></main>
-        <main id="tab-kasir" class="panel" hidden></main>
-        <main id="tab-promos" class="panel" hidden></main>
-        <main id="tab-members" class="panel" hidden></main>
-        <main id="tab-ops" class="panel" hidden></main>
-        <main id="tab-analytics" class="panel" hidden></main>
-        <main id="tab-pricing" class="panel" hidden></main>
-        <main id="tab-ledger" class="panel" hidden></main>
-        <main id="tab-reports" class="panel" hidden></main>
-        <main id="tab-owner" class="panel" hidden></main>
-        <main id="tab-dev" class="panel" hidden></main>
-        <main id="tab-setup" class="panel" hidden></main>
-      </div>
+      <main id="main-content" class="workspace" tabindex="-1">
+        <section id="tab-grid" class="panel-plain"><div id="grid-alerts"></div><div id="grid-overview"></div><div id="grid-bar"></div><div class="grid" id="grid"></div></section>
+        <section id="tab-kasir" class="panel" hidden></section>
+        <section id="tab-promos" class="panel" hidden></section>
+        <section id="tab-members" class="panel" hidden></section>
+        <section id="tab-ops" class="panel" hidden></section>
+        <section id="tab-analytics" class="panel" hidden></section>
+        <section id="tab-pricing" class="panel" hidden></section>
+        <section id="tab-ledger" class="panel" hidden></section>
+        <section id="tab-reports" class="panel" hidden></section>
+        <section id="tab-owner" class="panel" hidden></section>
+        <section id="tab-dev" class="panel" hidden></section>
+        <section id="tab-setup" class="panel" hidden></section>
+      </main>
     </div>
   </div>`;
   $("#sb-toggle").onclick = function () { setSidebarOpen(true); };
@@ -2324,7 +2327,7 @@ async function loadReportBody() {
         <td class="num">${fmtMoney(s.sewa || 0)}</td><td class="num">${fmtMoney(s.fnb || 0)}</td>
         <td class="num">${fmtMoney(s.pengeluaran || 0)}</td>
         <td class="num ${s.selisih === null || s.selisih === undefined ? "" : s.selisih === 0 ? "selisih-pos" : "selisih-neg"}">${s.selisih === null || s.selisih === undefined ? "-" : fmtMoney(s.selisih)}</td>
-        <td><a href="${esc(apiUrl("/api/shifts/" + s.id + "/struk?token=" + encodeURIComponent(S.token)))}" target="_blank">struk</a></td></tr>`;
+        <td><a href="${esc(apiUrl("/api/shifts/" + s.id + "/struk?token=" + encodeURIComponent(S.token)))}" target="_blank" rel="noopener noreferrer">struk</a></td></tr>`;
     }).join("")}</tbody></table></div>` : `<p class="muted small">Belum ada shift. Klik tombol <b>Buka Shift</b> di kiri atau kanan atas.</p>`}`;
   } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }

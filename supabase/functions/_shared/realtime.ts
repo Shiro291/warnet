@@ -1,4 +1,6 @@
 // Shared non-PII Supabase Realtime Broadcast helper (zero anon RLS grants required)
+import { fetchWithTimeout } from "./http.ts";
+
 export type PingTarget = "pcs" | "shifts" | "orders" | "kds" | "notifications" | "bookings" | "tv" | "promos";
 
 export async function broadcastPing(targets: PingTarget | PingTarget[], topic = "arena-pings"): Promise<void> {
@@ -8,7 +10,7 @@ export async function broadcastPing(targets: PingTarget | PingTarget[], topic = 
   const list = Array.isArray(targets) ? targets : [targets];
   const ts = Date.now();
   try {
-    await fetch(`${url}/realtime/v1/api/broadcast`, {
+    await fetchWithTimeout(`${url}/realtime/v1/api/broadcast`, {
       method: "POST",
       headers: {
         apikey: srk,
@@ -18,6 +20,6 @@ export async function broadcastPing(targets: PingTarget | PingTarget[], topic = 
       body: JSON.stringify({
         messages: list.map((target) => ({ topic, event: "invalidate", payload: { target, ts } })),
       }),
-    });
+    }, 3500);
   } catch { /* non-blocking best effort */ }
 }

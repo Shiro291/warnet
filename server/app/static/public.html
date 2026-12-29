@@ -38,6 +38,8 @@
 label{display:block;color:var(--muted);font-size:12px;font-weight:600;margin:12px 0 5px}
 input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line-strong);color:var(--text);border-radius:8px;padding:10px 12px;font:inherit;min-height:42px}
 input:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(14,165,233,.16)}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.hp-field{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
 button.btn{background:var(--blue);border:1px solid var(--blue);color:#04121d;font-weight:700;border-radius:8px;padding:10px 16px;min-height:44px;font:inherit;cursor:pointer;margin-top:14px;width:100%}
 button.btn:hover{background:#38bdf8}
 button.sec{background:var(--panel2);border:1px solid var(--line-strong);color:var(--text)}
@@ -56,10 +58,11 @@ button.sec{background:var(--panel2);border:1px solid var(--line-strong);color:va
 "use strict";
 const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const BUILD_API_BASE = "";
-const ARENA_API = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/arena-api";
+const DEFAULT_SUPA_FN = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1";
 const _q = new URLSearchParams(location.search);
 if (_q.has("server")) localStorage.setItem("warnet_server", _q.get("server").replace(/\/+$/, ""));
 const API_BASE = (localStorage.getItem("warnet_server") || BUILD_API_BASE || "").replace(/\/+$/, "");
+const ARENA_API = /\/functions\/v1\/[^/]+$/i.test(API_BASE) ? API_BASE.replace(/\/functions\/v1\/[^/]+$/i, "/functions/v1/arena-api") : `${DEFAULT_SUPA_FN}/arena-api`;
 const apiFetch = (p, opts) => fetch(API_BASE + p, opts);
 const arenaFetch = (p, opts) => fetch(ARENA_API + p, opts);
 const fmt = s => { const m = Math.floor(Math.max(0, s)/60), h = Math.floor(m/60); return h ? `${h}j ${m%60}m` : `${m}m`; };
@@ -130,15 +133,16 @@ async function renderBooking(){
     <label for="bk-hp">No. WhatsApp Aktif</label><input id="bk-hp" placeholder="08xxxxxxxxxx" inputmode="tel" required>
     <label for="bk-start">Jam Mulai</label><input id="bk-start" type="datetime-local" value="${defaultStart}">
     <label for="bk-dur">Durasi Bermain</label><select id="bk-dur"><option value="60">1 Jam</option><option value="120" selected>2 Jam</option><option value="180">3 Jam</option><option value="240">4 Jam</option></select>
+    <div class="hp-field" aria-hidden="true"><label for="bk-website">Website</label><input id="bk-website" tabindex="-1" autocomplete="off"></div>
     <button type="button" class="btn" id="bk-submit">Kunci Slot &amp; Buat QRIS DP (15 Menit)</button>
-    <div id="bk-msg"></div>
+    <div id="bk-msg" aria-live="polite" role="status"></div>
   </div>
   <div class="card"><b>Masuk Antrean Lounge (Jika Penuh)</b>
     <label for="q-nama">Nama</label><input id="q-nama" placeholder="Nama Anda">
     <label for="q-hp">No. HP (opsional)</label><input id="q-hp" placeholder="08xxxxxxxxxx">
     <label for="q-type">Tipe</label><select id="q-type"><option value="ps">PlayStation / TV</option><option value="pc">PC Gaming</option></select>
     <button type="button" class="btn sec" id="q-submit">Daftar Antrean</button>
-    <div id="q-msg"></div>
+    <div id="q-msg" aria-live="polite" role="status"></div>
   </div>`;
   document.getElementById("root").innerHTML = html;
 
@@ -163,8 +167,9 @@ async function renderBooking(){
           customer_hp: document.getElementById("bk-hp").value.trim(),
           start_at: startIso,
           duration_minutes: Number(document.getElementById("bk-dur").value),
+          website: (document.getElementById("bk-website") || {}).value || "",
         }),
-      }).then(r => r.json());
+      }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).then(x => x.data);
       if (res.booking) {
         const bk = res.booking;
         out.innerHTML = `<div class="msg"><b>Slot ${esc(res.pc_name)} dikunci 15 menit!</b><br>Kode: <b>${esc(bk.kode)}</b> · Estimasi Total ${rp(res.est_total)} · <b>DP ${rp(bk.dp_amount)}</b>
@@ -205,7 +210,7 @@ async function renderSelfPay(token){
     <select id="so-pay"><option value="qris_unik">QRIS (Dinamis)</option><option value="tunai">Tunai di Kasir</option><option value="saldo">Saldo Member</option></select>
     <div id="so-mbr-box" style="display:none"><label for="so-mbr">Kode Member</label><input id="so-mbr" placeholder="MBR-XXXXXX"></div>
     <button type="button" class="btn" id="so-submit">${st.session ? "Order Tambah Waktu" : "Order Mulai Main"}</button>
-    <div id="so-msg"></div>
+    <div id="so-msg" aria-live="polite" role="status"></div>
   </div>`;
   document.getElementById("root").innerHTML = html;
   document.getElementById("so-pay").addEventListener("change", e => {

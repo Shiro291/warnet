@@ -2,7 +2,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { b64uDec, enc, getApiPath, getClientIp, nowIso, parsePosInt, randHex, rBody, toHex, tsEq } from "../_shared/http.ts";
+import { b64uDec, enc, fetchWithTimeout, getApiPath, getClientIp, nowIso, parsePosInt, randHex, rBody, toHex, tsEq } from "../_shared/http.ts";
 import { computePrice, DEFAULT_QRIS, detectConsole, invoiceUrl, normWa, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
@@ -154,11 +154,11 @@ async function sendWaHub(target: string, templateSlug: string, vars: Record<stri
   const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   if (supaUrl && srk) {
     try {
-      const r = await fetch(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
+      const r = await fetchWithTimeout(`${supaUrl}/functions/v1/wa-api/api/wa/send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
         body: JSON.stringify({ receiver: wa, template_slug: templateSlug, vars, force }),
-      });
+      }, 9000);
       if (r.ok) return await r.json().catch(() => ({ ok: false }));
     } catch { /* fall through */ }
   }
@@ -167,7 +167,7 @@ async function sendWaHub(target: string, templateSlug: string, vars: Record<stri
   if (!tok) return { ok: false, skipped: true, reason: "wa_provider_not_ready" };
   if (!en && !force) return { ok: false, skipped: true, reason: "fonnte_disabled" };
   try {
-    const r = await fetch("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) });
+    const r = await fetchWithTimeout("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: tok, "Content-Type": "application/json" }, body: JSON.stringify({ target: wa, message: fallbackMsg, countryCode: "62" }) }, 9000);
     const b = await r.json().catch(() => ({}));
     return { ok: r.ok && b.status !== false, status: r.status, response: b };
   } catch (e) { return { ok: false, reason: String(e) }; }

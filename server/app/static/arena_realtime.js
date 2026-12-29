@@ -6,7 +6,16 @@
 (function () {
   if (window.ArenaRealtime) return;
 
-  const WS_BASE = "wss://dgmltfhweiisxadmvhpm.supabase.co/realtime/v1/websocket";
+  const DEFAULT_SUPA_HOST = "dgmltfhweiisxadmvhpm.supabase.co";
+  function resolveWsBase() {
+    try {
+      const saved = String(localStorage.getItem("warnet_server") || "").trim();
+      const m = saved.match(/^https:\/\/([a-z0-9-]+\.supabase\.co)(?:\/|$)/i);
+      if (m) return `wss://${m[1]}/realtime/v1/websocket`;
+    } catch { /* ignore */ }
+    return `wss://${DEFAULT_SUPA_HOST}/realtime/v1/websocket`;
+  }
+  const WS_BASE = resolveWsBase();
   const PUB_KEY = "sb_publishable_geKSa8efsLn5AXBrI5dsbQ_iInMGnav";
   const TOPIC = "realtime:arena-pings";
 
