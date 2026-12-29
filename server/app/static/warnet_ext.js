@@ -273,10 +273,52 @@ window.openPc = async function (id) {
       <button id="x-bonus">+ Bonus Menit</button>
       ${!s.is_open_billing ? `<button id="x-reduce">− Kurangi Menit</button><button id="x-save">Simpan Sisa Waktu</button>` : ""}
       <button id="x-move">⇄ Pindah Unit</button>
+      ${!s.member_id ? `<button id="x-attach-mbr">Tautkan Member</button>` : ""}
       <button id="x-print">Cetak Struk</button>
       <button id="x-qris" class="qris-btn">QRIS Tambah Waktu</button>
     </div>`;
     dsession.appendChild(ext);
+    // Live unpaid F&B tab warning banner + End Session guard (K1)
+    if (window.ArenaEnh && typeof window.ArenaEnh.openUnitTabModal === "function") {
+      const arBase = apiBase().replace(/\/functions\/v1\/[^/]+$/i, "/functions/v1/arena-api");
+      fetch(`${arBase}/api/unit-tabs`, { headers: { Authorization: "Bearer " + S.token } }).then(r => r.json()).then(td => {
+        const tb = (td.tabs || {})[String(p.id)];
+        if (tb && tb.total > 0) {
+          const warn = document.createElement("div");
+          warn.className = "warnbox";
+          warn.style.cssText = "border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.14);color:#fde68a;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0";
+          warn.innerHTML = `<span><b>Tab F&amp;B Belum Lunas:</b> ${tb.count} item · <b>${fmtMoney(tb.total)}</b></span><button type="button" class="small primary" id="x-open-tab">Bayar Tab Sekarang</button>`;
+          dsession.insertBefore(warn, dsession.firstChild);
+          warn.querySelector("#x-open-tab").onclick = () => { closeDialog(); window.ArenaEnh.openUnitTabModal(p.id); };
+          const dendBtn = $("#dend");
+          if (dendBtn && !dendBtn.dataset.tabGuarded) {
+            dendBtn.dataset.tabGuarded = "1";
+            dendBtn.addEventListener("click", async (ev) => {
+              ev.preventDefault(); ev.stopImmediatePropagation();
+              const goTab = await uiConfirm(`Unit ${p.name} masih punya tagihan F&B belum dibayar sebesar ${fmtMoney(tb.total)} (${tb.count} item).\n\nKlik OK untuk buka & bayar Tab sekarang sebelum tutup sesi.`, { title: "Peringatan Tab Belum Lunas", tone: "warn", okText: "Buka & Bayar Tab", cancelText: "Nanti Saja" });
+              if (goTab) { closeDialog(); window.ArenaEnh.openUnitTabModal(p.id); }
+            }, true);
+          }
+        }
+      }).catch(() => {});
+    }
+    const attBtn = $("#x-attach-mbr");
+    if (attBtn) attBtn.onclick = async () => {
+      const mems = (await api("/api/members").catch(() => ({ members: [] }))).members || [];
+      if (!mems.length) return toast("Belum ada member terdaftar.", "err");
+      const form = await uiFormModal({
+        title: `Tautkan Member ke ${p.name}`,
+        message: "Pilih member agar sisa waktu bisa disimpan & poin tercatat saat promo aktif (nomor WA member tidak ditampilkan ke kasir).",
+        okText: "Tautkan",
+        fields: [{ name: "member_id", label: "Member", type: "select", value: String(mems[0].id), options: mems.map(m => ({ value: String(m.id), label: `${m.nama} (${m.kode})` })) }],
+      });
+      if (!form) return;
+      try {
+        const res = await api(`/api/sessions/${p.id}/attach-member`, { method: "POST", body: JSON.stringify({ member_id: +form.member_id }) });
+        toast(`Member ${res.member.nama} ditautkan ke ${p.name}`, "ok");
+        closeDialog();
+      } catch (e) { toast(e.message, "err"); }
+    };
     $("#x-qris").onclick = async () => {
       const m = +($("#addmin") && $("#addmin").value) || 30;
       let amt = 0;
@@ -710,8 +752,10 @@ async function loadMembersTab() {
     const amt = Math.floor(Number(form.amount));
     if (form.method === "qris") await openQrisModal(amt, "Top-up Saldo Member");
     try {
-      await api(`/api/members/${b.dataset.topup}/topup`, { method: "POST", body: JSON.stringify({ amount: amt }) });
-      toast("Saldo ditambahkan", "ok"); loadMembersTab();
+      await api(`/api/members/${b.dataset.topup}/topup`, { method: "POST", body: JSON.stringify({ amount: amt, pay_method: form.method || "tunai" }) });
+      toast(`Saldo ditambahkan (${String(form.method || "tunai").toUpperCase()})`, "ok");
+      if (typeof loadShift === "function") loadShift();
+      loadMembersTab();
     } catch (e) { toast(e.message, "err"); }
   });
   const op = $("#vc-open-promos"); if (op) op.onclick = () => switchTab("promos");
@@ -1994,7 +2038,18 @@ function renderMemberBody() {
   } else {
     const orders = MBR_DATA.me.orders || [];
     const mutasi = MBR_DATA.me.mutasi || [];
+    const myBookings = MBR_DATA.me.bookings || [];
     box.innerHTML = `
+      ${myBookings.length ? `<h3 style="margin-top:0">Booking Saya (${myBookings.length})</h3>
+      <table><thead><tr><th>Kode / Unit</th><th>Jadwal</th><th class="num">DP</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
+        ${myBookings.map(b => `<tr>
+          <td><b>${esc(b.kode)}</b><div class="small muted">${esc(b.pc_name)}</div></td>
+          <td class="small">${localStamp(b.start_at)} · ${b.duration_minutes}m</td>
+          <td class="num">${fmtMoney(b.dp_amount)}</td>
+          <td><span class="badge">${esc(b.status)}</span></td>
+          <td>${b.status === "pending_dp" ? `<button class="qris-btn small" data-mbkpay="${b.dp_amount}" data-mbkc="${esc(b.kode)}">Bayar QRIS DP</button>` : "-"}</td>
+        </tr>`).join("")}
+      </tbody></table><hr>` : ""}
       <h3 style="margin-top:0">Pesanan Saya (${orders.length})</h3>
       <table><thead><tr><th>Kode / Unit</th><th>Detail</th><th class="num">Total</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
         ${orders.length ? orders.map(o => `<tr>
@@ -2002,7 +2057,7 @@ function renderMemberBody() {
           <td>${esc(o.order_type.toUpperCase())} ${o.minutes ? o.minutes + "m" : ""} (${esc(o.pay_method)})</td>
           <td class="num">${fmtMoney(o.total_amount)}${o.unique_code ? `<div class="small muted">unik +${o.unique_code}</div>` : ""}</td>
           <td><span class="badge">${esc(o.status)}</span></td>
-          <td>${o.status === "pending" ? `${o.pay_method === "qris_unik" ? `<button class="qris-btn small" data-mqpay="${o.total_amount}" data-mqc="${esc(o.order_code)}">QRIS</button> ` : ""}<button class="danger small" data-mcan="${o.id}">Batal</button>` : "-"}</td>
+          <td>${o.status === "pending" ? `${o.pay_method === "qris_unik" ? `<button class="qris-btn small" data-mqpay="${o.total_amount}" data-mqc="${esc(o.order_code)}">QRIS</button> ` : ""}<button class="danger small" data-mcan="${o.id}">Batal</button>` : (o.invoice_url ? `<a href="${esc(o.invoice_url)}" target="_blank" rel="noopener noreferrer"><button type="button" class="small">Struk</button></a>` : "-")}</td>
         </tr>`).join("") : '<tr><td colspan="5" class="muted">Belum ada pesanan.</td></tr>'}
       </tbody></table>
       <hr><h3>Mutasi Waktu & Saldo</h3>
@@ -2014,6 +2069,7 @@ function renderMemberBody() {
           <td class="small">${esc(x.keterangan || "")}</td>
         </tr>`).join("") : '<tr><td colspan="4" class="muted">Belum ada mutasi.</td></tr>'}
       </tbody></table>`;
+    box.querySelectorAll("[data-mbkpay]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.mbkpay, `DP Booking ${b.dataset.mbkc}`));
     box.querySelectorAll("[data-mqpay]").forEach(b => b.onclick = () => openQrisModal(+b.dataset.mqpay, `Order ${b.dataset.mqc}`));
     box.querySelectorAll("[data-mcan]").forEach(b => b.onclick = async () => {
       if (!(await uiConfirm("Batalkan pesanan pending ini?", { title: "Batalkan Pesanan", danger: true, okText: "Ya, Batalkan" }))) return;

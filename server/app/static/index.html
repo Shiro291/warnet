@@ -699,7 +699,8 @@ function apiUrl(path, method) {
       p === "/api/pcs" ||
       p === "/api/pricing/quote" ||
       /^\/api\/pcs\/\d+\/sessions$/.test(p) ||
-      /^\/api\/sessions\/\d+\/(end|extend|reduce|pause|resume|bonus|save-time)$/.test(p) ||
+      /^\/api\/sessions\/\d+\/(end|extend|reduce|pause|resume|bonus|save-time|attach-member)$/.test(p) ||
+      /^\/api\/members\/\d+\/topup$/.test(p) ||
       p.startsWith("/api/shifts") ||
       /^\/api\/self-orders\/\d+\/approve$/.test(p) ||
       p === "/api/transactions" ||
@@ -736,6 +737,8 @@ function apiUrl(path, method) {
       p === "/api/auth/login-v2" ||
       p === "/api/auth/providers" ||
       p === "/api/auth/google" ||
+      p === "/api/auth/forgot-password" ||
+      p === "/api/auth/reset-password" ||
       p === "/api/auth/me" ||
       p === "/api/auth/profile" ||
       p === "/api/auth/change-password" ||
@@ -980,7 +983,12 @@ async function renderLanding() {
       </div>
       <div class="lp-prices" id="lp-tiers-grid"><div class="muted small">Memuat tarif…</div></div>
       <div id="lp-promo-banner" style="margin-top:16px"></div>
-      ${b.cafe_address ? `<p class="small muted" style="margin-top:18px">${esc(b.cafe_address)}${b.cafe_phone ? " · WA " + esc(b.cafe_phone) : ""}</p>` : ""}
+      <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <span class="badge available">Buka 09:00 – 02:00 WIB</span>
+        <a href="https://maps.app.goo.gl/UjKERS8pBp5UwzxC6" target="_blank" rel="noopener noreferrer"><button type="button" class="small">Petunjuk Arah Google Maps ↗</button></a>
+        <a href="/billboard#menu"><button type="button" class="small">Lihat Menu Makanan &amp; Minuman</button></a>
+      </div>
+      ${b.cafe_address ? `<p class="small muted" style="margin-top:12px">${esc(b.cafe_address)}${b.cafe_phone ? " · WA " + esc(b.cafe_phone) : ""}</p>` : ""}
     </section>
 
     <footer class="lp-footer">
@@ -1039,11 +1047,15 @@ async function renderLanding() {
         const promos = d.promos || [];
         pBanner.innerHTML = promos.length ? promos.map(pr => {
           const exp = pr.expires_at ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(pr.expires_at)) : "";
-          const bonusTxt = pr.bonus_minutes > 0 ? `Gratis ${pr.bonus_minutes} menit` : (pr.bonus_product_nama ? `Gratis ${pr.bonus_product_qty || 1}x ${pr.bonus_product_nama}` : "Bonus spesial");
+          const bParts = [];
+          if (pr.bonus_minutes > 0) bParts.push(`Gratis ${pr.bonus_minutes >= 60 && pr.bonus_minutes % 60 === 0 ? (pr.bonus_minutes/60) + " jam" : pr.bonus_minutes + " mnt"}`);
+          if (Array.isArray(pr.bonus_items_json)) pr.bonus_items_json.forEach(it => { if (it && it.label) bParts.push(`${it.qty || 1}x ${it.label}`); });
+          else if (pr.bonus_product_nama) bParts.push(`${pr.bonus_product_qty || 1}x ${pr.bonus_product_nama}`);
+          const bonusTxt = bParts.join(" + ") || "Bonus spesial";
           const df = String(pr.device_filter || "all").toLowerCase();
           const unitTxt = df === "all" ? "Semua PS" : "Khusus " + df.split(",").map(s => s.trim().toUpperCase()).join(" & ");
           return `<div class="lp-price-card" style="border-color:rgba(168,85,247,.45);background:rgba(168,85,247,.1)">
-            <div class="name-wrap"><span class="name" style="color:#e9d5ff">${esc(pr.nama)} <span class="promo-chip" style="background:var(--purple-soft);border-color:rgba(168,85,247,.45);color:#d8b4fe">PROMO</span></span><span class="small muted">${esc(unitTxt)} · Min. main ${Math.round(pr.min_minutes / 60 * 10) / 10} jam${pr.kelipatan ? " (berlaku kelipatan)" : ""}${exp ? " · Berlaku s/d " + esc(exp) : ""}</span></div>
+            <div class="name-wrap"><span class="name" style="color:#e9d5ff">${esc(pr.nama)} <span class="promo-chip" style="background:var(--purple-soft);border-color:rgba(168,85,247,.45);color:#d8b4fe">PROMO</span></span><span class="small muted">${esc(unitTxt)} · Min. main ${Math.round(pr.min_minutes / 60 * 10) / 10} jam${exp ? " · Berlaku s/d " + esc(exp) : ""}</span></div>
             <div class="val-wrap"><span class="val" style="color:#d8b4fe;font-size:15px">${esc(bonusTxt)}</span></div>
           </div>`;
         }).join("") : "";
@@ -1079,6 +1091,7 @@ function renderLogin(message, startMode) {
       <input id="lp" type="password" autocomplete="current-password" placeholder="Masukkan password">
       <div class="err" id="lerr" role="alert">${esc(message || "")}</div>
       <button class="primary" type="submit" style="width:100%;margin-top:8px;min-height:42px">Masuk</button>
+      <div style="text-align:right;margin-top:6px"><button type="button" class="ghost small" id="l-forgot">Lupa password? Reset via WA</button></div>
       <div id="g-signin-wrap" style="margin-top:12px"></div>
     </form>
     <form id="f-2fa" hidden>
@@ -1114,6 +1127,32 @@ function renderLogin(message, startMode) {
     </div>
   </div>`;
   $("#l-back").onclick = () => { history.replaceState(null, "", "/"); renderLanding(); };
+  if ($("#l-forgot")) $("#l-forgot").onclick = async () => {
+    const idVal = await uiPrompt("Masukkan nomor WhatsApp atau username akun Anda untuk menerima kode OTP 6 digit:", $("#lu").value.trim(), { title: "Lupa Password", placeholder: "0812xxx atau username", okText: "Kirim OTP WA", required: true });
+    if (!idVal) return;
+    try {
+      const fr = await fetch(apiUrl("/api/auth/forgot-password", "POST"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier: idVal.trim() }) });
+      const fd = await fr.json().catch(() => ({}));
+      if (!fr.ok) return toast(fd.detail || "Gagal mengirim OTP", "err");
+      toast(fd.message || "Cek WhatsApp Anda untuk kode OTP 6 digit.", "ok", 7000);
+      const form = await uiFormModal({
+        title: "Masukkan OTP & Password Baru",
+        message: "Masukkan kode 6 digit yang masuk ke WhatsApp Anda.",
+        okText: "Simpan Password Baru",
+        fields: [
+          { name: "code", label: "Kode OTP (6 digit)", type: "text", inputmode: "numeric", placeholder: "123456" },
+          { name: "new_password", label: "Password Baru (min. 6 karakter)", type: "password", autocomplete: "new-password", placeholder: "Password baru" },
+        ],
+        validateFn: (v) => (!/^\d{6}$/.test(String(v.code || "").trim()) ? "Kode OTP harus 6 digit angka." : (String(v.new_password || "").length < 6 ? "Password minimal 6 karakter." : "")),
+      });
+      if (!form) return;
+      const rr = await fetch(apiUrl("/api/auth/reset-password", "POST"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier: idVal.trim(), code: String(form.code).trim(), new_password: String(form.new_password) }) });
+      const rd = await rr.json().catch(() => ({}));
+      if (!rr.ok) return toast(rd.detail || "Gagal reset password", "err");
+      toast(rd.message || "Password berhasil diganti! Silakan masuk.", "ok", 6000);
+      $("#lu").value = idVal.trim(); $("#lp").value = ""; $("#lp").focus();
+    } catch (e) { toast(e.message || "Gagal reset password", "err"); }
+  };
   if ($("#ls-reset")) $("#ls-reset").onclick = () => { localStorage.removeItem("warnet_server"); location.href = "/login"; };
   const setMode = m => {
     mode = m;
@@ -1156,6 +1195,8 @@ function renderLogin(message, startMode) {
         return;
       }
       S.token = data.access_token; localStorage.setItem("warnet_token", S.token);
+      const nextUrl = new URLSearchParams(location.search).get("next");
+      if (nextUrl && /^\/[a-zA-Z0-9/_?=&%-]+$/.test(nextUrl) && !nextUrl.startsWith("//")) { location.href = nextUrl; return; }
       boot();
     } catch (e) { $("#lerr").textContent = reachProblem(base, e); }
   });
@@ -1168,6 +1209,8 @@ function renderLogin(message, startMode) {
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.detail || "Kode 2FA salah");
       S.token = data.access_token; localStorage.setItem("warnet_token", S.token);
+      const nextUrl = new URLSearchParams(location.search).get("next");
+      if (nextUrl && /^\/[a-zA-Z0-9/_?=&%-]+$/.test(nextUrl) && !nextUrl.startsWith("//")) { location.href = nextUrl; return; }
       boot();
     } catch (e) { $("#tfa-err").textContent = e.message; }
   });
@@ -1227,6 +1270,8 @@ function renderLogin(message, startMode) {
       if (!r.ok) throw new Error(data.detail || "Pendaftaran gagal");
       S.token = data.access_token; localStorage.setItem("warnet_token", S.token);
       toast(`Selamat datang! Kode Member Anda: ${data.member.kode}`, "ok", 7000);
+      const nextUrl = new URLSearchParams(location.search).get("next");
+      if (nextUrl && /^\/[a-zA-Z0-9/_?=&%-]+$/.test(nextUrl) && !nextUrl.startsWith("//")) { location.href = nextUrl; return; }
       boot();
     } catch (e) { $("#rerr").textContent = reachProblem(base, e); }
   });
@@ -1995,12 +2040,17 @@ function sessionBlock(p, tiers) {
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;padding:12px 14px;background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius)">
       <div style="flex:1 1 100px"><label style="margin-top:0">Tambah Menit</label><input id="addmin" type="number" min="1" max="1440" value="60"></div>
-      <div style="flex:1 1 120px"><label style="margin-top:0">Metode Bayar</label><select id="addpay"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="free">Free</option></select></div>
+      <div style="flex:1 1 120px"><label style="margin-top:0">Metode Bayar</label><select id="addpay"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="split">Split (Tunai+QRIS)</option><option value="free">Free</option></select></div>
       <button id="dadd" class="primary">Tambah Waktu</button>
+      <div id="add-split-box" hidden style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div><label style="margin-top:0">Split Tunai (Rp)</label><input id="add-sp-t" type="number" min="0" value="0"></div>
+        <div><label style="margin-top:0">Split QRIS (Rp)</label><input id="add-sp-q" type="number" min="0" value="0"></div>
+      </div>
       <div id="add-promo-wrap" style="width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:12px;margin-top:4px">
         <label style="display:flex;gap:7px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="add-apply-promo" checked style="width:16px;min-width:16px;height:16px;min-height:16px;margin:0;accent-color:var(--purple)"> <span>Terapkan promo otomatis</span></label>
         <span id="addpromo" class="small" style="color:#d8b4fe"></span>
       </div>
+      <div id="add-drink-wrap" hidden style="width:100%;font-size:12px"><label style="margin-top:4px">Pilih Bonus Minuman Promo</label><select id="add-promo-drink"></select></div>
     </div>`;
   }
   const opts = tiers.map(function (t) { return `<option value="${t.id}">${esc(t.tier_name)} - ${fmtMoney(t.price_per_hour)}/h</option>`; }).join("");
@@ -2020,13 +2070,18 @@ function sessionBlock(p, tiers) {
   return `<div class="filters">
     <div><label>Paket</label><select id="newtier" style="width:200px"><option value="">Free / Maintenance</option>${opts}</select></div>
     <div><label>Durasi (menit)</label><input id="newmin" type="number" min="1" max="1440" value="60" style="width:110px"></div>
-    <div><label>Metode Bayar</label><select id="newpay" style="width:110px"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="free">Free</option></select></div>
+    <div><label>Metode Bayar</label><select id="newpay" style="width:140px"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="split">Split (Tunai+QRIS)</option><option value="free">Free</option></select></div>
     <button id="dstart" class="primary">Mulai Sesi</button>
     <span class="small muted" id="newquote">${p.status === "offline" ? "Unit sedang offline" : ""}</span>
+    <div id="new-split-box" hidden style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div><label style="margin-top:0">Split Tunai (Rp)</label><input id="new-sp-t" type="number" min="0" value="0"></div>
+      <div><label style="margin-top:0">Split QRIS (Rp)</label><input id="new-sp-q" type="number" min="0" value="0"></div>
+    </div>
     <div id="new-promo-wrap" style="width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:12px;margin-top:4px">
       <label style="display:flex;gap:7px;align-items:center;margin:0;cursor:pointer;color:var(--text)"><input type="checkbox" id="new-apply-promo" checked style="width:16px;min-width:16px;height:16px;min-height:16px;margin:0;accent-color:var(--purple)"> <span>Terapkan promo otomatis</span></label>
       <span id="newpromo" class="small" style="color:#d8b4fe"></span>
     </div>
+    <div id="new-drink-wrap" hidden style="width:100%;font-size:12px"><label style="margin-top:4px">Pilih Bonus Minuman Promo</label><select id="new-promo-drink"></select></div>
   </div>
   ${parental}
   <label>Catatan (opsional)</label><input id="newnote" placeholder="mis. nama pelanggan">
@@ -2036,33 +2091,60 @@ function sessionBlock(p, tiers) {
 function wireDialogButtons(p) {
   const s = $("#dstart"); if (s) s.onclick = function () { startSession(p); };
   const a = $("#dadd"); if (a) a.onclick = function () { addTime(p); };
-  const renderPromoTxt = (el, chk, r) => {
+  const renderPromoTxt = (el, chk, r, drinkWrap, drinkSel) => {
     if (!el) return;
     const pp = r && r.promo_preview;
-    if (chk && !chk.checked) { el.textContent = "Promo dilewati"; return; }
-    if (!pp || (!pp.bonus_minutes && !(pp.bonus_items && pp.bonus_items.length) && !pp.discount_auto)) { el.textContent = ""; return; }
+    if (chk && !chk.checked) { el.textContent = "Promo dilewati"; if (drinkWrap) drinkWrap.hidden = true; return; }
+    if (!pp || (!pp.bonus_minutes && !(pp.bonus_items && pp.bonus_items.length) && !pp.discount_auto)) {
+      el.textContent = "";
+      if (drinkWrap) drinkWrap.hidden = true;
+      return;
+    }
     const parts = [];
-    if (pp.bonus_minutes > 0) parts.push("+" + pp.bonus_minutes + " mnt GRATIS");
+    if (pp.bonus_minutes > 0) parts.push("+" + (pp.bonus_minutes >= 60 && pp.bonus_minutes % 60 === 0 ? (pp.bonus_minutes / 60) + " jam" : pp.bonus_minutes + " mnt") + " GRATIS");
     if (pp.bonus_items && pp.bonus_items.length) parts.push("Gratis " + pp.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", "));
     if (pp.discount_auto > 0) parts.push("Diskon " + fmtMoney(pp.discount_auto));
     el.textContent = "Bonus Promo: " + parts.join(" + ");
+    if (drinkWrap && drinkSel) {
+      const ch = (pp.bonus_choices || [])[0];
+      if (ch && Array.isArray(ch.options) && ch.options.length) {
+        const cur = drinkSel.value;
+        drinkSel.innerHTML = ch.options.map(o => `<option value="${o.id}" ${String(o.id) === cur ? "selected" : ""}>${esc(o.nama)} (${ch.qty}x Gratis)</option>`).join("");
+        drinkWrap.hidden = false;
+      } else {
+        drinkWrap.hidden = true;
+      }
+    }
   };
-  const min = $("#newmin"), tier = $("#newtier"), pay = $("#newpay"), out = $("#newquote"), np = $("#newpromo"), nchk = $("#new-apply-promo"), nwrap = $("#new-promo-wrap");
+  const syncSplitBox = (pv, box, tInp, qInp, amt) => {
+    if (!box) return;
+    box.hidden = pv !== "split";
+    if (pv === "split" && tInp && qInp && Number(tInp.value || 0) === 0 && Number(qInp.value || 0) === 0 && amt > 0) {
+      tInp.value = String(Math.floor(amt / 2 / 1000) * 1000);
+      qInp.value = String(amt - Number(tInp.value));
+    }
+  };
+  const min = $("#newmin"), tier = $("#newtier"), pay = $("#newpay"), out = $("#newquote"), np = $("#newpromo"), nchk = $("#new-apply-promo"), nwrap = $("#new-promo-wrap"), ndWrap = $("#new-drink-wrap"), ndSel = $("#new-promo-drink"), nsBox = $("#new-split-box"), nsT = $("#new-sp-t"), nsQ = $("#new-sp-q");
+  let lastNewAmt = 0;
   if (min && tier && out) {
     const upd = async function () {
       const m = Math.max(1, Math.min(1440, +min.value || 0));
       const pv = pay ? pay.value : "tunai";
       if (nwrap) nwrap.style.display = pv === "free" ? "none" : "flex";
-      const q = new URLSearchParams({ minutes: m, pay_method: pv, console_model: p.console_model || "" }); if (tier.value) q.set("tier_id", tier.value);
+      const q = new URLSearchParams({ minutes: m, pay_method: pv === "split" ? "tunai" : pv, console_model: p.console_model || "" }); if (tier.value) q.set("tier_id", tier.value);
       try {
         const r = await api("/api/pricing/quote?" + q);
-        out.textContent = pv === "free" ? (m + " min " + r.tier + " -> Rp 0 (FREE)") : (m + " min " + r.tier + " -> " + fmtMoney(r.amount));
-        renderPromoTxt(np, nchk, r);
+        lastNewAmt = pv === "free" ? 0 : Number(r.amount || 0);
+        out.textContent = pv === "free" ? (m + " min " + r.tier + " -> Rp 0 (FREE)") : (m + " min " + r.tier + " -> " + fmtMoney(r.amount) + (r.happy_hour_name ? " [" + r.happy_hour_name + "]" : ""));
+        renderPromoTxt(np, nchk, r, ndWrap, ndSel);
+        syncSplitBox(pv, nsBox, nsT, nsQ, lastNewAmt);
       } catch (e) {}
     };
+    if (nsT && nsQ) nsT.oninput = () => { nsQ.value = String(Math.max(0, lastNewAmt - Math.max(0, Math.floor(+nsT.value || 0)))); };
     min.oninput = upd; tier.onchange = upd; if (pay) pay.onchange = upd; if (nchk) nchk.onchange = upd; upd();
   }
-  const amin = $("#addmin"), apay = $("#addpay"), ap = $("#addpromo"), achk = $("#add-apply-promo"), awrap = $("#add-promo-wrap");
+  const amin = $("#addmin"), apay = $("#addpay"), ap = $("#addpromo"), achk = $("#add-apply-promo"), awrap = $("#add-promo-wrap"), adWrap = $("#add-drink-wrap"), adSel = $("#add-promo-drink"), asBox = $("#add-split-box"), asT = $("#add-sp-t"), asQ = $("#add-sp-q");
+  let lastAddAmt = 0;
   if (amin && ap && p.session) {
     const updAdd = async function () {
       const m = Math.max(1, Math.min(1440, +amin.value || 0));
@@ -2070,15 +2152,18 @@ function wireDialogButtons(p) {
       if (awrap) awrap.style.display = pv === "free" ? "none" : "flex";
       const actTier = (S.tiers || []).find(t => p.session.tier && String(t.tier_name).toUpperCase() === String(p.session.tier).toUpperCase());
       const tid = actTier ? actTier.id : (p.session.tier_id || p.default_tier_id || "");
-      const q = new URLSearchParams({ minutes: m, pay_method: pv, console_model: p.session.tier || p.console_model || "" }); if (tid) q.set("tier_id", tid);
+      const q = new URLSearchParams({ minutes: m, pay_method: pv === "split" ? "tunai" : pv, console_model: p.session.tier || p.console_model || "" }); if (tid) q.set("tier_id", tid);
       try {
         const r = await api("/api/pricing/quote?" + q);
-        renderPromoTxt(ap, achk, r);
+        lastAddAmt = pv === "free" ? 0 : Number(r.amount || 0);
+        renderPromoTxt(ap, achk, r, adWrap, adSel);
+        syncSplitBox(pv, asBox, asT, asQ, lastAddAmt);
         if (pv !== "free" && !(r.promo_preview && (r.promo_preview.bonus_minutes || (r.promo_preview.bonus_items || []).length))) {
-          ap.textContent = fmtMoney(r.amount) + " (" + r.tier + ")";
+          ap.textContent = fmtMoney(r.amount) + " (" + r.tier + (r.happy_hour_name ? " · " + r.happy_hour_name : "") + ")";
         }
       } catch (e) {}
     };
+    if (asT && asQ) asT.oninput = () => { asQ.value = String(Math.max(0, lastAddAmt - Math.max(0, Math.floor(+asT.value || 0)))); };
     amin.oninput = updAdd; if (apay) apay.onchange = updAdd; if (achk) achk.onchange = updAdd; updAdd();
   }
 }
@@ -2111,8 +2196,12 @@ async function startSession(p) {
   await uiWithLock(btn, async function () {
     try {
       const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
+      const pv = ($("#newpay") || {}).value || "tunai";
       const reqId = uiGenReqId();
-      const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: ($("#newpay") || {}).value || "tunai", apply_promo: applyPromo, client_req_id: reqId }) });
+      const payload = { tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: pv, apply_promo: applyPromo, client_req_id: reqId };
+      if ($("#new-promo-drink") && $("#new-promo-drink").value) payload.promo_drink_id = +$("#new-promo-drink").value;
+      if (pv === "split") { payload.split_tunai = Math.floor(+($("#new-sp-t").value || 0)); payload.split_qris = Math.floor(+($("#new-sp-q").value || 0)); }
+      const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", idempotencyKey: reqId, body: JSON.stringify(payload) });
       const bonusParts = [];
       if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
       if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
@@ -2130,8 +2219,12 @@ async function addTime(p) {
   await uiWithLock(btn, async function () {
     try {
       const applyPromo = $("#add-apply-promo") ? $("#add-apply-promo").checked : true;
+      const pv = ($("#addpay") || {}).value || "tunai";
       const reqId = uiGenReqId();
-      const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: minutes, pay_method: ($("#addpay") || {}).value || "tunai", apply_promo: applyPromo, client_req_id: reqId }) });
+      const payload = { minutes: minutes, pay_method: pv, apply_promo: applyPromo, client_req_id: reqId };
+      if ($("#add-promo-drink") && $("#add-promo-drink").value) payload.promo_drink_id = +$("#add-promo-drink").value;
+      if (pv === "split") { payload.split_tunai = Math.floor(+($("#add-sp-t").value || 0)); payload.split_qris = Math.floor(+($("#add-sp-q").value || 0)); }
+      const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", idempotencyKey: reqId, body: JSON.stringify(payload) });
       const bonusParts = [];
       if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
       if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
@@ -2234,7 +2327,18 @@ async function loadLedger() {
     $("#l-date").value = new Date().toISOString().slice(0, 10);
     $("#l-go").onclick = function () { loadLedgerRows(); };
     $("#l-reset").onclick = function () { $("#l-date").value = new Date().toISOString().slice(0, 10); $("#l-pc").value = ""; $("#l-kind").value = ""; loadLedgerRows(); };
-    $("#l-csv").onclick = function () { const q = ledgerQuery(); window.open(apiUrl("/api/transactions/export.csv?" + q + (q ? "&" : "") + "token=" + encodeURIComponent(S.token)), "_blank"); };
+    $("#l-csv").onclick = async function () {
+      try {
+        const base = apiBase().replace(/\/functions\/v1\/[^/]+$/i, "/functions/v1/arena-api");
+        const r = await fetch(base + "/api/owner/export?type=transactions&days=30&format=csv", { headers: { Authorization: "Bearer " + S.token } });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || "Khusus owner atau gagal ekspor."); }
+        const blob = await r.blob();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = "arenaos-transactions-30d.csv"; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        toast("CSV transaksi berhasil diunduh", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
   }
   loadLedgerRows();
 }
@@ -2327,8 +2431,16 @@ async function loadReportBody() {
         <td class="num">${fmtMoney(s.sewa || 0)}</td><td class="num">${fmtMoney(s.fnb || 0)}</td>
         <td class="num">${fmtMoney(s.pengeluaran || 0)}</td>
         <td class="num ${s.selisih === null || s.selisih === undefined ? "" : s.selisih === 0 ? "selisih-pos" : "selisih-neg"}">${s.selisih === null || s.selisih === undefined ? "-" : fmtMoney(s.selisih)}</td>
-        <td><a href="${esc(apiUrl("/api/shifts/" + s.id + "/struk?token=" + encodeURIComponent(S.token)))}" target="_blank" rel="noopener noreferrer">struk</a></td></tr>`;
+        <td><button type="button" class="small" data-sh-pdf="${s.id}">PDF</button></td></tr>`;
     }).join("")}</tbody></table></div>` : `<p class="muted small">Belum ada shift. Klik tombol <b>Buka Shift</b> di kiri atau kanan atas.</p>`}`;
+    body.querySelectorAll("[data-sh-pdf]").forEach(btn => {
+      btn.onclick = async () => {
+        try {
+          const rep = await api("/api/shifts/" + btn.dataset.shPdf + "/report");
+          if (window.downloadShiftPdf && rep.shift) { window.downloadShiftPdf(rep.shift); toast("PDF Shift #" + btn.dataset.shPdf + " diunduh", "ok"); }
+        } catch (e) { toast(e.message, "err"); }
+      };
+    });
   } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
@@ -2651,13 +2763,15 @@ function bukaShiftModal() {
 }
 
 function shiftRows(r, hideCashExpected) {
-  const sewa = r.sewa_tunai + r.sewa_qris, fnb = r.fnb_tunai + r.fnb_qris;
+    const sewa = r.sewa_tunai + r.sewa_qris, fnb = r.fnb_tunai + r.fnb_qris;
+  const topupT = Number(r.topup_tunai || 0), topupQ = Number(r.topup_qris || 0), topup = topupT + topupQ;
   const keluar = r.pengeluaran_laci + r.pengeluaran_rekening;
   const freeCnt = Number(r.sewa_free_count || 0), freeMin = Number(r.sewa_free_minutes || 0), freeFnb = Number(r.fnb_free_count || 0);
   return `<dl class="kv">
     <dt>Sewa (${r.sewa_count} sesi, ${r.sewa_minutes} menit)</dt><dd>${fmtMoney(sewa)}</dd>
     <dt>F&amp;B (${r.fnb_count} struk)</dt><dd>${fmtMoney(fnb)}</dd>
-    <dt>QRIS (tidak di laci)</dt><dd>${fmtMoney(r.sewa_qris + r.fnb_qris)}</dd>
+    ${topup > 0 ? `<dt>Top-up Saldo Member (terpisah)</dt><dd>${fmtMoney(topup)} <span class="small muted">(T ${fmtMoney(topupT)} / Q ${fmtMoney(topupQ)})</span></dd>` : ""}
+    <dt>QRIS (tidak di laci)</dt><dd>${fmtMoney(r.sewa_qris + r.fnb_qris + topupQ)}</dd>
     <dt>Gratis / Bonus Promo</dt><dd><span class="badge free">FREE</span> ${freeCnt} sesi (${freeMin} mnt)${freeFnb ? ` · ${freeFnb} item` : ""} <span class="small muted">(Rp 0, tidak masuk kas)</span></dd>
     <dt>Pengeluaran</dt><dd>${fmtMoney(keluar)}</dd>
     <dt>Kas awal</dt><dd>${fmtMoney(r.kas_awal)}</dd>

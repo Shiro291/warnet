@@ -41,6 +41,8 @@
   const state = {
     tabs: {},
     kdsCount: 0,
+    bkPending: 0,
+    bkSoon: [],
     modules: { playbox: false, tournaments: false, suppliers: false, tax: false, assets: false },
     handoverAtt: null,
     deferredInstall: null,
@@ -210,18 +212,26 @@
   async function refreshArenaState() {
     if (!authToken() || !isStaff()) return;
     try {
-      const [tabsRes, kdsRes, modRes] = await Promise.all([
+      const [tabsRes, kdsRes, modRes, bkRes] = await Promise.all([
         arena("/api/unit-tabs").catch(() => ({ tabs: {} })),
         arena("/api/kds/orders").catch(() => ({ orders: [] })),
         arena("/api/config/modules").catch(() => ({ optional_modules: state.modules })),
+        arena("/api/bookings").catch(() => ({ bookings: [] })),
       ]);
       state.tabs = tabsRes.tabs || {};
       const newCnt = (kdsRes.orders || []).length;
       if (newCnt > state.kdsCount && state.kdsCount >= 0 && document.hasFocus()) playChime();
       state.kdsCount = newCnt;
+      const bks = bkRes.bookings || [];
+      const nowMs = Date.now();
+      state.bkPending = bks.filter((b) => b.status === "pending_dp").length;
+      state.bkSoon = bks.filter((b) => ["pending_dp", "confirmed"].includes(b.status) && new Date(b.start_at).getTime() >= nowMs - 15 * 60_000 && new Date(b.start_at).getTime() <= nowMs + 30 * 60_000);
       if (modRes.optional_modules) { state.modules = modRes.optional_modules; applyOptionalModules(); }
       const kb = el("ae-kds-cnt");
       if (kb) kb.textContent = String(newCnt);
+      const bb = el("ae-bk-cnt");
+      if (bb) { bb.textContent = String(state.bkPending + state.bkSoon.length); bb.style.display = (state.bkPending + state.bkSoon.length) > 0 ? "inline-flex" : "none"; }
+      renderBookingBanner();
       enhanceUnitCards();
     } catch { /* noop */ }
   }
@@ -236,11 +246,28 @@
 
   // ---- Unit Card Quick Actions & Tab Badges (synchronous, zero layout shift!) ----
   const PROMO_2J_END_MS = new Date("2027-01-05T16:59:59Z").getTime();
+  function renderBookingBanner() {
+    const gridBar = el("grid-bar");
+    if (!gridBar) return;
+    let bn = el("ae-bk-banner");
+    if (!state.bkPending && !state.bkSoon.length) { if (bn) bn.remove(); return; }
+    if (!bn) {
+      bn = document.createElement("div");
+      bn.id = "ae-bk-banner";
+      bn.style.cssText = "background:rgba(245,158,11,.13);border:1px solid rgba(245,158,11,.45);color:#fde68a;border-radius:10px;padding:9px 12px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px";
+      gridBar.parentNode.insertBefore(bn, gridBar);
+    }
+    const parts = [];
+    if (state.bkPending) parts.push(`${state.bkPending} booking menunggu konfirmasi DP`);
+    if (state.bkSoon.length) parts.push(`${state.bkSoon.length} booking mulai <= 30 menit`);
+    bn.innerHTML = `<span><b>Booking Online:</b> ${escHtml(parts.join(" · "))}</span><button type="button" class="ae-qbtn amber" id="ae-bk-open">Lihat Booking</button>`;
+    bn.querySelector("#ae-bk-open").addEventListener("click", openBookingsModal);
+  }
   function promo2jLabelFor(p) {
     const active = Date.now() <= PROMO_2J_END_MS;
     const cm = String((p && (p.console_model || p.name)) || "").toLowerCase();
     const eligible = active && (cm.includes("ps4") || cm.includes("ps5"));
-    return { eligible, text: eligible ? "+2J (+30m!)" : "+2 Jam", bonusMin: eligible ? 30 : 0 };
+    return { eligible, text: eligible ? "+2J (+30m+Minum)" : "+2 Jam", bonusMin: eligible ? 30 : 0 };
   }
   function estPriceFor(p, mins) {
     const tiers = (window.S && window.S.tiers) || [];
@@ -301,6 +328,10 @@
       if (!p) return;
       const st = p.status || (p.online ? "available" : "offline");
       if (st !== "available" && st !== "in_use") return;
+      if (st === "in_use" && p.session && !p.session.is_open_billing) {
+        const rem = Number(p.session.remaining_seconds || 0);
+        if (rem > 0 && rem <= 300) { card.style.borderColor = "rgba(245,158,11,.7)"; card.title = "Sisa <= 5 menit — tawarkan tambah waktu + promo!"; }
+      }
       const bar = document.createElement("div");
       bar.className = "ae-bar";
       bar.addEventListener("click", (e) => e.stopPropagation());
@@ -342,7 +373,7 @@
     bar.innerHTML = `
       <button type="button" class="ae-qbtn primary" id="ae-btn-cmd" title="Shortcut Ctrl+K">Cari Cepat (Ctrl+K)</button>
       <button type="button" class="ae-qbtn amber" id="ae-btn-kds">Dapur / KDS (<span id="ae-kds-cnt">${state.kdsCount}</span>)</button>
-      <button type="button" class="ae-qbtn" id="ae-btn-bk">Booking Online</button>
+      <button type="button" class="ae-qbtn" id="ae-btn-bk">Booking Online <span id="ae-bk-cnt" class="ae-tab-badge" style="margin-left:4px;display:${(state.bkPending + state.bkSoon.length) > 0 ? "inline-flex" : "none"}">${state.bkPending + state.bkSoon.length}</span></button>
       <button type="button" class="ae-qbtn" id="ae-btn-tvh">Status TV</button>
       ${isOwner() ? `
         <button type="button" class="ae-qbtn green" id="ae-btn-pulse">Owner Pulse</button>
@@ -557,9 +588,10 @@
         ${active.map((p) => `
           <div class="ae-row" data-pid="${p.id}">
             <div style="min-width:160px"><b>${escHtml(p.nama)}</b><div style="font-size:11px;color:var(--muted)">Jual ${rp(p.harga)} · ${escHtml(p.kategori)}</div></div>
-            <div style="display:flex;gap:6px;flex:1;max-width:290px">
-              <input class="ae-inp ae-hpp" type="number" min="0" placeholder="HPP Rp" value="${p.hpp || 0}">
-              <input class="ae-inp ae-stk" type="number" min="0" placeholder="Stok ∞" value="${p.stok == null ? "" : p.stok}">
+            <div style="display:flex;gap:6px;flex:1;max-width:360px">
+              <input class="ae-inp ae-hpp" type="number" min="0" placeholder="HPP Rp" value="${p.hpp || 0}" aria-label="HPP ${escHtml(p.nama)}">
+              <input class="ae-inp ae-stk" type="number" min="0" placeholder="Stok ∞" value="${p.stok == null ? "" : p.stok}" aria-label="Stok ${escHtml(p.nama)}">
+              <input class="ae-inp ae-smin" type="number" min="0" placeholder="Min 5" value="${p.stok_min == null ? 5 : p.stok_min}" aria-label="Stok minimum ${escHtml(p.nama)}">
             </div>
           </div>`).join("")}
       </div>
@@ -572,6 +604,7 @@
           id: Number(row.dataset.pid),
           hpp: row.querySelector(".ae-hpp").value,
           stok: row.querySelector(".ae-stk").value,
+          stok_min: row.querySelector(".ae-smin") ? row.querySelector(".ae-smin").value : 5,
         });
       });
       try {
@@ -875,8 +908,10 @@
         ${prog.next ? `<div style="height:6px;background:var(--bg);border-radius:99px;margin:8px 0;overflow:hidden"><div style="height:100%;width:${prog.progress_pct}%;background:linear-gradient(90deg,#0ea5e9,#ec4899)"></div></div><small style="color:var(--muted)">Kurang ${prog.next.remaining_hours} jam lagi ke ${escHtml(prog.next.name)}</small>` : ""}
         <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:12.5px">
           Kode Ajak Teman: <b style="color:#7dd3fc;font-family:'JetBrains Mono',monospace">${escHtml(prog.referral_code || "-")}</b> (${prog.referral_count} teman)
+          ${(prog.referrals && prog.referrals.length) ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${prog.referrals.map((r) => `<span class="ae-chip" style="cursor:default">${escHtml(r.label)}: ${r.rewarded ? "Bonus cair" : (r.completed_1h ? "Siap cair" : `${r.minutes_played}/60m`)}</span>`).join("")}</div>` : ""}
           ${prog.saved_credit_rp > 0 ? `<div style="color:#86efac;margin-top:4px">Kredit waktu tersimpan: ${rp(prog.saved_credit_rp)}</div>` : ""}
           ${!prog.has_referrer ? `<div style="display:flex;gap:6px;margin-top:6px"><input class="ae-inp" id="ae-ref-in" placeholder="Punya kode teman?" style="max-width:190px"><button type="button" class="ae-qbtn green" id="ae-ref-go">Pakai</button></div>` : ""}
+          <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;font-size:12px;color:var(--muted)"><input type="checkbox" id="ae-wa-rem10" ${prog.wa_remind_10m ? "checked" : ""}> Kirim pengingat WA 10 menit sebelum waktu habis</label>
         </div>`;
       if (mbrMain) root.insertBefore(card, mbrMain);
       else root.insertBefore(card, root.firstChild);
@@ -886,6 +921,11 @@
       if (rg) rg.addEventListener("click", async () => {
         try { const r = await arena("/api/member/apply-referral", { method: "POST", body: { code: el("ae-ref-in").value.trim() } }); toastMsg(r.note, "ok"); card.remove(); enhanceMemberView(); }
         catch (e) { toastMsg(e.message, "err"); }
+      });
+      const wr = el("ae-wa-rem10");
+      if (wr) wr.addEventListener("change", async () => {
+        try { await arena("/api/member/preferences", { method: "PATCH", body: { wa_remind_10m: wr.checked } }); toastMsg(wr.checked ? "Pengingat WA 10 menit aktif" : "Pengingat WA 10 menit dimatikan", "ok"); }
+        catch (e) { toastMsg(e.message, "err"); wr.checked = !wr.checked; }
       });
     } catch { /* noop */ }
   }
@@ -921,6 +961,7 @@
     }));
     window.ArenaRealtime.on("shifts", () => schedule(() => { if (isStaff() && typeof window.loadShift === "function") window.loadShift(); }));
     window.ArenaRealtime.on("kds", () => schedule(() => refreshArenaState()));
+    window.ArenaRealtime.on("bookings", () => schedule(() => refreshArenaState()));
     window.ArenaRealtime.on("orders", () => schedule(() => { if (typeof window.pollPendingOrders === "function") window.pollPendingOrders(); }));
     window.ArenaRealtime.on("notifications", () => schedule(() => { if (typeof window.refreshBell === "function") window.refreshBell(); }));
   }

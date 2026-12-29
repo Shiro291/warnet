@@ -263,20 +263,25 @@ Deno.serve(async (req: Request) => {
       return json({ status: "checked_out", saved_back_minutes: res.saved_back_minutes || 0, saved_back_credit_rp: Number(res.saved_back_credit_rp || 0), member: mBase ? mDict({ ...mBase, saved_minutes: res.saved_minutes, saved_credit_rp: res.saved_credit_rp ?? mBase.saved_credit_rp ?? 0, saldo: res.saldo, poin: res.poin }) : null });
     }
 
-    // Member live feed with deskripsi & exact unique-code flag
+    // Member live feed with deskripsi, exact unique-code flag, happy hours & active tiered promos
     if (path === "/api/member/live" && method === "GET") {
       const u = await reqRole(req, "member"); if (u instanceof Response) return u;
-      const [b, pcsR, tiersR, prodR, uniqOn, autoOn, pointsCfg] = await Promise.all([
+      const nowMs = Date.now();
+      const [b, pcsR, tiersR, prodR, uniqOn, autoOn, pointsCfg, hhR, vcR] = await Promise.all([
         getBrand(), db.from("pcs").select("*").eq("is_hidden", false).order("sort_order").order("id"),
         db.from("pricing").select("*").eq("is_active", true).order("sort_order"),
         db.from("products").select("id,nama,kategori,deskripsi,harga,stok,sort_order,image_url").eq("is_active", true).order("sort_order").order("nama"),
         getSet("qris_unique_code_enabled", false),
         getSet("qris_auto_verify_enabled", false),
         getPointsConfig(),
+        db.from("happy_hour_rules").select("*").eq("is_active", true).order("tier_id").order("start_hour"),
+        db.from("vouchers").select("id,kode,nama,min_minutes,bonus_minutes,bonus_items_json,device_filter,expires_at,priority").eq("is_active", true).eq("auto_apply", true).order("priority", { ascending: true }),
       ]);
+      const promos = (vcR.data || []).filter((v) => !v.expires_at || new Date(String(v.expires_at)).getTime() > nowMs);
       return json({
         cafe_name: b.cafe_name, running_text: b.running_text, qris_merchant_name: b.qris_merchant_name, qris_nmid: b.qris_nmid, branches: b.branches,
         qris_unique_code_enabled: Boolean(uniqOn), qris_auto_verify_enabled: Boolean(autoOn), points_program: pointsCfg,
+        promos, happy_hours: hhR.data || [],
         units: (pcsR.data || []).map((p) => { const d = pcDict(p); return { id: d.id, name: d.name, device_type: d.device_type, console_model: d.console_model, kategori: d.kategori, branch_id: d.branch_id, status: d.status, is_cleaning: d.is_cleaning, remaining_seconds: d.remaining_seconds, is_open_billing: Boolean(d.session?.is_open_billing), is_paused: Boolean(d.session?.is_paused), tier: d.session?.tier || null, default_tier_id: d.default_tier_id }; }),
         tiers: tiersR.data || [], products: (prodR.data || []).map((pr) => ({ ...pr, available: pr.stok === null || pr.stok > 0 })), server_time: nowIso(),
       });

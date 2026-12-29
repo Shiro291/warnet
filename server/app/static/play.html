@@ -170,6 +170,7 @@ function renderAuth(defaultTab = "login", errMsg = "") {
       <input id="p-in" type="password" placeholder="Masukkan password" autocomplete="current-password" required>
       <div class="err" id="e-log">${esc(errMsg)}</div>
       <button class="btn primary" type="submit">Masuk &amp; Nyalakan TV</button>
+      <div style="text-align:center;margin-top:8px"><a href="/login" style="font-size:12px;color:#7dd3fc;text-decoration:none">Lupa password? Reset via WhatsApp</a></div>
     </form>
     <form id="f-reg" ${tab === "register" ? "" : "hidden"}>
       <label for="r-nama">Nama Lengkap</label>
@@ -293,9 +294,10 @@ function renderNeedsTime(res) {
     <div class="quick-grid">
       <button type="button" data-m="60" class="sel">1 jam</button>
       <button type="button" data-m="120">2 jam</button>
-      <button type="button" data-m="180">3 jam</button>
-      <button type="button" data-m="300">5 jam</button>
+      <button type="button" data-m="240">4 jam</button>
+      <button type="button" data-m="360">6 jam</button>
     </div>
+    <div id="tv-promo-hint" style="font-size:12px;color:#d8b4fe;background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.38);border-radius:8px;padding:7px 10px;margin:0 0 10px;text-align:center" hidden></div>
     <label for="cust-min">Atau durasi custom (menit, minimal 60)</label>
     <input id="cust-min" type="number" min="60" max="1440" value="60">
     <div class="err" id="e-need"></div>
@@ -308,6 +310,15 @@ function renderNeedsTime(res) {
     const c = calc();
     $("#est-cost").textContent = rp(c);
     $("#pay-saldo").disabled = (m.saldo || 0) < c;
+    const ph = $("#tv-promo-hint");
+    if (ph) {
+      const isPs45 = /ps[45]/i.test(String((u && (u.console_model || u.name)) || ""));
+      const validPromo = isPs45 && Date.now() <= Date.parse("2027-01-05T16:59:59Z");
+      if (validPromo && mins >= 360) { ph.hidden = false; ph.textContent = "Bonus Promo: +2 Jam GRATIS + 2x Es Teh/Kopi + 1x Indomie!"; }
+      else if (validPromo && mins >= 240) { ph.hidden = false; ph.textContent = "Bonus Promo: +1 Jam GRATIS + 1x Es Teh/Kopi + 1x Indomie!"; }
+      else if (validPromo && mins >= 120) { ph.hidden = false; ph.textContent = "Bonus Promo: +30 Menit GRATIS + 1x Es Teh/Kopi!"; }
+      else { ph.hidden = true; }
+    }
   };
   document.querySelectorAll("[data-m]").forEach(b => {
     b.onclick = () => {

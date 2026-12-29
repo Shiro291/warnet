@@ -30,9 +30,10 @@ const validPhotoUrl = (v: unknown): string | null => {
 };
 
 async function getBrand() {
-  const { data: b } = await db.from("app_branding").select("cafe_name,tagline,cafe_address,cafe_phone,logo_url,qris_merchant_name,qris_nmid,qris_static_payload,running_text,public_url").eq("id", 1).maybeSingle();
+  const { data: b } = await db.from("app_branding").select("cafe_name,tagline,cafe_address,cafe_phone,logo_url,qris_merchant_name,qris_nmid,qris_static_payload,running_text,public_url,maps_url,open_hours").eq("id", 1).maybeSingle();
   return {
     cafe_name: b?.cafe_name || "Premium Gaming",
+    cafe_address: b?.cafe_address || "",
     cafe_phone: b?.cafe_phone || "",
     logo_url: b?.logo_url || "",
     qris_merchant_name: b?.qris_merchant_name || "Premium Gaming",
@@ -40,6 +41,8 @@ async function getBrand() {
     qris_static_payload: b?.qris_static_payload || "",
     running_text: b?.running_text || "",
     public_url: String(b?.public_url || PUB_DEFAULT).replace(/\/+$/, ""),
+    maps_url: String(b?.maps_url || "https://maps.app.goo.gl/UjKERS8pBp5UwzxC6"),
+    open_hours: String(b?.open_hours || "09:00 - 02:00 WIB"),
   };
 }
 
@@ -318,6 +321,9 @@ Deno.serve(async (req: Request) => {
           if (it.stok !== undefined) {
             upd.stok = it.stok === "" || it.stok === null ? null : Math.max(0, Math.floor(Number(it.stok) || 0));
           }
+          if (it.stok_min !== undefined) {
+            upd.stok_min = it.stok_min === "" || it.stok_min === null ? 5 : Math.max(0, Math.floor(Number(it.stok_min) || 0));
+          }
           const { error } = await db.from("products").update(upd).eq("id", pid);
           if (!error) updated++;
         }
@@ -370,7 +376,7 @@ Deno.serve(async (req: Request) => {
           db.from("pos_sales").select("total,pay_method,sold_at").gte("sold_at", d7Iso).lte("sold_at", endIso),
           db.from("shifts").select("id,status,selisih,kas_awal,kas_fisik,opened_at").gte("opened_at", d7Iso),
           db.from("expenses").select("jumlah,sumber,status,created_at").gte("created_at", startIso).lte("created_at", endIso),
-          db.from("products").select("id,hpp,stok,is_active").eq("is_active", true),
+          db.from("products").select("id,nama,hpp,stok,stok_min,is_active").eq("is_active", true),
           db.rpc("compute_cashier_trust_scores", { p_days: 30 }),
           db.from("error_logs").select("id", { count: "exact", head: true }).gte("created_at", d1Iso),
           db.from("audit_logs").select("id", { count: "exact", head: true }).eq("action", "attendance_rejected_geofence").gte("created_at", d7Iso),
@@ -439,6 +445,7 @@ Deno.serve(async (req: Request) => {
             active_total: prods.length,
             missing_hpp: prods.filter((p) => !Number(p.hpp || 0)).length,
             missing_stok: prods.filter((p) => p.stok === null).length,
+            low_stock_items: prods.filter((p) => p.stok !== null && Number(p.stok) <= Number(p.stok_min ?? 5)).map((p) => ({ id: p.id, nama: p.nama, stok: p.stok, stok_min: p.stok_min ?? 5 })),
           },
           error_logs_24h: errR.count || 0,
         });
@@ -468,6 +475,84 @@ Deno.serve(async (req: Request) => {
         }, 10_000);
         const waJson = await waRes.json().catch(() => ({}));
         return json({ sent: Boolean(waJson?.ok), to: maskPhone(ownerWa), detail: waJson?.reason || "ok" });
+      }
+
+      // Scheduled cron / alert tick (daily digest, low stock alert, member 10-min reminder)
+      if (path === "/api/owner/cron/tick" && method === "POST") {
+        const srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+        const authHdr = req.headers.get("authorization") || "";
+        const isSrk = srk && authHdr === `Bearer ${srk}`;
+        if (!isSrk) { const u = await h.reqRole(req, "owner"); if (u instanceof Response) return u; }
+        const actions: string[] = [];
+        const br = await getBrand();
+        const ownerWa = normWa(br.cafe_phone);
+        const wibNow = new Date(Date.now() + 7 * 3600_000);
+        const ymd = wibNow.toISOString().slice(0, 10);
+        const hrWib = wibNow.getUTCHours();
+
+        // 1) Daily digest WA if enabled & hour matches & not sent today
+        const [digEn, digHr, digLast, lowDef] = await Promise.all([
+          h.getSet("daily_digest_enabled", false),
+          h.getSet("daily_digest_hour_wib", 0),
+          h.getSet("daily_digest_last_date", ""),
+          h.getSet("owner_alert_low_stock", 5),
+        ]);
+        if (digEn && ownerWa && hrWib === Number(digHr || 0) && String(digLast) !== ymd) {
+          const { startIso, endIso } = wibDayBounds(ymd);
+          const [txR, posR, expR] = await Promise.all([
+            db.from("transactions").select("amount_paid,pay_method,is_void,kind").gte("sold_at", startIso).lte("sold_at", endIso),
+            db.from("pos_sales").select("total,pay_method").gte("sold_at", startIso).lte("sold_at", endIso),
+            db.from("expenses").select("jumlah,status").gte("created_at", startIso).lte("created_at", endIso),
+          ]);
+          const paid = (pm: unknown) => !["free", "poin", "saved_minutes"].includes(String(pm || "").toLowerCase());
+          const sewa = (txR.data || []).filter((t) => !t.is_void && t.kind !== "topup" && paid(t.pay_method)).reduce((a, t) => a + Number(t.amount_paid || 0), 0);
+          const topup = (txR.data || []).filter((t) => !t.is_void && t.kind === "topup").reduce((a, t) => a + Number(t.amount_paid || 0), 0);
+          const fnb = (posR.data || []).filter((s) => paid(s.pay_method)).reduce((a, s) => a + Number(s.total || 0), 0);
+          const exp = (expR.data || []).filter((e) => e.status === "aktif").reduce((a, e) => a + Number(e.jumlah || 0), 0);
+          const msg = `*Ringkasan Harian ${br.cafe_name}* (${ymd})\nSewa: Rp${sewa.toLocaleString("id-ID")}\nTop-up Saldo: Rp${topup.toLocaleString("id-ID")}\nF&B: Rp${fnb.toLocaleString("id-ID")}\nPengeluaran: Rp${exp.toLocaleString("id-ID")}\n*Net Operasional: Rp${(sewa + fnb - exp).toLocaleString("id-ID")}*`;
+          await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/wa-api/api/wa/send`, {
+            method: "POST", headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ receiver: ownerWa, message: msg }),
+          }, 9000).catch(() => null);
+          await h.setSet("daily_digest_last_date", ymd);
+          actions.push("daily_digest_sent");
+        }
+
+        // 2) Low-stock WA alert (once per day)
+        const lowLast = String(await h.getSet("low_stock_alert_last_date", ""));
+        if (ownerWa && lowLast !== ymd) {
+          const { data: prods } = await db.from("products").select("nama,stok,stok_min").eq("is_active", true).not("stok", "is", null);
+          const low = (prods || []).filter((p) => Number(p.stok) <= Number(p.stok_min ?? lowDef ?? 5));
+          if (low.length) {
+            const listTxt = low.slice(0, 12).map((p) => `- ${p.nama}: sisa ${p.stok}`).join("\n");
+            await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/wa-api/api/wa/send`, {
+              method: "POST", headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ receiver: ownerWa, message: `*Peringatan Stok Menipis ${br.cafe_name}*\n${listTxt}` }),
+            }, 9000).catch(() => null);
+            await h.setSet("low_stock_alert_last_date", ymd);
+            actions.push(`low_stock_alert:${low.length}`);
+          }
+        }
+
+        // 3) Member 10-min remaining WA reminders (opted-in members only, once per session)
+        const nowMs = Date.now();
+        const { data: pcs } = await db.from("pcs").select("id,name,session_member_id,session_expires_at").eq("status", "in_use").eq("is_open_billing", false).not("session_member_id", "is", null).gte("session_expires_at", new Date(nowMs + 4 * 60_000).toISOString()).lte("session_expires_at", new Date(nowMs + 11 * 60_000).toISOString());
+        for (const pc of pcs || []) {
+          const { data: m } = await db.from("members").select("id,nama,hp,wa_remind_10m").eq("id", pc.session_member_id).maybeSingle();
+          if (!m?.wa_remind_10m || !m.hp) continue;
+          const bucket = `rem10:${pc.id}:${String(pc.session_expires_at).slice(0, 16)}`;
+          const lim = await h.checkRate(bucket, 1, 1800);
+          if (lim) continue;
+          const mWa = normWa(await h.piiDec(m.hp));
+          if (!mWa) continue;
+          const minsLeft = Math.max(1, Math.round((new Date(String(pc.session_expires_at)).getTime() - nowMs) / 60_000));
+          await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/wa-api/api/wa/send`, {
+            method: "POST", headers: { Authorization: `Bearer ${srk}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ receiver: mWa, message: `Halo ${m.nama}, waktu main di *${pc.name}* tinggal *~${minsLeft} menit*. Mau tambah waktu? Buka ${br.public_url}/member` }),
+          }, 9000).catch(() => null);
+          actions.push(`remind_10m:${pc.id}`);
+        }
+        return json({ ok: true, actions });
       }
 
       // ---- 8. Export Center (Owner-only, CSV formula-safe & PII-masked) ----
@@ -575,25 +660,59 @@ Deno.serve(async (req: Request) => {
       if (path === "/api/member/progression" && method === "GET") {
         const u = await h.reqRole(req, "member"); if (u instanceof Response) return u;
         const mid = Number(u.member_id);
-        const [{ data: m }, { count: refCount }, { data: txMins }] = await Promise.all([
-          db.from("members").select("id,kode,nama,tier,poin,saldo,saved_minutes,saved_credit_rp,referral_code,referred_by_member_id,total_minutes_played,streak_days").eq("id", mid).maybeSingle(),
-          db.from("members").select("id", { count: "exact", head: true }).eq("referred_by_member_id", mid),
+        const [{ data: m }, { data: refRows }, { data: txMins }] = await Promise.all([
+          db.from("members").select("id,kode,nama,tier,poin,saldo,saved_minutes,saved_credit_rp,referral_code,referred_by_member_id,total_minutes_played,streak_days,wa_remind_10m").eq("id", mid).maybeSingle(),
+          db.from("members").select("id,nama,total_minutes_played,referral_rewarded_at").eq("referred_by_member_id", mid).order("id", { ascending: false }).limit(20),
           db.from("transactions").select("duration_minutes").eq("member_id", mid).eq("is_void", false),
         ]);
         if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
         const playedMin = Math.max(Number(m.total_minutes_played || 0), (txMins || []).reduce((a, t) => a + Number(t.duration_minutes || 0), 0));
         const prog = tierForMinutes(playedMin);
+        const maskName = (s: unknown) => { const t = String(s || "Member").trim(); return t.length <= 2 ? t[0] + "*" : t.slice(0, 2) + "***"; };
         return json({
           member_id: m.id,
           referral_code: m.referral_code,
-          referral_count: refCount || 0,
+          referral_count: (refRows || []).length,
+          referrals: (refRows || []).map((r) => ({
+            label: maskName(r.nama),
+            minutes_played: Number(r.total_minutes_played || 0),
+            completed_1h: Number(r.total_minutes_played || 0) >= 60,
+            rewarded: Boolean(r.referral_rewarded_at),
+          })),
           has_referrer: Boolean(m.referred_by_member_id),
+          wa_remind_10m: Boolean(m.wa_remind_10m),
           total_minutes_played: playedMin,
           total_hours_played: Math.round((playedMin / 60) * 10) / 10,
           streak_days: Number(m.streak_days || 0),
           saved_credit_rp: Number(m.saved_credit_rp || 0),
           ...prog,
           points_active_at: "2027-01-06T00:00:00+07:00",
+        });
+      }
+
+      if (path === "/api/member/preferences" && method === "PATCH") {
+        const u = await h.reqRole(req, "member"); if (u instanceof Response) return u;
+        const b = await rBody(req);
+        if (b.wa_remind_10m === undefined) return err(422, "empty_update", "Tidak ada perubahan.");
+        const val = Boolean(b.wa_remind_10m);
+        await db.from("members").update({ wa_remind_10m: val, updated_at: nowIso() }).eq("id", Number(u.member_id));
+        return json({ ok: true, wa_remind_10m: val });
+      }
+
+      if (path === "/api/member/bookings" && method === "GET") {
+        const u = await h.reqRole(req, "member"); if (u instanceof Response) return u;
+        const [{ data: rows }, { data: pcs }, br] = await Promise.all([
+          db.from("bookings").select("id,kode,pc_id,start_at,duration_minutes,dp_amount,status,hold_expires_at,created_at").eq("member_id", Number(u.member_id)).order("created_at", { ascending: false }).limit(20),
+          db.from("pcs").select("id,name"),
+          getBrand(),
+        ]);
+        const pcMap = new Map<number, string>((pcs || []).map((p) => [Number(p.id), String(p.name)]));
+        return json({
+          bookings: (rows || []).map((r) => ({
+            ...r,
+            pc_name: pcMap.get(Number(r.pc_id)) || `Unit #${r.pc_id}`,
+            qris_payload: r.status === "pending_dp" ? dynamicQris(br.qris_static_payload, Number(r.dp_amount || 0)) : null,
+          })),
         });
       }
 
@@ -625,18 +744,20 @@ Deno.serve(async (req: Request) => {
         return json({ ok: true });
       }
 
-      // ---- 12. Public Interactive Floor Map & Online Booking (QRIS DP Hold) ----
+      // ---- 12. Public Interactive Floor Map & Member-Only Online Booking (QRIS DP Hold) ----
       if (path === "/api/public/floor-status" && method === "GET") {
         const nowMs = Date.now();
         const in6h = new Date(nowMs + 6 * 3600_000).toISOString();
-        const [br, pcsR, tiersR, hhR, bkR, slR, vR] = await Promise.all([
+        const [br, pcsR, tiersR, hhR, bkR, slR, vR, prodR, qR] = await Promise.all([
           getBrand(),
           db.from("pcs").select("id,name,device_type,console_model,default_tier_id,kategori,status,is_hidden,is_open_billing,session_expires_at,cleaning_until,sort_order").eq("is_hidden", false).order("sort_order").order("id"),
           db.from("pricing").select("id,tier_name,price_per_hour,normal_price_per_hour,is_active,sort_order").eq("is_active", true).order("sort_order"),
-          db.from("happy_hour_rules").select("*").eq("is_active", true),
+          db.from("happy_hour_rules").select("*").eq("is_active", true).order("tier_id").order("start_hour"),
           db.from("bookings").select("id,pc_id,start_at,duration_minutes,status,hold_expires_at").in("status", ["pending_dp", "confirmed"]).gte("start_at", new Date(nowMs - 3600_000).toISOString()).lte("start_at", in6h),
           db.from("tv_ad_slides").select("id,title,image_url,duration_seconds,sort_order").eq("is_active", true).order("sort_order").order("id"),
-          db.from("vouchers").select("kode,nama,bonus_minutes,min_minutes,device_filter,expires_at").eq("is_active", true).eq("auto_apply", true).order("priority").limit(5),
+          db.from("vouchers").select("kode,nama,bonus_minutes,min_minutes,bonus_items_json,device_filter,expires_at,priority").eq("is_active", true).eq("auto_apply", true).order("priority", { ascending: true }).limit(6),
+          db.from("products").select("id,nama,kategori,harga,deskripsi,image_url").eq("is_active", true).order("kategori").order("sort_order").order("nama"),
+          db.from("lounge_queues").select("id", { count: "exact", head: true }).in("status", ["antre", "ditahan"]),
         ]);
         const tierMap = new Map<number, Record<string, unknown>>((tiersR.data || []).map((t) => [Number(t.id), t]));
         const rules = hhR.data || [];
@@ -657,22 +778,59 @@ Deno.serve(async (req: Request) => {
             upcoming_bookings: unitBookings.map((b) => ({ start_at: b.start_at, duration_minutes: b.duration_minutes, status: b.status })),
           };
         });
+        const availCount = seats.filter((s) => s.status === "available").length;
+        const activeRems = seats.filter((s) => s.status === "in_use" && !s.is_open_billing && s.remaining_seconds > 0).map((s) => s.remaining_seconds);
+        const estWaitMin = availCount > 0 ? 0 : (activeRems.length ? Math.max(1, Math.ceil(Math.min(...activeRems) / 60)) : null);
         return json({
-          cafe_name: br.cafe_name, running_text: br.running_text, logo_url: br.logo_url,
+          cafe_name: br.cafe_name, cafe_address: br.cafe_address, cafe_phone: br.cafe_phone,
+          maps_url: br.maps_url, open_hours: br.open_hours,
+          running_text: br.running_text, logo_url: br.logo_url,
           seats, tiers: tiersR.data || [], slides: slR.data || [],
+          happy_hours: rules, public_menu: prodR.data || [],
+          queue_count: qR.count || 0, est_wait_minutes: estWaitMin,
           promos: (vR.data || []).filter((v) => !v.expires_at || new Date(String(v.expires_at)).getTime() > nowMs),
           server_time: nowIso(),
         });
       }
 
+      if (path === "/api/public/booking/status" && method === "GET") {
+        const lim = await h.checkRate(`bkst:ip:${getClientIp(req)}`, 10, 60); if (lim) return lim;
+        const kode = String(url.searchParams.get("kode") || "").trim().toUpperCase();
+        const hp4 = String(url.searchParams.get("hp4") || "").replace(/\D+/g, "");
+        if (!/^BK-[A-Z0-9]{4,10}$/.test(kode) || hp4.length !== 4) {
+          return err(422, "invalid_lookup", "Masukkan kode booking (mis. BK-XXXXXX) dan 4 digit akhir WA.");
+        }
+        const { data: bk } = await db.from("bookings").select("id,kode,pc_id,customer_name,customer_hp,start_at,duration_minutes,dp_amount,status,hold_expires_at").eq("kode", kode).maybeSingle();
+        if (!bk) return err(404, "not_found", "Booking tidak ditemukan atau 4 digit WA tidak cocok.");
+        const realHp = String((await h.piiDec(bk.customer_hp)) || "").replace(/\D+/g, "");
+        if (!realHp.endsWith(hp4)) return err(404, "not_found", "Booking tidak ditemukan atau 4 digit WA tidak cocok.");
+        const [{ data: pc }, br] = await Promise.all([db.from("pcs").select("name").eq("id", bk.pc_id).maybeSingle(), getBrand()]);
+        return json({
+          booking: {
+            kode: bk.kode, pc_name: pc?.name || `Unit #${bk.pc_id}`, customer_name: bk.customer_name,
+            start_at: bk.start_at, duration_minutes: bk.duration_minutes, dp_amount: bk.dp_amount,
+            status: bk.status, hold_expires_at: bk.hold_expires_at,
+          },
+          qris_payload: bk.status === "pending_dp" ? dynamicQris(br.qris_static_payload, Number(bk.dp_amount || 0)) : null,
+        });
+      }
+
       if (path === "/api/public/booking" && method === "POST") {
-        const lim = await h.checkRate(`bk:ip:${getClientIp(req)}`, 5, 60); if (lim) return lim;
+        // Member-only booking policy!
+        const u = await h.reqRole(req, "member");
+        if (u instanceof Response) {
+          return err(401, "member_required", "Silakan daftar atau masuk sebagai member terlebih dahulu untuk melakukan booking.");
+        }
+        const lim = await h.checkRate(`bk:u:${u.id}`, 6, 60); if (lim) return lim;
         const b = await rBody(req);
         if (b.website && String(b.website).trim() !== "") return err(422, "invalid_booking", "Permintaan tidak dapat diproses.");
+        const { data: member } = await db.from("members").select("id,nama,hp,is_active").eq("id", Number(u.member_id)).maybeSingle();
+        if (!member || !member.is_active) return err(403, "member_inactive", "Akun member tidak aktif.");
         const pcId = parsePosInt(b.pc_id, 1, 999999);
         const durMin = parsePosInt(b.duration_minutes ?? 120, 60, 720);
-        const cName = String(b.customer_name || "").trim().slice(0, 60);
-        const cHp = normWa(b.customer_hp);
+        const cName = String(member.nama || b.customer_name || "").trim().slice(0, 60);
+        const decHp = await h.piiDec(member.hp);
+        const cHp = normWa(b.customer_hp || decHp);
         const startAt = b.start_at ? new Date(String(b.start_at)) : null;
         if (!pcId || !durMin || !cName || !cHp || !startAt || isNaN(startAt.getTime())) {
           return err(422, "invalid_booking", "Unit, nama, nomor WA aktif, jam mulai, dan durasi (60-720m) wajib valid.");
@@ -680,7 +838,7 @@ Deno.serve(async (req: Request) => {
         if (startAt.getTime() < Date.now() - 60_000 || startAt.getTime() > Date.now() + 7 * 86400_000) {
           return err(422, "invalid_start_time", "Jam booking harus antara sekarang hingga 7 hari ke depan.");
         }
-        const { data: pc } = await db.from("pcs").select("id,name,device_type,default_tier_id,is_hidden").eq("id", pcId).maybeSingle();
+        const { data: pc } = await db.from("pcs").select("id,name,device_type,console_model,default_tier_id,is_hidden").eq("id", pcId).maybeSingle();
         if (!pc || pc.is_hidden) return err(404, "pc_not_found", "Unit tidak tersedia.");
         const endMs = startAt.getTime() + durMin * 60_000;
         const { data: existing } = await db.from("bookings").select("id,start_at,duration_minutes,status,hold_expires_at").eq("pc_id", pcId).in("status", ["pending_dp", "confirmed"]);
@@ -691,25 +849,29 @@ Deno.serve(async (req: Request) => {
           return startAt.getTime() < ee && endMs > es;
         });
         if (overlap) return err(409, "slot_conflict", `Unit ${pc.name} sudah dibooking pada jam tersebut.`);
-        const { data: tier } = pc.default_tier_id ? await db.from("pricing").select("price_per_hour").eq("id", pc.default_tier_id).maybeSingle() : { data: null };
-        const fullEst = computePrice(Number(tier?.price_per_hour || 10000), durMin);
+        const [{ data: tier }, { data: hhRules }] = await Promise.all([
+          pc.default_tier_id ? db.from("pricing").select("id,price_per_hour").eq("id", pc.default_tier_id).maybeSingle() : Promise.resolve({ data: null }),
+          db.from("happy_hour_rules").select("*").eq("is_active", true),
+        ]);
+        const effRate = pickHappyHourPrice(hhRules || [], tier?.id ? Number(tier.id) : null, Number(tier?.price_per_hour || 10000), startAt.getTime());
+        const fullEst = computePrice(effRate.price, durMin);
         const dpAmt = Math.max(10_000, Math.round((fullEst * 0.3) / 1000) * 1000);
         const encHp = await h.piiEnc(cHp);
         const kode = `BK-${randHex(3).toUpperCase()}`;
         const rTok = randHex(12);
         const holdExp = new Date(Date.now() + 15 * 60_000).toISOString();
         const { data: bk, error } = await db.from("bookings").insert({
-          kode, pc_id: pcId, customer_name: cName, customer_hp: encHp || cHp,
+          kode, pc_id: pcId, member_id: member.id, customer_name: cName, customer_hp: encHp || cHp,
           device_type: pc.device_type || "ps", start_at: startAt.toISOString(),
           duration_minutes: durMin, dp_amount: dpAmt, status: "pending_dp",
           note: b.note ? String(b.note).trim().slice(0, 160) : null,
           receipt_token: rTok, pay_method: "qris", hold_expires_at: holdExp,
-        }).select("id,kode,pc_id,customer_name,start_at,duration_minutes,dp_amount,status,hold_expires_at").single();
+        }).select("id,kode,pc_id,member_id,customer_name,start_at,duration_minutes,dp_amount,status,hold_expires_at").single();
         if (error) return err(500, "booking_error", "Gagal menyimpan booking.");
         const br = await getBrand();
         const qrisPayload = dynamicQris(br.qris_static_payload, dpAmt);
         await broadcastPing(["bookings", "notifications"]);
-        return json({ booking: bk, pc_name: pc.name, est_total: fullEst, qris_payload: qrisPayload }, 201);
+        return json({ booking: bk, pc_name: pc.name, est_total: fullEst, happy_hour_name: effRate.rule_name, qris_payload: qrisPayload }, 201);
       }
 
       if (path === "/api/bookings" && method === "GET") {

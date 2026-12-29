@@ -434,6 +434,55 @@ Deno.serve(async (req: Request) => {
       return json({ access_token: await signJwt(nu), token_type: "bearer", user: uDict(nu), is_new: true }, 201);
     }
 
+    // Forgot Password via WhatsApp OTP (non-enumerating, strictly rate-limited)
+    if (path === "/api/auth/forgot-password" && method === "POST") {
+      const ipLim = await checkRate(`fpw:ip:${ip}`, 5, 300); if (ipLim) return ipLim;
+      const b = await rBody(req);
+      const idRaw = String(b.identifier || b.username || b.whatsapp || "").trim();
+      const waNorm = normWa(idRaw);
+      const okMsg = { status: "ok", message: "Jika akun ditemukan dan nomor WhatsApp terhubung, kode OTP 6 digit telah dikirim." };
+      if (!idRaw) return err(422, "missing_identifier", "Masukkan nomor WhatsApp atau username.");
+      let user: Record<string, unknown> | null = null;
+      if (waNorm) {
+        const waLim = await checkRate(`fpw:wa:${waNorm}`, 2, 300); if (waLim) return waLim;
+        const hWa = await piiHash(waNorm);
+        if (hWa) user = (await db.from("users").select("*").eq("whatsapp_hash", hWa).eq("is_active", true).maybeSingle()).data;
+      }
+      if (!user) {
+        user = (await db.from("users").select("*").ilike("username", idRaw).eq("is_active", true).maybeSingle()).data;
+      }
+      if (!user) return json(okMsg);
+      const dec = (await decUser(user)) || user;
+      if (!dec.whatsapp) return json(okMsg);
+      const cdLim = await checkRate(`fpw:u:${dec.id}`, 1, 60); if (cdLim) return json(okMsg);
+      const code = await createOtp(Number(dec.id), "whatsapp", "reset_password");
+      await sendWaOtp(String(dec.whatsapp), code, "reset password akun", `Halo ${dec.full_name || dec.username} (@${dec.username}),\nKode reset password Premium Gaming: *${code}*\nBerlaku 10 menit. Abaikan jika bukan Anda.`, String(dec.full_name || dec.username), String(dec.username || ""));
+      return json(okMsg);
+    }
+
+    if (path === "/api/auth/reset-password" && method === "POST") {
+      const ipLim = await checkRate(`rpw:ip:${ip}`, 8, 300); if (ipLim) return ipLim;
+      const b = await rBody(req);
+      const idRaw = String(b.identifier || b.username || b.whatsapp || "").trim();
+      const code = String(b.code || "").trim();
+      const newPw = String(b.new_password || "");
+      if (!idRaw || !/^\d{6}$/.test(code)) return err(422, "invalid_input", "Masukkan username/WA dan kode OTP 6 digit.");
+      if (newPw.length < 6) return err(422, "weak_password", "Password baru minimal 6 karakter.");
+      const waNorm = normWa(idRaw);
+      let user: Record<string, unknown> | null = null;
+      if (waNorm) {
+        const hWa = await piiHash(waNorm);
+        if (hWa) user = (await db.from("users").select("*").eq("whatsapp_hash", hWa).eq("is_active", true).maybeSingle()).data;
+      }
+      if (!user) user = (await db.from("users").select("*").ilike("username", idRaw).eq("is_active", true).maybeSingle()).data;
+      if (!user || !(await verifyOtp(Number(user.id), code, "reset_password"))) {
+        return err(400, "invalid_code", "Kode OTP salah atau sudah kadaluarsa.");
+      }
+      await db.from("users").update({ password_hash: await hashPw(newPw), failed_logins: 0, locked_until: null, updated_at: nowIso() }).eq("id", user.id);
+      await db.from("audit_logs").insert({ actor: String(user.username), action: "password_reset_otp", target: String(user.username), detail: "Reset password via WA OTP", risk_points: 0 });
+      return json({ status: "ok", message: "Password berhasil direset. Silakan masuk dengan password baru." });
+    }
+
     // Current user profile & security status
     if (path === "/api/auth/me" && method === "GET") {
       const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir.");

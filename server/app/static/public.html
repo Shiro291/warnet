@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Premium Gaming — Status Kursi &amp; Booking</title>
+<title>Premium Gaming — Status Kursi, Promo, Menu &amp; Booking</title>
 <meta name="theme-color" content="#080a0f">
 <link rel="manifest" href="/static/manifest.json">
 <link rel="icon" type="image/png" href="/static/favicon.png">
@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#080a0f;--panel:#111520;--panel2:#171c2a;--line:#232a3c;--line-strong:#333d57;--text:#f1f4f9;--muted:#9aa5ba;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--blue:#0ea5e9;--pink:#ec4899}
+:root{color-scheme:dark;--bg:#080a0f;--panel:#111520;--panel2:#171c2a;--line:#232a3c;--line-strong:#333d57;--text:#f1f4f9;--muted:#9aa5ba;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--blue:#0ea5e9;--pink:#ec4899;--purple:#a855f7}
 *{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:400 14px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;min-height:100vh;-webkit-font-smoothing:antialiased}
 .wrap{max-width:1080px;margin:0 auto;padding:16px 20px}
 .top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-bottom:16px}
@@ -25,6 +25,10 @@
 .nav a.active{background:var(--panel2);border-color:var(--line-strong);color:var(--text);font-weight:600}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
 .floor{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:10px}
+.menu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-top:10px}
+.menu-item{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.menu-item b{font-size:13.5px}
+.menu-item .pr{font-family:"JetBrains Mono",monospace;font-weight:700;color:#7dd3fc;font-size:13px;white-space:nowrap}
 .unit{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:12px;padding:14px;cursor:pointer;transition:transform .15s,border-color .15s;min-height:102px;text-align:left;color:var(--text);width:100%}
 .unit:hover{transform:translateY(-1px);border-color:var(--blue)}
 .unit.available{border-left-color:var(--green)}
@@ -34,16 +38,26 @@
 .unit .st{font-size:12px;color:var(--muted);margin-top:4px;font-family:"JetBrains Mono",monospace}
 .unit .hh{display:inline-block;margin-top:6px;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:99px;background:rgba(34,197,94,.16);color:#86efac}
 .ticker{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px}
-.promo-pill{display:inline-block;margin:4px 6px 0 0;padding:4px 10px;border-radius:99px;background:rgba(14,165,233,.14);border:1px solid rgba(14,165,233,.4);color:#7dd3fc;font-size:12px;font-weight:600}
+.promo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px}
+.promo-card{background:linear-gradient(145deg,rgba(168,85,247,.14),rgba(14,165,233,.08));border:1px solid rgba(168,85,247,.42);border-radius:12px;padding:14px}
+.promo-card .tag{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(168,85,247,.25);color:#e9d5ff;margin-bottom:6px}
+.promo-card b{display:block;font-size:15px;color:#fff;margin-bottom:4px}
+.promo-card .bonus{font-size:13px;color:#d8b4fe;font-weight:600}
+.promo-card small{display:block;color:var(--muted);font-size:11.5px;margin-top:6px}
+.meta-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.meta-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;background:var(--panel2);border:1px solid var(--line-strong);font-size:12.5px;color:var(--text);text-decoration:none}
+.meta-pill.maps{border-color:rgba(14,165,233,.45);color:#7dd3fc}
+.meta-pill.queue{border-color:rgba(245,158,11,.45);color:#fde68a}
 label{display:block;color:var(--muted);font-size:12px;font-weight:600;margin:12px 0 5px}
 input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line-strong);color:var(--text);border-radius:8px;padding:10px 12px;font:inherit;min-height:42px}
 input:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(14,165,233,.16)}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .hp-field{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
-button.btn{background:var(--blue);border:1px solid var(--blue);color:#04121d;font-weight:700;border-radius:8px;padding:10px 16px;min-height:44px;font:inherit;cursor:pointer;margin-top:14px;width:100%}
-button.btn:hover{background:#38bdf8}
-button.sec{background:var(--panel2);border:1px solid var(--line-strong);color:var(--text)}
+button.btn,a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:var(--blue);border:1px solid var(--blue);color:#04121d;font-weight:700;border-radius:8px;padding:10px 16px;min-height:44px;font:inherit;cursor:pointer;margin-top:12px;width:100%}
+button.btn:hover,a.btn:hover{background:#38bdf8}
+button.sec,a.sec{background:var(--panel2);border:1px solid var(--line-strong);color:var(--text)}
 .msg{margin-top:12px;padding:12px;border-radius:10px;background:var(--panel2);border:1px solid var(--line-strong);font-size:13px}
+.prev-box{margin-top:12px;padding:12px 14px;border-radius:10px;background:rgba(14,165,233,.1);border:1px solid rgba(14,165,233,.38);font-size:13px}
 .qris-box{background:#fff;color:#080a0f;border-radius:12px;padding:14px;text-align:center;margin-top:12px}
 .qris-box img{width:100%;max-width:260px;height:auto;border-radius:8px;display:block;margin:8px auto}
 .match{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
@@ -65,17 +79,54 @@ const API_BASE = (localStorage.getItem("warnet_server") || BUILD_API_BASE || "")
 const ARENA_API = /\/functions\/v1\/[^/]+$/i.test(API_BASE) ? API_BASE.replace(/\/functions\/v1\/[^/]+$/i, "/functions/v1/arena-api") : `${DEFAULT_SUPA_FN}/arena-api`;
 const apiFetch = (p, opts) => fetch(API_BASE + p, opts);
 const arenaFetch = (p, opts) => fetch(ARENA_API + p, opts);
+const getTok = () => { try { return localStorage.getItem("warnet_token") || ""; } catch { return ""; } };
 const fmt = s => { const m = Math.floor(Math.max(0, s)/60), h = Math.floor(m/60); return h ? `${h}j ${m%60}m` : `${m}m`; };
 const rp = n => "Rp" + Number(n||0).toLocaleString("id-ID");
 const path = location.pathname;
+const DAYS_ID = ["Min","Sen","Sel","Rab","Kam","Jum","Sab"];
 
 function header(title, active){
-  return `<div class="top"><div class="brand"><picture><source srcset="/static/logo.webp" type="image/webp"><img src="/static/logo.png" alt="Premium Gaming" width="36" height="36"></picture><div><h1>${esc(title)}</h1><small>ArenaOS · Live Floor Map</small></div></div><div class="nav">
+  return `<div class="top"><div class="brand"><picture><source srcset="/static/logo.webp" type="image/webp"><img src="/static/logo.png" alt="Premium Gaming" width="36" height="36"></picture><div><h1>${esc(title)}</h1><small>ArenaOS · Buka 09:00 – 02:00 WIB</small></div></div><div class="nav">
     <a href="/member">Portal Member</a>
     <a href="/billboard" class="${active==='billboard'?'active':''}">Live Denah</a>
-    <a href="/booking" class="${active==='booking'?'active':''}">Booking DP QRIS</a>
+    <a href="/booking" class="${active==='booking'?'active':''}">Booking Member</a>
     <a href="/login">Masuk</a>
   </div></div>`;
+}
+
+function promoBonusText(p) {
+  const parts = [];
+  if (p.bonus_minutes > 0) parts.push(`+${p.bonus_minutes >= 60 && p.bonus_minutes % 60 === 0 ? (p.bonus_minutes/60) + " jam" : p.bonus_minutes + " mnt"} waktu GRATIS`);
+  if (Array.isArray(p.bonus_items_json)) {
+    p.bonus_items_json.forEach(it => {
+      if (it && it.label) parts.push(`${it.qty || 1}x ${it.label} GRATIS`);
+    });
+  }
+  return parts.join(" + ") || "Bonus spesial";
+}
+
+function renderPromoCards(promos) {
+  const list = [...(promos || [])].sort((a, b) => Number(a.min_minutes || 0) - Number(b.min_minutes || 0));
+  if (!list.length) return "";
+  return `<div class="card"><b>Promo Paket Spesial (PS4 &amp; PS5)</b>
+    <div class="promo-grid">${list.map(p => {
+      const hrs = Math.round((Number(p.min_minutes || 0) / 60) * 10) / 10;
+      const exp = p.expires_at ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(p.expires_at)) : "";
+      const df = String(p.device_filter || "ps4,ps5").toUpperCase().replace(/,/g, " & ");
+      return `<div class="promo-card"><span class="tag">${esc(df)} · MIN. ${hrs} JAM</span><b>Main ${hrs} Jam</b><div class="bonus">${esc(promoBonusText(p))}</div><small>${exp ? "Berlaku s/d " + esc(exp) : "Promo aktif"}</small></div>`;
+    }).join("")}</div></div>`;
+}
+
+function matchPromoFor(promos, durMin, consoleModel) {
+  const cm = String(consoleModel || "").toLowerCase();
+  const sorted = [...(promos || [])].sort((a, b) => Number(b.min_minutes || 0) - Number(a.min_minutes || 0));
+  for (const p of sorted) {
+    if (durMin < Number(p.min_minutes || 9999)) continue;
+    const df = String(p.device_filter || "all").toLowerCase();
+    if (df !== "all" && !df.split(",").some(x => cm.includes(x.trim()))) continue;
+    return p;
+  }
+  return null;
 }
 
 async function renderBillboard(){
@@ -83,10 +134,25 @@ async function renderBillboard(){
   try { res = await arenaFetch("/api/public/floor-status").then(r => r.json()); }
   catch { res = await apiFetch("/api/public/billboard").then(r => r.json()); }
   const seats = res.seats || res.pcs || [];
+  const mapsUrl = res.maps_url || "https://maps.app.goo.gl/UjKERS8pBp5UwzxC6";
+  const openHours = res.open_hours || "09:00 - 02:00 WIB";
+  const qCnt = Number(res.queue_count || 0);
+  const waitMin = res.est_wait_minutes;
   let html = header(res.cafe_name || "Premium Gaming", "billboard");
   if (res.running_text) html += `<div class="ticker">${esc(res.running_text)}</div>`;
-  if (res.promos && res.promos.length) {
-    html += `<div class="card"><b>Promo Aktif</b><div style="margin-top:6px">${res.promos.map(p => `<span class="promo-pill">${esc(p.nama)}${p.bonus_minutes ? ` (+${p.bonus_minutes}m)` : ""}</span>`).join("")}</div></div>`;
+  html += `<div class="card">
+    <div class="meta-bar" style="margin-top:0">
+      <span class="meta-pill">Jam Buka: <b>${esc(openHours)}</b></span>
+      <a class="meta-pill maps" href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">Petunjuk Arah Google Maps ↗</a>
+      <span class="meta-pill queue">Antrean Lounge: <b>${qCnt} orang</b>${waitMin === 0 ? " · Ada unit kosong" : (waitMin ? ` · Est. kosong ~${waitMin}m` : "")}</span>
+    </div>
+  </div>`;
+  html += renderPromoCards(res.promos || []);
+  if (res.happy_hours && res.happy_hours.length) {
+    html += `<div class="card"><b>Jadwal Happy Hour</b><div class="meta-bar">${res.happy_hours.map(h => {
+      const days = Array.isArray(h.days_of_week) ? h.days_of_week.map(d => DAYS_ID[Number(d)] || "").join(", ") : "Setiap hari";
+      return `<span class="meta-pill" style="border-color:rgba(34,197,94,.45);color:#86efac"><b>${esc(h.nama)}</b> · ${days} ${String(h.start_hour).padStart(2,"0")}:00–${String(h.end_hour).padStart(2,"0")}:00 (${rp(h.price_per_hour)}/jam)</span>`;
+    }).join("")}</div></div>`;
   }
   if (res.slides && res.slides.length) {
     html += `<div class="card"><b>Info &amp; Event</b><img src="${esc(res.slides[0].image_url)}" alt="${esc(res.slides[0].title)}" style="width:100%;max-height:240px;object-fit:cover;border-radius:10px;margin-top:8px" loading="lazy"></div>`;
@@ -111,33 +177,72 @@ async function renderBillboard(){
     const pct = promo ? Math.round(((t.normal_price_per_hour - t.price_per_hour) / t.normal_price_per_hour) * 100) : 0;
     return `<div class="unit available" style="cursor:default"><b>${esc(t.tier_name)}${promo ? ` <span style="font-size:10px;color:#fca5a5">-${pct}%</span>` : ""}</b><div class="st" style="color:var(--text)">${rp(t.price_per_hour)} / jam</div></div>`;
   }).join("")}</div></div>`;
+  const menu = res.public_menu || [];
+  if (menu.length) {
+    html += `<div class="card" id="menu"><b>Menu Makanan &amp; Minuman (${menu.length})</b>
+      <div class="menu-grid">${menu.map(m => `<div class="menu-item"><div><b>${esc(m.nama)}</b><div style="font-size:11px;color:var(--muted)">${esc(m.kategori || "F&B")}</div></div><span class="pr">${rp(m.harga)}</span></div>`).join("")}</div></div>`;
+  }
   html += `<div class="card"><b>QRIS Resmi</b><div class="qris-box"><b>PREMIUM GAMING</b><picture><source srcset="/static/qris.webp" type="image/webp"><img src="/static/qris.jpg" alt="QRIS Premium Gaming" loading="lazy"></picture></div></div>`;
-  html += `<div style="text-align:center;font-size:12px;color:var(--muted);padding:12px 0">Powered by <b>ArenaOS</b></div>`;
+  html += `<div style="text-align:center;font-size:12px;color:var(--muted);padding:12px 0">Powered by <b>ArenaOS</b> · <a href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc">Google Maps</a></div>`;
   document.getElementById("root").innerHTML = html;
   const pb = document.getElementById("btn-print-board");
   if (pb) pb.addEventListener("click", () => window.print());
 }
 
 async function renderBooking(){
-  const floor = await arenaFetch("/api/public/floor-status").then(r => r.json()).catch(() => ({ seats: [] }));
+  const floor = await arenaFetch("/api/public/floor-status").then(r => r.json()).catch(() => ({ seats: [], promos: [] }));
   const seats = floor.seats || [];
+  const promos = floor.promos || [];
+  const tok = getTok();
   let selectedPcId = Number(_q.get("pc") || (seats[0] && seats[0].id) || 0);
   const defaultStart = new Date(Date.now() + 30 * 60_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-  let html = header("Booking Kursi & DP QRIS", "booking");
-  html += `<div class="card"><b>1. Pilih Unit di Denah</b>
-    <div class="floor" id="bk-floor">${seats.map(p => `<button type="button" class="unit ${esc(p.status)} ${p.id === selectedPcId ? "selected" : ""}" data-pc="${p.id}">
-      <b>${esc(p.name)}</b><div class="st">${esc((p.console_model || "PS").toUpperCase())} · ${p.status === "in_use" ? `Terisi ${fmt(p.remaining_seconds)}` : "Siap"}</div>
-      <div class="st">${rp(p.price_per_hour)}/jam</div>
-    </button>`).join("")}</div>
-    <label for="bk-nama">Nama Lengkap</label><input id="bk-nama" placeholder="Nama Anda" required>
-    <label for="bk-hp">No. WhatsApp Aktif</label><input id="bk-hp" placeholder="08xxxxxxxxxx" inputmode="tel" required>
-    <label for="bk-start">Jam Mulai</label><input id="bk-start" type="datetime-local" value="${defaultStart}">
-    <label for="bk-dur">Durasi Bermain</label><select id="bk-dur"><option value="60">1 Jam</option><option value="120" selected>2 Jam</option><option value="180">3 Jam</option><option value="240">4 Jam</option></select>
-    <div class="hp-field" aria-hidden="true"><label for="bk-website">Website</label><input id="bk-website" tabindex="-1" autocomplete="off"></div>
-    <button type="button" class="btn" id="bk-submit">Kunci Slot &amp; Buat QRIS DP (15 Menit)</button>
-    <div id="bk-msg" aria-live="polite" role="status"></div>
+  const qCnt = Number(floor.queue_count || 0);
+  const waitMin = floor.est_wait_minutes;
+
+  let html = header("Booking Kursi (Khusus Member)", "booking");
+  html += renderPromoCards(promos);
+
+  if (!tok) {
+    html += `<div class="card" style="border-color:rgba(14,165,233,.45)">
+      <b style="font-size:16px">Booking Kursi Khusus Member</b>
+      <p style="color:var(--muted);margin:6px 0 0">Untuk mengunci unit TV / PS, silakan <b>daftar member gratis</b> atau <b>masuk</b> terlebih dahulu. Daftar cuma butuh 30 detik pakai nomor WhatsApp.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:6px">
+        <a class="btn" href="/daftar?next=/booking${selectedPcId ? `?pc=${selectedPcId}` : ""}">Daftar Member Gratis</a>
+        <a class="btn sec" href="/login?next=/booking${selectedPcId ? `?pc=${selectedPcId}` : ""}">Sudah Punya Akun? Masuk</a>
+      </div>
+    </div>`;
+  } else {
+    html += `<div class="card"><b>1. Pilih Unit di Denah</b>
+      <div class="floor" id="bk-floor">${seats.map(p => `<button type="button" class="unit ${esc(p.status)} ${p.id === selectedPcId ? "selected" : ""}" data-pc="${p.id}">
+        <b>${esc(p.name)}</b><div class="st">${esc((p.console_model || "PS").toUpperCase())} · ${p.status === "in_use" ? `Terisi ${fmt(p.remaining_seconds)}` : "Siap"}</div>
+        <div class="st">${rp(p.price_per_hour)}/jam</div>
+        ${p.happy_hour_name ? `<span class="hh">${esc(p.happy_hour_name)}</span>` : ""}
+      </button>`).join("")}</div>
+      <label for="bk-start">Jam Mulai (09:00 – 02:00 WIB)</label><input id="bk-start" type="datetime-local" value="${defaultStart}">
+      <label for="bk-dur">Durasi Bermain</label><select id="bk-dur">
+        <option value="60">1 Jam</option>
+        <option value="120" selected>2 Jam (+30m &amp; Es Teh/Kopi)</option>
+        <option value="180">3 Jam (+30m &amp; Es Teh/Kopi)</option>
+        <option value="240">4 Jam (+1 Jam, Es Teh/Kopi &amp; Indomie)</option>
+        <option value="360">6 Jam (+2 Jam, 2 Es Teh/Kopi &amp; Indomie)</option>
+      </select>
+      <div id="bk-prev" class="prev-box" aria-live="polite"></div>
+      <div class="hp-field" aria-hidden="true"><label for="bk-website">Website</label><input id="bk-website" tabindex="-1" autocomplete="off"></div>
+      <button type="button" class="btn" id="bk-submit">Kunci Slot &amp; Buat QRIS DP (15 Menit)</button>
+      <div id="bk-msg" aria-live="polite" role="status"></div>
+    </div>`;
+  }
+
+  html += `<div class="card"><b>Cek Status Booking Saya</b>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px">
+      <div><label for="chk-kode">Kode Booking</label><input id="chk-kode" placeholder="BK-XXXXXX"></div>
+      <div><label for="chk-hp4">4 Digit Akhir WA</label><input id="chk-hp4" maxlength="4" inputmode="numeric" placeholder="1234"></div>
+    </div>
+    <button type="button" class="btn sec" id="chk-go">Cek Status &amp; Buka QRIS DP</button>
+    <div id="chk-msg" aria-live="polite" role="status"></div>
   </div>
-  <div class="card"><b>Masuk Antrean Lounge (Jika Penuh)</b>
+  <div class="card"><b>Masuk Antrean Lounge (Umum / Walk-in)</b>
+    <div class="meta-bar" style="margin-top:6px"><span class="meta-pill queue">Antrean sekarang: <b>${qCnt} orang</b>${waitMin === 0 ? " · Unit kosong tersedia" : (waitMin ? ` · Estimasi kosong ~${waitMin} menit` : "")}</span></div>
     <label for="q-nama">Nama</label><input id="q-nama" placeholder="Nama Anda">
     <label for="q-hp">No. HP (opsional)</label><input id="q-hp" placeholder="08xxxxxxxxxx">
     <label for="q-type">Tipe</label><select id="q-type"><option value="ps">PlayStation / TV</option><option value="pc">PC Gaming</option></select>
@@ -146,40 +251,72 @@ async function renderBooking(){
   </div>`;
   document.getElementById("root").innerHTML = html;
 
-  document.querySelectorAll("#bk-floor .unit").forEach(btn => {
-    btn.addEventListener("click", () => {
-      selectedPcId = Number(btn.dataset.pc);
-      document.querySelectorAll("#bk-floor .unit").forEach(b => b.classList.toggle("selected", Number(b.dataset.pc) === selectedPcId));
+  if (tok) {
+    const updatePrev = () => {
+      const unit = seats.find(s => Number(s.id) === selectedPcId);
+      const dur = Number(document.getElementById("bk-dur").value || 120);
+      const prevEl = document.getElementById("bk-prev");
+      if (!unit || !prevEl) return;
+      const fullEst = Math.round(((Number(unit.price_per_hour || 10000) * dur) / 60) / 100) * 100;
+      const dpAmt = Math.max(10_000, Math.round((fullEst * 0.3) / 1000) * 1000);
+      const pr = matchPromoFor(promos, dur, unit.console_model || unit.name);
+      prevEl.innerHTML = `<b>${esc(unit.name)}</b> · ${dur/60} jam (${rp(unit.price_per_hour)}/jam${unit.happy_hour_name ? ` — ${esc(unit.happy_hour_name)}` : ""})<br>
+        Estimasi Total: <b>${rp(fullEst)}</b> · DP 30%: <b style="color:#7dd3fc">${rp(dpAmt)}</b>
+        ${pr ? `<div style="color:#d8b4fe;margin-top:4px;font-weight:600">Bonus Otomatis: ${esc(promoBonusText(pr))}</div>` : ""}`;
+    };
+    document.querySelectorAll("#bk-floor .unit").forEach(btn => {
+      btn.addEventListener("click", () => {
+        selectedPcId = Number(btn.dataset.pc);
+        document.querySelectorAll("#bk-floor .unit").forEach(b => b.classList.toggle("selected", Number(b.dataset.pc) === selectedPcId));
+        updatePrev();
+      });
     });
-  });
+    document.getElementById("bk-dur").addEventListener("change", updatePrev);
+    updatePrev();
 
-  document.getElementById("bk-submit").addEventListener("click", async () => {
-    const out = document.getElementById("bk-msg");
-    const btn = document.getElementById("bk-submit");
-    btn.disabled = true;
+    document.getElementById("bk-submit").addEventListener("click", async () => {
+      const out = document.getElementById("bk-msg");
+      const btn = document.getElementById("bk-submit");
+      btn.disabled = true;
+      try {
+        const startIso = new Date(document.getElementById("bk-start").value).toISOString();
+        const r = await arenaFetch("/api/public/booking", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+          body: JSON.stringify({
+            pc_id: selectedPcId, start_at: startIso,
+            duration_minutes: Number(document.getElementById("bk-dur").value),
+            website: (document.getElementById("bk-website") || {}).value || "",
+          }),
+        });
+        const res = await r.json().catch(() => ({}));
+        if (res.code === "member_required" || r.status === 401) {
+          out.innerHTML = `<div class="msg">${esc(res.detail || "Silakan login sebagai akun member terlebih dahulu.")} <a href="/login?next=/booking" style="color:#7dd3fc">Masuk di sini</a>.</div>`;
+        } else if (res.booking) {
+          const bk = res.booking;
+          out.innerHTML = `<div class="msg"><b>Slot ${esc(res.pc_name)} dikunci 15 menit!</b><br>Kode: <b>${esc(bk.kode)}</b> · Estimasi Total ${rp(res.est_total)} · <b>DP ${rp(bk.dp_amount)}</b>
+            <div class="qris-box"><b>Bayar DP via QRIS Dinamis</b><br><small>Nominal otomatis ${rp(bk.dp_amount)}</small><img src="${API_BASE}/api/public/qris-svg?amount=${bk.dp_amount}" alt="QRIS DP"><small>Tunjukkan kode <b>${esc(bk.kode)}</b> ke kasir setelah bayar. Status juga tampil di Portal Member.</small></div></div>`;
+        } else {
+          out.innerHTML = `<div class="msg">${esc(res.detail || "Booking gagal.")}</div>`;
+        }
+      } catch {
+        out.innerHTML = `<div class="msg">Tidak dapat terhubung ke server.</div>`;
+      } finally { btn.disabled = false; }
+    });
+  }
+
+  document.getElementById("chk-go").addEventListener("click", async () => {
+    const out = document.getElementById("chk-msg");
+    const kode = document.getElementById("chk-kode").value.trim().toUpperCase();
+    const hp4 = document.getElementById("chk-hp4").value.trim();
     try {
-      const startIso = new Date(document.getElementById("bk-start").value).toISOString();
-      const res = await arenaFetch("/api/public/booking", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          pc_id: selectedPcId,
-          customer_name: document.getElementById("bk-nama").value.trim(),
-          customer_hp: document.getElementById("bk-hp").value.trim(),
-          start_at: startIso,
-          duration_minutes: Number(document.getElementById("bk-dur").value),
-          website: (document.getElementById("bk-website") || {}).value || "",
-        }),
-      }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).then(x => x.data);
-      if (res.booking) {
-        const bk = res.booking;
-        out.innerHTML = `<div class="msg"><b>Slot ${esc(res.pc_name)} dikunci 15 menit!</b><br>Kode: <b>${esc(bk.kode)}</b> · Estimasi Total ${rp(res.est_total)} · <b>DP ${rp(bk.dp_amount)}</b>
-          <div class="qris-box"><b>Bayar DP via QRIS Dinamis</b><br><small>Nominal otomatis ${rp(bk.dp_amount)}</small><img src="${API_BASE}/api/public/qris-svg?amount=${bk.dp_amount}" alt="QRIS DP"><small>Tunjukkan kode <b>${esc(bk.kode)}</b> ke kasir setelah bayar.</small></div></div>`;
-      } else {
-        out.innerHTML = `<div class="msg">${esc(res.detail || "Booking gagal.")}</div>`;
-      }
-    } catch {
-      out.innerHTML = `<div class="msg">Tidak dapat terhubung ke server.</div>`;
-    } finally { btn.disabled = false; }
+      const r = await arenaFetch(`/api/public/booking/status?kode=${encodeURIComponent(kode)}&hp4=${encodeURIComponent(hp4)}`);
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok || !res.booking) { out.innerHTML = `<div class="msg">${esc(res.detail || "Data booking tidak ditemukan.")}</div>`; return; }
+      const b = res.booking;
+      out.innerHTML = `<div class="msg"><b>${esc(b.kode)} · ${esc(b.pc_name)}</b> — Status: <b>${esc(b.status)}</b><br>${new Date(b.start_at).toLocaleString("id-ID")} · ${b.duration_minutes} mnt · DP ${rp(b.dp_amount)}
+        ${b.status === "pending_dp" ? `<div class="qris-box"><b>QRIS DP (${rp(b.dp_amount)})</b><img src="${API_BASE}/api/public/qris-svg?amount=${b.dp_amount}" alt="QRIS DP"><small>Kunci slot berlaku s/d ${b.hold_expires_at ? new Date(b.hold_expires_at).toLocaleTimeString("id-ID") : "-"}</small></div>` : ""}</div>`;
+    } catch { out.innerHTML = `<div class="msg">Gagal menghubungi server.</div>`; }
   });
 
   document.getElementById("q-submit").addEventListener("click", async () => {
@@ -192,7 +329,7 @@ async function renderBooking(){
       }),
     }).then(r => r.json());
     const qid = (res.queue && res.queue.id) || res.id;
-    document.getElementById("q-msg").innerHTML = qid ? `<div class="msg">Masuk antrean #${qid}. Kasir akan memanggil Anda saat unit kosong.</div>` : `<div class="msg">${esc(res.detail || "Gagal")}</div>`;
+    document.getElementById("q-msg").innerHTML = qid ? `<div class="msg">Masuk antrean <b>#${qid}</b>. Kasir akan memanggil Anda saat unit kosong.</div>` : `<div class="msg">${esc(res.detail || "Gagal")}</div>`;
   });
 }
 
@@ -205,7 +342,7 @@ async function renderSelfPay(token){
     <label for="so-tier">Pilih Paket Tarif</label>
     <select id="so-tier">${res.tiers.map(t => `<option value="${t.id}">${esc(t.tier_name)} (${rp(t.price_per_hour)}/jam)</option>`).join("")}</select>
     <label for="so-min">Durasi</label>
-    <select id="so-min"><option value="60">1 Jam</option><option value="120">2 Jam</option><option value="180">3 Jam</option><option value="300">5 Jam</option></select>
+    <select id="so-min"><option value="60">1 Jam</option><option value="120">2 Jam</option><option value="180">3 Jam</option><option value="240">4 Jam</option><option value="360">6 Jam</option></select>
     <label for="so-pay">Cara Bayar</label>
     <select id="so-pay"><option value="qris_unik">QRIS (Dinamis)</option><option value="tunai">Tunai di Kasir</option><option value="saldo">Saldo Member</option></select>
     <div id="so-mbr-box" style="display:none"><label for="so-mbr">Kode Member</label><input id="so-mbr" placeholder="MBR-XXXXXX"></div>

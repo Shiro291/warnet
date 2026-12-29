@@ -164,9 +164,10 @@
     // Summary KPI Boxes (1x3)
     const st = Number(r.sewa_tunai || 0), sq = Number(r.sewa_qris || 0);
     const ft = Number(r.fnb_tunai || 0), fq = Number(r.fnb_qris || 0);
+    const tt = Number(r.topup_tunai || 0), tq = Number(r.topup_qris || 0);
     const pl = Number(r.pengeluaran_laci || 0), pr = Number(r.pengeluaran_rekening || 0);
     const kasAwal = Number(r.kas_awal || 0);
-    const seh = Number(r.kas_seharusnya != null ? r.kas_seharusnya : (kasAwal + st + ft - pl));
+    const seh = Number(r.kas_seharusnya != null ? r.kas_seharusnya : (kasAwal + st + ft + tt - pl));
     const fis = r.kas_fisik != null ? Number(r.kas_fisik) : null;
     const sel = r.selisih != null ? Number(r.selisih) : (fis != null ? fis - seh : null);
     const dit = r.kas_ditinggal != null ? Number(r.kas_ditinggal) : null;
@@ -181,8 +182,8 @@
       text(x + 10, y - 33, val, 12.5, true, [0.07, 0.09, 0.14]);
       text(x + 10, y - 43, sub, 7, false, [0.43, 0.47, 0.55]);
     };
-    drawKpi(M, "SEHARUSNYA DI LACI", rp(seh), `Awal + Tunai - Keluar Laci`, [0.05, 0.65, 0.91]);
-    drawKpi(M + kpiW + 9, "TOTAL OMZET (TUNAI + QRIS)", rp(st + sq + ft + fq), `Sewa ${rp(st + sq)} + F&B ${rp(ft + fq)}`, [0.13, 0.77, 0.37]);
+    drawKpi(M, "SEHARUSNYA DI LACI", rp(seh), tt > 0 ? `Awal+Tunai+Topup ${rp(tt)}-Keluar` : `Awal + Tunai - Keluar Laci`, [0.05, 0.65, 0.91]);
+    drawKpi(M + kpiW + 9, "TOTAL OMZET (TUNAI + QRIS)", rp(st + sq + ft + fq), (tt + tq) > 0 ? `Sewa ${rp(st + sq)} F&B ${rp(ft + fq)} | Topup ${rp(tt + tq)}` : `Sewa ${rp(st + sq)} + F&B ${rp(ft + fq)}`, [0.13, 0.77, 0.37]);
     drawKpi(M + (kpiW + 9) * 2, fis != null ? "UANG FISIK / SETORAN" : "PENGELUARAN", fis != null ? rp(fis) : rp(pl + pr), fis != null ? `Setoran: ${rp(setoran || 0)} | Selisih: ${rp(sel || 0)}` : `Laci ${rp(pl)} | Transfer ${rp(pr)}`, sel != null && sel < 0 ? [0.94, 0.27, 0.27] : [0.93, 0.28, 0.60]);
     y -= 64;
 

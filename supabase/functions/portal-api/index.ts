@@ -741,12 +741,34 @@ Deno.serve(async (req: Request) => {
       const u = await reqRole(req, "member"); if (u instanceof Response) return u;
       const { data: m } = await db.from("members").select("*").eq("id", u.member_id).maybeSingle();
       if (!m || !m.is_active) return err(404, "member_not_found", "Profil member tidak ditemukan.");
-      const [mut, ord, pointsCfg] = await Promise.all([
+      const [mut, ord, pointsCfg, txR, posR, bkR, br, pcsR] = await Promise.all([
         db.from("member_mutasi").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(40),
         db.from("self_orders").select("*").eq("member_id", m.id).order("created_at", { ascending: false }).limit(30),
         getPointsConfig(),
+        db.from("transactions").select("note,receipt_token").eq("member_id", m.id).eq("is_void", false).not("receipt_token", "is", null).order("id", { ascending: false }).limit(60),
+        db.from("pos_sales").select("note,receipt_token").eq("member_id", m.id).not("receipt_token", "is", null).order("id", { ascending: false }).limit(60),
+        db.from("bookings").select("id,kode,pc_id,start_at,duration_minutes,dp_amount,status,hold_expires_at,created_at").eq("member_id", m.id).order("created_at", { ascending: false }).limit(20),
+        getBrand(),
+        db.from("pcs").select("id,name"),
       ]);
-      return json({ member: mDict(await decMember(m, true)), mutasi: mut.data || [], orders: (ord.data || []).map((o) => ({ ...o, items: o.items_json ? JSON.parse(o.items_json) : [] })), points_program: pointsCfg });
+      const tokByNote = new Map<string, string>();
+      for (const r of [...(txR.data || []), ...(posR.data || [])]) {
+        const n = String(r.note || "");
+        const rt = String(r.receipt_token || "");
+        if (n && rt) tokByNote.set(n.replace(/^Order\s+/i, "").trim(), rt);
+      }
+      const pcMap = new Map<number, string>((pcsR.data || []).map((x) => [Number(x.id), String(x.name)]));
+      const orders = (ord.data || []).map((o) => {
+        const code = String(o.order_code || "");
+        const tok = tokByNote.get(code) || null;
+        return { ...o, items: o.items_json ? JSON.parse(o.items_json) : [], invoice_url: tok ? invoiceUrl(String(br.public_url), tok) : null };
+      });
+      const bookings = (bkR.data || []).map((b) => ({
+        ...b,
+        pc_name: pcMap.get(Number(b.pc_id)) || `Unit #${b.pc_id}`,
+        qris_payload: b.status === "pending_dp" ? dynamicQris(String(br.qris_static_payload), Number(b.dp_amount || 0)) : null,
+      }));
+      return json({ member: { ...mDict(await decMember(m, true)), wa_remind_10m: Boolean(m.wa_remind_10m) }, mutasi: mut.data || [], orders, bookings, points_program: pointsCfg });
     }
     if (path === "/api/member/live" && method === "GET") {
       const u = await reqRole(req, "member"); if (u instanceof Response) return u;
@@ -1166,12 +1188,21 @@ Deno.serve(async (req: Request) => {
     const tpM = path.match(/^\/api\/members\/(\d+)\/topup$/);
     if (tpM && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
-      const mid = Number(tpM[1]), amt = parsePosInt((await rBody(req)).amount, 100, 50_000_000);
+      const b = await rBody(req);
+      const mid = Number(tpM[1]), amt = parsePosInt(b.amount, 100, 50_000_000);
       if (amt === null) return err(422, "invalid_amount", "Nominal top-up Rp100–Rp50.000.000.");
-      const { data: m } = await db.from("members").select("*").eq("id", mid).maybeSingle(); if (!m) return err(404, "not_found", "Member tidak ditemukan.");
-      await db.from("members").update({ saldo: m.saldo + amt }).eq("id", mid);
-      await db.from("member_mutasi").insert({ member_id: mid, jenis: "topup", jumlah: amt, saldo_akhir: m.saldo + amt, keterangan: "Top-up saldo kasir", created_by: u.username });
-      return json({ saldo: m.saldo + amt });
+      const pay = String(b.pay_method || "tunai").toLowerCase();
+      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      const rTok = randHex(12);
+      const { data: res, error: rpcErr } = await db.rpc("topup_member_atomic", {
+        p_member_id: mid, p_amount: amt, p_pay_method: pay, p_cashier: String(u.username),
+        p_shift_id: sh?.id || null, p_receipt_token: rTok, p_note: b.note ? String(b.note).slice(0, 180) : null,
+      });
+      if (rpcErr) return err(500, "topup_error", "Gagal memproses top-up saldo.");
+      if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "topup_failed"), String(res?.detail || "Gagal top-up saldo."));
+      await broadcastPing(["shifts", "notifications"]);
+      const br = await getBrand();
+      return json({ saldo: res.saldo, tx_id: res.tx_id, pay_method: res.pay_method, invoice_url: invoiceUrl(String(br.public_url), rTok) });
     }
     if (path === "/api/shifts/active" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
