@@ -1,15 +1,29 @@
-// Supabase Edge Function: ops-api (v6 - staff promo & voucher CRUD + cashier transparency + geofenced GPS attendance + smart QRIS webhook)
+// Supabase Edge Function: ops-api (v1.6.7 - strict CORS allowlist + staff promo & voucher CRUD + cashier transparency + geofenced GPS attendance + smart QRIS webhook)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const CORS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://premiumgaming.vercel.app",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:8000",
+  "https://dgmltfhweiisxadmvhpm.supabase.co",
+]);
+function corsFor(req?: Request): Record<string, string> {
+  const origin = req?.headers.get("origin") || "";
+  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
+  return {
+    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret",
+    "Vary": "Origin",
+  };
+}
+const CORS: Record<string, string> = corsFor();
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 async function piiDecMany(vals: Array<string | null | undefined>): Promise<Array<string | null>> {
@@ -255,10 +269,17 @@ async function computeTax(year: number, month: number) {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const reqCors = corsFor(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
+  const applyCors = (res: Response) => {
+    const h = new Headers(res.headers);
+    for (const [k, v] of Object.entries(reqCors)) h.set(k, v);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  };
+  const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.6" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.7" });
 
     // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
     if (path === "/api/unit-logs" && method === "GET") {
@@ -1016,4 +1037,6 @@ Deno.serve(async (req: Request) => {
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di ops-api.`);
   } catch (e) { console.error("ops-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
+  };
+  return applyCors(await handle());
 });

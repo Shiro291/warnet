@@ -1,4 +1,4 @@
-// Supabase Edge Function: wa-api (v1.1.0 - Fonnte-only active mode, optional Kirimi, zero auto-reply, hardened CORS & error masking)
+// Supabase Edge Function: wa-api (v1.2.0 - Phase 0 PII decrypt & mask on promo broadcast, race-free CORS allowlist, Fonnte-only active mode)
 // Verified against official docs.fonnte.com via Context7 and kirimi.id/docs.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -12,6 +12,7 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
   "http://127.0.0.1:3000",
   "http://127.0.0.1:8000",
+  "https://dgmltfhweiisxadmvhpm.supabase.co",
 ]);
 function corsFor(req?: Request): Record<string, string> {
   const origin = req?.headers.get("origin") || "";
@@ -23,7 +24,17 @@ function corsFor(req?: Request): Record<string, string> {
     "Vary": "Origin",
   };
 }
-let CORS: Record<string, string> = corsFor();
+const CORS: Record<string, string> = corsFor();
+async function piiDecMany(vals: Array<string | null | undefined>): Promise<Array<string | null>> {
+  if (!vals.length) return [];
+  const { data } = await db.rpc("pii_dec_many", { p_vals: vals.map((v) => v ?? null) });
+  return Array.isArray(data) ? data.map((x) => (x == null ? null : String(x))) : vals.map((v) => (v ? String(v) : null));
+}
+function maskPhone(raw?: string | null): string {
+  const d = String(raw || "").replace(/\D+/g, "");
+  if (d.length < 6) return "***";
+  return `${d.slice(0, 3)}***${d.slice(-3)}`;
+}
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const PUB_DEFAULT = "https://premiumgaming.vercel.app";
@@ -398,11 +409,17 @@ async function sendWaSmart(opts: {
 }
 
 Deno.serve(async (req: Request) => {
-  CORS = corsFor(req);
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const reqCors = corsFor(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
+  const applyCors = (res: Response) => {
+    const h = new Headers(res.headers);
+    for (const [k, v] of Object.entries(reqCors)) h.set(k, v);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  };
+  const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "wa-api", version: "1.1.0", auto_reply: false });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "wa-api", version: "1.2.0", auto_reply: false });
 
     // Internal / staff send endpoint (Kirimi first -> Fonnte link-only fallback)
     if (path === "/api/wa/send" && method === "POST") {
@@ -547,7 +564,11 @@ Deno.serve(async (req: Request) => {
         targets = [{ nama: String(b.nama || "Pelanggan"), hp: String(b.whatsapp) }];
       } else {
         const { data: mems } = await db.from("members").select("nama,hp").not("hp", "is", null).limit(50);
-        targets = (mems || []).filter((m: { hp?: string | null }) => Boolean(m.hp)).map((m: { nama: string; hp: string }) => ({ nama: m.nama, hp: m.hp }));
+        const rawList = (mems || []).filter((m: { hp?: string | null }) => Boolean(m.hp));
+        const decHps = await piiDecMany(rawList.map((m: { hp: string }) => m.hp));
+        targets = rawList
+          .map((m: { nama: string; hp: string }, i: number) => ({ nama: m.nama, hp: decHps[i] || "" }))
+          .filter((t) => Boolean(normWa(t.hp)));
       }
       if (!targets.length) return err(404, "no_targets", "Tidak ada nomor tujuan member.");
       const results = [];
@@ -557,11 +578,13 @@ Deno.serve(async (req: Request) => {
           vars: { nama: t.nama, promo_judul: promoJudul, promo_detail: promoDetail, berlaku_sampai: berlaku },
           mediaUrl,
         });
-        results.push({ hp: t.hp, ok: r.ok, provider: (r as Record<string, unknown>).provider || null, reason: (r as Record<string, unknown>).reason || null });
+        results.push({ hp: maskPhone(t.hp), ok: r.ok, provider: (r as Record<string, unknown>).provider || null, reason: (r as Record<string, unknown>).reason || null });
       }
       return json({ sent: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, results });
     }
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di wa-api.`);
   } catch (e) { console.error("wa-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
+  };
+  return applyCors(await handle());
 });

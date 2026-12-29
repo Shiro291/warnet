@@ -1,4 +1,5 @@
-// Supabase Edge Function: billing-api (v1.6.0)
+// Supabase Edge Function: billing-api (v1.6.1)
+// Phase 0: strict race-free CORS allowlist + saved_credit_rp anti cross-tier arbitrage on save-time & use_saved_minutes.
 // Shift handover v2: optional float guidance (no forced default), atomic dual-count handover,
 // blind-count discipline (selisih != 0 requires note), cash-without-shift guard, post-clock-out kas_fisik,
 // unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
@@ -10,11 +11,25 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const CORS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret, X-Idempotency-Key",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://premiumgaming.vercel.app",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:8000",
+  "https://dgmltfhweiisxadmvhpm.supabase.co",
+]);
+function corsFor(req?: Request): Record<string, string> {
+  const origin = req?.headers.get("origin") || "";
+  const ok = ALLOWED_ORIGINS.has(origin) || /^https:\/\/premium-?gaming-[a-z0-9-]+\.vercel\.app$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || origin === "https://localhost" || origin === "capacitor://localhost";
+  return {
+    "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Webhook-Secret, X-Idempotency-Key",
+    "Vary": "Origin",
+  };
+}
+const CORS: Record<string, string> = corsFor();
 const OWNER_ROLES = new Set(["developer", "owner", "admin"]);
 const STAFF_ROLES = new Set(["developer", "owner", "admin", "supervisor", "cashier", "teknisi"]);
 const PUB_DEFAULT = "https://premiumgaming.vercel.app";
@@ -473,10 +488,17 @@ async function hasRecentDupTx(pcId: number, cashier: string, kind: string, durMi
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const reqCors = corsFor(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: reqCors });
+  const applyCors = (res: Response) => {
+    const h = new Headers(res.headers);
+    for (const [k, v] of Object.entries(reqCors)) h.set(k, v);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  };
+  const handle = async (): Promise<Response> => {
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.6.0" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.6.1" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -560,7 +582,28 @@ Deno.serve(async (req: Request) => {
           mName = m.nama; mWa = normWa(await piiDec(m.hp));
           const { data: mu } = await db.from("users").select("username").eq("member_id", m.id).maybeSingle();
           mUser = mu?.username || m.kode || m.nama;
-          if (useS > 0) { const { data: dM } = await db.from("members").update({ saved_minutes: m.saved_minutes - useS }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle(); if (!dM) { await clearIdempotency(idem.key); return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); } await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username }); }
+          if (useS > 0) {
+            const curCredit = Number(m.saved_credit_rp || 0);
+            const curSaved = Number(m.saved_minutes || 0);
+            const rate = Number(tier?.price_per_hour || 0);
+            if (curCredit > 0 && rate > 0) {
+              const needRp = computePrice(rate, useS);
+              if (curCredit < needRp) {
+                const maxEq = Math.floor((curCredit * 60) / rate);
+                await clearIdempotency(idem.key);
+                return err(409, "saved_credit_insufficient", `Kredit waktu tersimpan Rp${curCredit.toLocaleString("id-ID")} tidak cukup untuk ${useS}m ${tierName} (butuh Rp${needRp.toLocaleString("id-ID")} — setara ${maxEq}m).`);
+              }
+              const nextCredit = Math.max(0, curCredit - needRp);
+              const nextSaved = nextCredit === 0 ? 0 : Math.max(0, Math.floor((nextCredit / curCredit) * Math.max(1, curSaved)));
+              const { data: dM } = await db.from("members").update({ saved_minutes: nextSaved, saved_credit_rp: nextCredit, updated_at: nowIso() }).eq("id", m.id).gte("saved_credit_rp", needRp).select().maybeSingle();
+              if (!dM) { await clearIdempotency(idem.key); return err(409, "saved_credit_insufficient", "Kredit waktu tersimpan member tidak cukup."); }
+              await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m ${tierName} di ${pc.name} (kredit Rp${needRp.toLocaleString("id-ID")})`, created_by: u.username });
+            } else {
+              const { data: dM } = await db.from("members").update({ saved_minutes: curSaved - useS, updated_at: nowIso() }).eq("id", m.id).gte("saved_minutes", useS).select().maybeSingle();
+              if (!dM) { await clearIdempotency(idem.key); return err(409, "saved_minutes_insufficient", "Sisa waktu member tidak cukup."); }
+              await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_waktu", jumlah: -useS, saldo_akhir: dM.saldo, keterangan: `Pakai ${useS}m di ${pc.name}`, created_by: u.username });
+            }
+          }
           if (pay === "saldo" && amt > 0) { const { data: dM } = await db.from("members").update({ saldo: m.saldo - amt }).eq("id", m.id).gte("saldo", amt).select().maybeSingle(); if (!dM) { await clearIdempotency(idem.key); return err(409, "saldo_insufficient", "Saldo member tidak cukup."); } await db.from("member_mutasi").insert({ member_id: m.id, jenis: "pakai_saldo", jumlah: -amt, saldo_akhir: dM.saldo, keterangan: `Bayar sesi ${pc.name}`, created_by: u.username }); }
         }
         const rTok = randHex(12), b = await getBrand(), invUrl = invoiceUrl(String(b.public_url), rTok);
@@ -757,12 +800,30 @@ Deno.serve(async (req: Request) => {
         if (remM < 1) return err(422, "no_remaining_time", "Tidak ada sisa waktu untuk disimpan.");
         const { data: m } = await db.from("members").select("*").eq("id", Number(body.member_id)).maybeSingle();
         if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
-        await db.from("members").update({ saved_minutes: Number(m.saved_minutes || 0) + remM }).eq("id", m.id);
-        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "simpan_waktu", jumlah: remM, saldo_akhir: m.saldo, keterangan: `Simpan ${remM}m dari ${pc.name}`, created_by: u.username });
+        const { data: actSess } = await db.from("sessions").select("id,tier_id,tier_name,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
+        const { data: lastTx } = await db.from("transactions").select("pay_method").eq("pc_id", pc.id).eq("is_void", false).order("id", { ascending: false }).limit(1).maybeSingle();
+        let tierRate = 0;
+        const tId = actSess?.tier_id || pc.default_tier_id;
+        if (tId) {
+          const { data: tr } = await db.from("pricing").select("price_per_hour").eq("id", Number(tId)).maybeSingle();
+          tierRate = Number(tr?.price_per_hour || 0);
+        }
+        if (tierRate <= 0 && pc.active_tier) {
+          const { data: tr2 } = await db.from("pricing").select("price_per_hour").ilike("tier_name", String(pc.active_tier)).eq("is_active", true).limit(1).maybeSingle();
+          tierRate = Number(tr2?.price_per_hour || 0);
+        }
+        const paid = Number(pc.session_total_paid || actSess?.total_paid || 0);
+        const isPureFree = paid <= 0 && String(lastTx?.pay_method || "").toLowerCase() === "free";
+        let creditRp = isPureFree || tierRate <= 0 ? 0 : computePrice(tierRate, remM);
+        if (paid > 0 && creditRp > paid) creditRp = paid;
+        const nextSaved = Number(m.saved_minutes || 0) + remM;
+        const nextCredit = Number(m.saved_credit_rp || 0) + creditRp;
+        await db.from("members").update({ saved_minutes: nextSaved, saved_credit_rp: nextCredit, updated_at: nowIso() }).eq("id", m.id);
+        await db.from("member_mutasi").insert({ member_id: m.id, jenis: "simpan_waktu", jumlah: remM, saldo_akhir: m.saldo, keterangan: `Simpan ${remM}m dari ${pc.name}${creditRp > 0 ? ` (kredit Rp${creditRp.toLocaleString("id-ID")})` : ""}`, created_by: u.username });
         await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
         await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "saved_to_member" }).eq("pc_id", pc.id).eq("status", "active");
-        await recordAudit(String(u.username), "session_save_time", String(pc.name), `${remM} mnt -> ${m.nama} (${m.kode})`, 0);
-        return json({ saved_minutes: remM, member_saved_total: Number(m.saved_minutes || 0) + remM, member_name: m.nama });
+        await recordAudit(String(u.username), "session_save_time", String(pc.name), `${remM} mnt (Rp${creditRp.toLocaleString("id-ID")}) -> ${m.nama} (${m.kode})`, 0);
+        return json({ saved_minutes: remM, saved_credit_rp: creditRp, member_saved_total: nextSaved, member_saved_credit_rp: nextCredit, member_name: m.nama });
       }
     }
 
@@ -1554,4 +1615,6 @@ Deno.serve(async (req: Request) => {
 
     return err(404, "not_found", `Endpoint ${method} ${path} belum tersedia di billing-api.`);
   } catch (e) { console.error("billing-api error:", e); return err(500, "internal_error", "Terjadi kesalahan internal server."); }
+  };
+  return applyCors(await handle());
 });
