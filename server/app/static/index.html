@@ -178,6 +178,34 @@ aside.sidebar{
   padding:10px 12px;font-size:12px;color:var(--muted);line-height:1.55;margin:10px 0;
 }
 .shift-rule b{color:var(--text)}
+.shift-note{
+  background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.36);border-radius:var(--radius);
+  padding:10px 12px;font-size:12px;color:#fde68a;line-height:1.55;margin:10px 0;
+}
+.shift-note b{color:#fef3c7}
+.shift-quick-row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+.shift-chip{
+  background:var(--surface2);border:1px solid var(--line-strong);color:var(--text);
+  border-radius:999px;padding:5px 10px;font-size:11.5px;font-weight:600;min-height:30px;cursor:pointer;
+}
+.shift-chip:hover{background:var(--accent-soft);border-color:rgba(14,165,233,.45);color:#e0f2fe}
+.shift-setoran-box{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:11px 13px;border-radius:var(--radius);margin:10px 0;
+  background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.35);
+}
+.shift-setoran-box .k{font-size:12px;color:#bbf7d0;font-weight:600}
+.shift-setoran-box .v{font:700 20px/1.1 var(--font-mono);color:#4ade80;font-variant-numeric:tabular-nums}
+.shift-check{
+  display:flex;gap:10px;align-items:flex-start;margin:10px 0;padding:10px 12px;
+  border-radius:var(--radius);background:var(--surface2);border:1px solid var(--line);cursor:pointer;font-size:12.5px;color:var(--text);line-height:1.45;
+}
+.shift-check input{width:18px;min-width:18px;height:18px;min-height:18px;margin:2px 0 0;accent-color:var(--neon-blue);flex:0 0 18px}
+.sb-shift-acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px}
+.sb-shift-btn.handover-s{background:var(--accent-soft);border-color:rgba(14,165,233,.48);color:#bae6fd}
+.sb-shift-btn.handover-s:hover{background:#0ea5e9;border-color:#0ea5e9;color:#04131c}
+.shift-top-btn.handover-s{background:var(--accent-soft);border-color:rgba(14,165,233,.48);color:#bae6fd}
+.shift-top-btn.handover-s:hover{background:#0ea5e9;border-color:#0ea5e9;color:#04131c}
 
 /* Grouped sidebar navigation */
 nav.sb-nav{
@@ -803,7 +831,7 @@ async function api(path, opts) {
   const res = await fetch(apiUrl(path, opts.method), fetchOpts);
   if (res.status === 401) { doLogout("Session expired - please sign in again."); throw new Error("unauthorized"); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const err = new Error(data.detail || ("HTTP " + res.status)); err.code = data.code; throw err; }
+  if (!res.ok) { const err = new Error(data.detail || ("HTTP " + res.status)); err.code = data.code; err.data = data; throw err; }
   return data;
 }
 
@@ -2394,13 +2422,19 @@ async function loadShift() {
   try {
     const r = await api("/api/shifts/active");
     S.shift = r.shift;
+    S.shiftMeta = {
+      prev_shift: r.prev_shift || null,
+      config: r.config || { float_standar: null, float_recommended_min: 200000, cash_no_shift_policy: "require_shift", shift_kas_fisik_window_min: 120 },
+      staff_candidates: Array.isArray(r.staff_candidates) ? r.staff_candidates : [],
+    };
     renderTopShiftBtn(r.shift);
     if (pill) {
       if (!r.shift) {
+        const prevDit = r.prev_shift && r.prev_shift.kas_ditinggal != null ? Number(r.prev_shift.kas_ditinggal) : null;
         pill.className = "sb-shift-card closed";
         pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot warn"></span>Shift Kas</span><span>Tutup</span></div>
           <div class="sb-shift-title">Belum Ada Shift Aktif</div>
-          <div class="sb-shift-sub">Buka shift dulu sebelum mulai melayani supaya uang laci tercatat rapi.</div>
+          <div class="sb-shift-sub">${prevDit != null ? `Sisa laci shift lalu: <b>${fmtMoney(prevDit)}</b>. ` : ""}Buka shift dulu sebelum menerima pembayaran tunai.</div>
           <button type="button" class="sb-shift-btn open-s" id="sb-shift-action">Buka Shift</button>`;
         const btn = $("#sb-shift-action"); if (btn) btn.onclick = bukaShiftModal;
       } else if (isShiftOwner(r.shift)) {
@@ -2411,8 +2445,12 @@ async function loadShift() {
           <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB · Kasir ${esc(shiftOwnerLabel(b))}</div>
           <div class="sb-shift-val">${fmtMoney(b.kas_seharusnya)}</div>
           <div class="sb-shift-sub" style="margin-top:-4px">Estimasi uang di laci</div>
-          <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup Shift</button>`;
+          <div class="sb-shift-acts">
+            <button type="button" class="sb-shift-btn handover-s" id="sb-shift-handover" title="Cuma BOLEH DIPAKAI jika kasir pengganti sudah ada di tempat">Serah Terima</button>
+            <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup Shift</button>
+          </div>`;
         const btn = $("#sb-shift-action"); if (btn) btn.onclick = tutupKasModal;
+        const hb = $("#sb-shift-handover"); if (hb) hb.onclick = serahTerimaModal;
       } else if (isOwnerRole()) {
         const b = r.shift;
         const other = shiftOwnerLabel(b);
@@ -2422,15 +2460,19 @@ async function loadShift() {
           <div class="sb-shift-sub">${esc(shiftShortLabel(b))} · Mulai ${shiftTimeShort(b.opened_at)} WIB</div>
           <div class="sb-shift-val">${fmtMoney(b.kas_seharusnya)}</div>
           <div class="sb-shift-sub" style="margin-top:-4px">Estimasi uang di laci</div>
-          <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup Shift (Owner)</button>`;
+          <div class="sb-shift-acts">
+            <button type="button" class="sb-shift-btn handover-s" id="sb-shift-handover" title="Cuma BOLEH DIPAKAI jika kasir pengganti sudah ada di tempat">Serah Terima</button>
+            <button type="button" class="sb-shift-btn close-s" id="sb-shift-action">Tutup (Owner)</button>
+          </div>`;
         const btn = $("#sb-shift-action"); if (btn) btn.onclick = tutupKasModal;
+        const hb = $("#sb-shift-handover"); if (hb) hb.onclick = serahTerimaModal;
       } else {
         const b = r.shift;
         const other = shiftOwnerLabel(b);
         pill.className = "sb-shift-card waiting";
         pill.innerHTML = `<div class="sb-shift-top"><span style="display:flex;align-items:center;gap:6px"><span class="dot warn"></span>Shift Dipegang</span><span>#${b.id}</span></div>
           <div class="sb-shift-title">${esc(other)} Sedang Bertugas</div>
-          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB (${esc(shiftShortLabel(b))}). Tidak bisa memulai shift baru. Menunggu <b>${esc(other)}</b> mengakhiri shiftnya.</div>
+          <div class="sb-shift-sub">Mulai ${shiftTimeShort(b.opened_at)} WIB (${esc(shiftShortLabel(b))}). Untuk ganti kasir, minta <b>${esc(other)}</b> tekan <b>Serah Terima</b>.</div>
           <button type="button" class="sb-shift-btn wait-s" id="sb-shift-action" disabled>Menunggu ${esc(other)}</button>`;
       }
     }
@@ -2439,27 +2481,49 @@ async function loadShift() {
   } catch (e) { /* keep default */ }
 }
 
+function floatHintHtml(customFloat, modeLabel) {
+  const act = modeLabel || "mulai";
+  if (customFloat && Number(customFloat) > 0) {
+    return `💡 Saran kecil: untuk ${act}, sebaiknya siapkan uang kembalian pas <b>${fmtMoney(customFloat)}</b> (uang receh/kembalian). Kalau lebih atau kurang dari itu, tidak apa-apa, cukup tulis alasannya sebentar di bawah.`;
+  }
+  return `💡 Saran kecil: tidak ada angka wajib, tapi sebaiknya siapkan minimal <b>Rp 200.000 (uang receh/kembalian) atau lebih</b> supaya gampang memberi kembalian tunai. Kalau berbeda, tidak apa-apa, cukup tulis alasannya sebentar di bawah.`;
+}
+
 function bukaShiftModal() {
   if (S.shift) {
     const other = shiftOwnerLabel(S.shift);
-    toast(isShiftOwner(S.shift) ? `Shift #${S.shift.id} milik kamu masih aktif.` : `Tidak bisa memulai shift: ${other} sedang bertugas. Menunggu ${other} mengakhiri shiftnya.`, "err", 6000);
+    toast(isShiftOwner(S.shift) ? `Shift #${S.shift.id} milik kamu masih aktif.` : `Tidak bisa memulai shift: ${other} sedang bertugas. Minta ${other} melakukan Serah Terima / Tutup Shift dulu.`, "err", 6000);
     return;
   }
   const period = shiftPeriod(new Date().toISOString());
   const todayLbl = shiftDateShort(new Date().toISOString());
-  const who = (S.user && S.user.username) || "kasir";
+  const who = (S.user && (S.user.full_name || S.user.username)) || "kasir";
+  const meta = S.shiftMeta || {};
+  const prev = meta.prev_shift || null;
+  const customFloat = meta.config && meta.config.float_standar ? Number(meta.config.float_standar) : null;
+  const prevDit = prev && prev.kas_ditinggal != null ? Number(prev.kas_ditinggal) : null;
   const d = document.createElement("div"); d.className = "back";
-  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:480px" onclick="event.stopPropagation()">
     <h2>Buka Shift Baru (${esc(period)} · ${esc(todayLbl)})<button class="close" id="sclose" aria-label="Tutup">${IC.x}</button></h2>
     <div class="shift-rule">
-      <b>Aturan Shift:</b> 1 laci kasir = 1 shift aktif.<br>
-      Penanggung jawab shift ini: <b>${esc(who)}</b>.<br>
-      Semua transaksi <b>tunai</b> &amp; <b>QRIS</b> setelah ini masuk ke shift ini (transaksi <b>FREE</b> tidak menambah kas). Saat ganti kasir nanti, tutup shift ini dulu lalu kasir berikutnya klik <b>Buka Shift</b>.
+      <b>Sebelum mulai:</b> hitung dulu uang di laci sekarang, lalu masukkan angkanya di bawah.
+      Angka ini jadi patokan hitungan laci sampai shift kamu (<b>${esc(who)}</b>) selesai.
     </div>
-    <label>Uang awal di laci (modal kembalian)</label>
-    <input id="skas" type="number" min="0" value="0" style="font-size:18px">
+    ${prevDit != null ? `<div class="small muted" style="margin:6px 0 4px">Sisa laci dari Shift #${prev.id} (${esc(prev.closed_by || "-")}): <b style="color:var(--text)">${fmtMoney(prevDit)}</b></div>` : ""}
+    <label for="skas">Uang di laci sekarang (uang kembalian)</label>
+    <input id="skas" type="number" min="0" inputmode="numeric" placeholder="Ketik hasil hitungan, mis. 200000" style="font-size:18px">
+    <div class="shift-quick-row">
+      ${prevDit != null ? `<button type="button" class="shift-chip" data-fchip="${prevDit}">Sisa shift lalu (${fmtMoney(prevDit)})</button>` : ""}
+      ${customFloat ? `<button type="button" class="shift-chip" data-fchip="${customFloat}">Target Owner (${fmtMoney(customFloat)})</button>` : ""}
+      <button type="button" class="shift-chip" data-fchip="200000">Rp 200.000</button>
+      <button type="button" class="shift-chip" data-fchip="300000">Rp 300.000</button>
+      <button type="button" class="shift-chip" data-fchip="500000">Rp 500.000</button>
+    </div>
+    <div class="shift-note">${floatHintHtml(customFloat, "mulai shift")}</div>
+    <label for="skas-note" id="skas-note-lbl">Alasan kalau beda dari sisa shift lalu / saran (opsional)</label>
+    <input id="skas-note" placeholder="mis. baru ambil receh dari Owner, atau laci kosong">
     <div class="actions">
-      <button class="primary" id="sgo" style="min-height:42px;font-weight:700">Buka Shift Sekarang</button>
+      <button class="primary" id="sgo" style="flex:1;min-height:42px;font-weight:700">Buka Shift Sekarang</button>
       <button class="ghost" id="scancel">Batal</button>
     </div>
     <div class="err" id="serr"></div>
@@ -2467,16 +2531,48 @@ function bukaShiftModal() {
   d.onclick = function (e) { if (e.target === d) d.remove(); };
   document.body.appendChild(d);
   $("#sclose").onclick = $("#scancel").onclick = function () { d.remove(); };
-  $("#skas").focus();
+  const skas = $("#skas"), noteLbl = $("#skas-note-lbl"), noteInp = $("#skas-note");
+  const checkDiff = () => {
+    const raw = skas.value.trim();
+    if (raw === "") { noteLbl.textContent = "Alasan kalau beda dari sisa shift lalu / saran (opsional)"; noteLbl.style.color = ""; return; }
+    const val = Math.floor(+raw || 0);
+    if (prevDit != null && val !== prevDit) {
+      noteLbl.textContent = `Berbeda dari sisa shift lalu (${fmtMoney(prevDit)}) - mohon tulis alasannya sebentar (opsional)`;
+      noteLbl.style.color = "#fde68a";
+    } else if (customFloat && val !== customFloat) {
+      noteLbl.textContent = `Berbeda dari target Owner (${fmtMoney(customFloat)}) - mohon tulis alasannya sebentar (opsional)`;
+      noteLbl.style.color = "#fde68a";
+    } else if (!customFloat && val < 200000) {
+      noteLbl.textContent = "Di bawah saran Rp 200.000 receh - tulis catatan jika perlu (opsional)";
+      noteLbl.style.color = "#fde68a";
+    } else {
+      noteLbl.textContent = "Sudah pas - catatan opsional";
+      noteLbl.style.color = "";
+    }
+  };
+  d.querySelectorAll("[data-fchip]").forEach(btn => {
+    btn.onclick = () => { skas.value = btn.dataset.fchip; checkDiff(); };
+  });
+  skas.oninput = checkDiff;
+  skas.focus();
   $("#sgo").onclick = async function () {
-    try {
-      await api("/api/shifts", { method: "POST", body: JSON.stringify({ kas_awal: +$("#skas").value || 0 }) });
-      toast("Shift " + period + " dibuka oleh " + who, "ok"); d.remove(); loadShift();
-    } catch (e) { $("#serr").textContent = e.message; }
+    $("#serr").textContent = "";
+    if (skas.value.trim() === "") {
+      $("#serr").textContent = "Mohon hitung dan isi jumlah uang di laci sekarang terlebih dahulu.";
+      skas.focus(); return;
+    }
+    const kasVal = Math.floor(+skas.value);
+    if (!Number.isFinite(kasVal) || kasVal < 0) { $("#serr").textContent = "Nominal uang di laci tidak valid."; return; }
+    await uiWithLock($("#sgo"), async function () {
+      try {
+        await api("/api/shifts", { method: "POST", body: JSON.stringify({ kas_awal: kasVal, kas_awal_note: noteInp.value.trim() || null }) });
+        toast("Shift " + period + " dibuka oleh " + who, "ok"); d.remove(); loadShift();
+      } catch (e) { $("#serr").textContent = e.message; }
+    }, "Membuka...");
   };
 }
 
-function shiftRows(r) {
+function shiftRows(r, hideCashExpected) {
   const sewa = r.sewa_tunai + r.sewa_qris, fnb = r.fnb_tunai + r.fnb_qris;
   const keluar = r.pengeluaran_laci + r.pengeluaran_rekening;
   const freeCnt = Number(r.sewa_free_count || 0), freeMin = Number(r.sewa_free_minutes || 0), freeFnb = Number(r.fnb_free_count || 0);
@@ -2488,7 +2584,9 @@ function shiftRows(r) {
     <dt>Pengeluaran</dt><dd>${fmtMoney(keluar)}</dd>
     <dt>Kas awal</dt><dd>${fmtMoney(r.kas_awal)}</dd>
     <dt class="small" style="align-self:center">- pengeluaran laci</dt><dd class="small">${fmtMoney(r.pengeluaran_laci)}</dd>
-    <dt><b>Seharusnya di laci</b></dt><dd><b>${fmtMoney(r.kas_seharusnya)}</b></dd>
+    ${hideCashExpected
+      ? `<dt><b>Seharusnya di laci</b></dt><dd class="small muted">Disembunyikan sampai dihitung</dd>`
+      : `<dt><b>Seharusnya di laci</b></dt><dd><b>${fmtMoney(r.kas_seharusnya)}</b></dd>`}
   </dl>`;
 }
 
@@ -2508,54 +2606,221 @@ function tutupKasModal() {
 function openTutupKasModalBody() {
   const r = S.shift;
   if (!r) return;
+  const meta = S.shiftMeta || {};
+  const customFloat = meta.config && meta.config.float_standar ? Number(meta.config.float_standar) : null;
   const d = document.createElement("div"); d.className = "back";
-  d.innerHTML = `<div class="modal" onclick="event.stopPropagation()">
+  d.innerHTML = `<div class="modal" style="max-width:520px" onclick="event.stopPropagation()">
     <h2>Tutup Shift (${esc(shiftShortLabel(r))} · #${r.id})<button class="close" id="tclose" aria-label="Tutup">${IC.x}</button></h2>
     <div class="shift-rule">
-      <b>Serah terima / Ganti Kasir:</b> hitung uang fisik di laci sekarang, lalu klik <b>Tutup Shift Sekarang</b>. PDF laporan shift otomatis terunduh dan siap dikirim ke WhatsApp Owner.
+      <b>Sebelum tutup kas:</b> mohon hitung dulu semua uang di laci dengan teliti, lalu ketik hasilnya.
+      Angka &ldquo;seharusnya di laci&rdquo; sengaja <i>tidak ditampilkan dulu</i> supaya hasil hitung kamu murni.
     </div>
-    ${shiftRows(r)}
-    <label>Uang fisik dihitung di laci</label>
-    <input id="tfisik" type="number" min="0" value="${r.kas_seharusnya}" style="font-size:18px">
-    <label>Selisih</label>
-    <div class="big" id="tselisih" style="font-size:20px;font-weight:700">-</div>
-    <label>Ditinggal di laci untuk kasir/shift berikutnya (opsional)</label>
-    <input id="tdit" type="number" min="0" value="0">
-    <label>Keterangan (wajib kalau ada selisih)</label>
-    <input id="tnote" placeholder="mis. serah terima ke kasir berikutnya, kembalian kurang...">
-    <div class="actions"><button class="danger" id="tgo" style="min-height:42px;font-weight:700">Tutup Shift &amp; Unduh PDF</button><button class="ghost" id="tcancel">Batal</button></div>
+    <div id="tsummary-box">${shiftRows(r, true)}</div>
+    <label for="tfisik">Uang fisik hasil hitungan di laci</label>
+    <input id="tfisik" type="number" min="0" inputmode="numeric" placeholder="Ketik jumlah uang fisik di laci" style="font-size:18px">
+    <div id="tselisih-wrap" style="display:none;margin-top:8px"></div>
+    <div class="shift-note">${customFloat
+      ? `💡 Untuk kasir berikutnya, sebaiknya sisakan <b>${fmtMoney(customFloat)}</b> di laci sebagai uang kembalian. Sisanya bisa disetor ke Owner - nominal setoran otomatis dihitung di bawah.`
+      : `💡 Untuk kasir berikutnya, tidak ada patokan wajib, tapi sebaiknya sisakan minimal <b>Rp 200.000 (uang receh/kembalian) atau lebih</b> di laci. Sisanya disetor ke Owner.`}</div>
+    <label for="tdit">Ditinggal di laci untuk kasir berikutnya</label>
+    <input id="tdit" type="number" min="0" inputmode="numeric" value="${customFloat ? customFloat : ""}" placeholder="Disarankan min. 200000 (receh)">
+    <div class="shift-quick-row">
+      ${customFloat ? `<button type="button" class="shift-chip" data-dchip="${customFloat}">Target Owner (${fmtMoney(customFloat)})</button>` : ""}
+      <button type="button" class="shift-chip" data-dchip="200000">Rp 200.000</button>
+      <button type="button" class="shift-chip" data-dchip="300000">Rp 300.000</button>
+      <button type="button" class="shift-chip" data-dchip="500000">Rp 500.000</button>
+      <button type="button" class="shift-chip" data-dchip="0">Rp 0 (kosongkan)</button>
+    </div>
+    <div class="shift-setoran-box">
+      <span class="k">Setoran untuk Owner</span>
+      <span class="v" id="tsetoran">-</span>
+    </div>
+    <label for="tnote" id="tnote-lbl">Keterangan (otomatis wajib kalau ada selisih)</label>
+    <input id="tnote" placeholder="mis. uang receh disisakan untuk shift pagi, selisih kembalian...">
+    <div class="actions" style="flex-wrap:wrap">
+      <button type="button" class="danger" id="tgo" style="flex:1;min-height:42px;font-weight:700">Tutup Shift &amp; Unduh PDF</button>
+      <button type="button" class="shift-top-btn handover-s" id="t-handover" style="min-height:42px" title="Cuma BOLEH DIPAKAI jika kasir pengganti sudah ada di tempat">Ganti Kasir? Serah Terima</button>
+      <button type="button" class="ghost" id="tcancel">Batal</button>
+    </div>
     <div class="err" id="terr"></div>
   </div>`;
   d.onclick = function (e) { if (e.target === d) d.remove(); };
   document.body.appendChild(d);
   $("#tclose").onclick = $("#tcancel").onclick = function () { d.remove(); };
-  const upd = function () {
-    const fisik = +$("#tfisik").value || 0, sel = fisik - r.kas_seharusnya;
-    const el = $("#tselisih");
-    el.textContent = sel === 0 ? "PAS - tidak ada selisih" : (sel > 0 ? "Lebih " : "Kurang ") + fmtMoney(Math.abs(sel));
-    el.className = "big " + (sel < 0 ? "selisih-neg" : sel > 0 ? "selisih-pos" : "");
+  $("#t-handover").onclick = function () { d.remove(); serahTerimaModal(); };
+  const tf = $("#tfisik"), td = $("#tdit"), ts = $("#tsetoran"), selWrap = $("#tselisih-wrap");
+  const updSetoran = () => {
+    if (tf.value.trim() === "" || td.value.trim() === "") { ts.textContent = "-"; return; }
+    const fis = Math.floor(+tf.value || 0), dit = Math.floor(+td.value || 0);
+    ts.textContent = dit > fis ? "Melebihi fisik!" : fmtMoney(Math.max(0, fis - dit));
+    ts.style.color = dit > fis ? "#fca5a5" : "#4ade80";
   };
-  $("#tfisik").oninput = upd; upd();
+  d.querySelectorAll("[data-dchip]").forEach(btn => {
+    btn.onclick = () => { td.value = btn.dataset.dchip; updSetoran(); };
+  });
+  tf.oninput = td.oninput = updSetoran;
+  updSetoran();
+  tf.focus();
   $("#tgo").onclick = async function () {
-    try {
-      const out = await api("/api/shifts/" + r.id + "/tutup", { method: "POST", body: JSON.stringify({
-        kas_fisik: +$("#tfisik").value || 0, catatan: $("#tnote").value || null, kas_ditinggal: +$("#tdit").value || 0 }) });
-      d.remove(); loadShift(); refreshToday();
-      laporanModal(out);
-    } catch (e) {
-      if (e.code === "rename_required" && window.ensureRealKasirName) {
-        d.remove();
-        window.ensureRealKasirName(openTutupKasModalBody, e.message);
-        return;
+    $("#terr").textContent = "";
+    if (tf.value.trim() === "") { $("#terr").textContent = "Mohon hitung dan isi jumlah uang fisik di laci terlebih dahulu."; tf.focus(); return; }
+    if (td.value.trim() === "") { $("#terr").textContent = "Isi nominal uang yang ditinggal di laci (isi 0 kalau dikosongkan; disarankan min. Rp 200.000 receh)."; td.focus(); return; }
+    await uiWithLock($("#tgo"), async function () {
+      try {
+        const out = await api("/api/shifts/" + r.id + "/tutup", { method: "POST", body: JSON.stringify({
+          kas_fisik: Math.floor(+tf.value), catatan: $("#tnote").value.trim() || null, kas_ditinggal: Math.floor(+td.value) }) });
+        d.remove(); loadShift(); refreshToday();
+        laporanModal(out);
+      } catch (e) {
+        if (e.code === "rename_required" && window.ensureRealKasirName) {
+          d.remove();
+          window.ensureRealKasirName(openTutupKasModalBody, e.message);
+          return;
+        }
+        if (e.data && e.data.kas_seharusnya != null) {
+          const seh = Number(e.data.kas_seharusnya), sel = Number(e.data.selisih || 0);
+          $("#tsummary-box").innerHTML = shiftRows(r, false);
+          selWrap.style.display = "block";
+          selWrap.innerHTML = `<div class="shift-note" style="border-color:rgba(245,158,11,.6)">
+            <b>Ditemukan selisih ${sel > 0 ? "lebih " : "kurang "}${fmtMoney(Math.abs(sel))}</b><br>
+            <span class="small">Seharusnya: <b>${fmtMoney(seh)}</b> · Hitungan fisik: <b>${fmtMoney(e.data.kas_fisik)}</b>. Mohon tulis keterangan singkat di bawah, lalu klik Tutup Shift lagi.</span>
+          </div>`;
+          $("#tnote-lbl").textContent = "Keterangan selisih (wajib diisi)";
+          $("#tnote-lbl").style.color = "#fde68a";
+          $("#tnote").focus();
+        }
+        $("#terr").textContent = e.message;
       }
-      $("#terr").textContent = e.message;
-    }
+    }, "Menyimpan...");
   };
 }
 
-function laporanModal(r) {
+function serahTerimaModal() {
+  if (!S.shift) return;
+  if (!canCloseShift(S.shift)) {
+    const other = shiftOwnerLabel(S.shift);
+    toast(`Hanya ${other} yang dapat melakukan serah terima Shift #${S.shift.id}.`, "err", 6000);
+    return;
+  }
+  if (window.ensureRealKasirName) {
+    window.ensureRealKasirName(openSerahTerimaModalBody, "Sebelum serah terima shift, wajib ganti username dari kasir1/kasir2 ke nama aslimu.");
+    return;
+  }
+  openSerahTerimaModalBody();
+}
+function openSerahTerimaModalBody() {
+  const r = S.shift;
+  if (!r) return;
+  const meta = S.shiftMeta || {};
+  const customFloat = meta.config && meta.config.float_standar ? Number(meta.config.float_standar) : null;
+  const cands = Array.isArray(meta.staff_candidates) ? meta.staff_candidates : [];
+  const d = document.createElement("div"); d.className = "back";
+  d.innerHTML = `<div class="modal" style="max-width:540px" onclick="event.stopPropagation()">
+    <h2>Serah Terima Kas (Sekali Hitung · #${r.id})<button class="close" id="hf-x" aria-label="Tutup">${IC.x}</button></h2>
+    <div class="shift-note" style="margin-top:8px">
+      <b>Penting:</b> fitur Serah Terima cuma <b>BOLEH DIPAKAI</b> jika kasir pengganti sudah ada di tempat dan ikut menghitung uang laci bersama.
+      Kalau kasir pengganti belum datang / belum di lokasi, mohon pakai tombol <b>Tutup Shift</b> biasa.
+    </div>
+    <div class="shift-rule">
+      <b>Satu hitungan untuk dua kasir:</b> kamu dan kasir penerima hitung laci <b>bersama satu kali</b>.
+      Begitu ditekan simpan, Shift #${r.id} langsung ditutup dan shift kasir berikutnya <b>langsung dibuka otomatis</b> - tidak ada jeda tanpa shift.
+    </div>
+    <label for="hf-next">Kasir Penerima Shift Berikutnya</label>
+    <select id="hf-next">
+      <option value="">Pilih kasir penerima...</option>
+      ${cands.map(c => `<option value="${c.id}">${esc(c.full_name || c.username)} (@${esc(c.username)} · ${esc(c.role)})</option>`).join("")}
+    </select>
+    ${!cands.length ? `<div class="shift-note">Belum ada akun staf penerima aktif lainnya. Buat dulu di Owner Studio &rarr; Buat Akun Kasir / Staf, atau pakai <b>Tutup Shift</b> biasa.</div>` : ""}
+    <label for="hf-fisik">Uang fisik di laci (hasil hitung bersama)</label>
+    <input id="hf-fisik" type="number" min="0" inputmode="numeric" placeholder="Ketik angka hasil hitung berdua" style="font-size:18px">
+    <div id="hf-sel-wrap" style="display:none;margin-top:8px"></div>
+    <div class="shift-note">${floatHintHtml(customFloat, "kasir berikutnya")}</div>
+    <label for="hf-dit">Ditinggal di laci untuk kasir berikutnya</label>
+    <input id="hf-dit" type="number" min="0" inputmode="numeric" value="${customFloat ? customFloat : ""}" placeholder="Disarankan min. 200000 (receh)">
+    <div class="shift-quick-row">
+      ${customFloat ? `<button type="button" class="shift-chip" data-hchip="${customFloat}">Target Owner (${fmtMoney(customFloat)})</button>` : ""}
+      <button type="button" class="shift-chip" data-hchip="200000">Rp 200.000</button>
+      <button type="button" class="shift-chip" data-hchip="300000">Rp 300.000</button>
+      <button type="button" class="shift-chip" data-hchip="500000">Rp 500.000</button>
+    </div>
+    <div class="shift-setoran-box">
+      <span class="k">Setoran ke Owner (dibawa penutup shift)</span>
+      <span class="v" id="hf-setoran">-</span>
+    </div>
+    <label class="shift-check">
+      <input type="checkbox" id="hf-confirm">
+      <span>Kami berdua sudah menghitung uang fisik di laci bersama satu kali dan setuju dengan angka di atas.</span>
+    </label>
+    <label for="hf-note" id="hf-note-lbl">Catatan serah terima (otomatis wajib jika ada selisih)</label>
+    <input id="hf-note" placeholder="mis. receh pas, titip pesan stok es batu habis">
+    <div class="actions">
+      <button type="button" class="primary" id="hf-go" style="flex:1;min-height:42px;font-weight:700" ${!cands.length ? "disabled" : ""}>Tutup Shift Saya &amp; Buka Shift Penerima</button>
+      <button type="button" class="ghost" id="hf-cancel">Batal</button>
+    </div>
+    <div class="err" id="hf-err"></div>
+  </div>`;
+  d.onclick = e => { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+  $("#hf-x").onclick = $("#hf-cancel").onclick = () => d.remove();
+  const hfFisik = $("#hf-fisik"), hfDit = $("#hf-dit"), hfSet = $("#hf-setoran"), hfSel = $("#hf-sel-wrap"), hfNext = $("#hf-next"), hfGo = $("#hf-go");
+  const syncBtn = () => {
+    const opt = hfNext.options[hfNext.selectedIndex];
+    if (cands.length && hfNext.value && opt) hfGo.textContent = `Tutup #${r.id} & Buka Shift ${opt.text.split(" (")[0]}`;
+    else hfGo.textContent = "Tutup Shift Saya & Buka Shift Penerima";
+    if (hfFisik.value.trim() === "" || hfDit.value.trim() === "") { hfSet.textContent = "-"; return; }
+    const f = Math.floor(+hfFisik.value || 0), dt = Math.floor(+hfDit.value || 0);
+    hfSet.textContent = dt > f ? "Melebihi fisik!" : fmtMoney(Math.max(0, f - dt));
+    hfSet.style.color = dt > f ? "#fca5a5" : "#4ade80";
+  };
+  d.querySelectorAll("[data-hchip]").forEach(btn => { btn.onclick = () => { hfDit.value = btn.dataset.hchip; syncBtn(); }; });
+  hfFisik.oninput = hfDit.oninput = hfNext.onchange = syncBtn;
+  syncBtn();
+  hfGo.onclick = async () => {
+    $("#hf-err").textContent = "";
+    if (!hfNext.value) { $("#hf-err").textContent = "Pilih kasir penerima shift terlebih dahulu."; hfNext.focus(); return; }
+    if (hfFisik.value.trim() === "") { $("#hf-err").textContent = "Masukkan uang fisik hasil hitung bersama."; hfFisik.focus(); return; }
+    if (hfDit.value.trim() === "") { $("#hf-err").textContent = "Masukkan uang yang ditinggal di laci (disarankan min. Rp 200.000 receh)."; hfDit.focus(); return; }
+    if (!$("#hf-confirm").checked) { $("#hf-err").textContent = "Centang dulu konfirmasi bahwa kedua kasir sudah menghitung bersama."; return; }
+    await uiWithLock(hfGo, async () => {
+      try {
+        const res = await api("/api/shifts/handover-cash", {
+          method: "POST",
+          body: JSON.stringify({
+            shift_id: r.id,
+            kasir_berikut_id: +hfNext.value,
+            kas_fisik_joint: Math.floor(+hfFisik.value),
+            kas_ditinggal: Math.floor(+hfDit.value),
+            catatan: $("#hf-note").value.trim() || null,
+            joint_confirmed: true,
+          }),
+        });
+        d.remove();
+        await loadShift();
+        refreshToday();
+        const nextNm = (res.next_cashier && (res.next_cashier.full_name || res.next_cashier.username)) || "kasir berikutnya";
+        toast(`Serah terima selesai! Shift #${res.opened_shift.id} untuk ${nextNm} langsung aktif.`, "ok", 6500);
+        laporanModal(res.closed_shift, `Serah Terima Shift ke ${nextNm}`);
+      } catch (e) {
+        if (e.data && e.data.kas_seharusnya != null) {
+          const seh = Number(e.data.kas_seharusnya), sel = Number(e.data.selisih || 0);
+          hfSel.style.display = "block";
+          hfSel.innerHTML = `<div class="shift-note" style="border-color:rgba(245,158,11,.6)">
+            <b>Ditemukan selisih ${sel > 0 ? "lebih " : "kurang "}${fmtMoney(Math.abs(sel))}</b><br>
+            <span class="small">Seharusnya: <b>${fmtMoney(seh)}</b> · Hitung bersama: <b>${fmtMoney(e.data.kas_fisik)}</b>. Cek ulang atau tulis catatan singkat di bawah, lalu tekan simpan lagi.</span>
+          </div>`;
+          $("#hf-note-lbl").textContent = "Catatan selisih serah terima (wajib diisi)";
+          $("#hf-note-lbl").style.color = "#fde68a";
+          $("#hf-note").focus();
+        }
+        $("#hf-err").textContent = e.message;
+      }
+    }, "Memproses...");
+  };
+}
+
+function laporanModal(r, titleOverride) {
   if (window.showShiftWaReminderCard) {
-    window.showShiftWaReminderCard(r, "Tutup Shift");
+    window.showShiftWaReminderCard(r, titleOverride || "Tutup Shift");
     return;
   }
   const d = document.createElement("div"); d.className = "back";
@@ -2797,7 +3062,7 @@ function renderKasirShift() {
           : `<b style="color:#fde68a;font-size:14px">${esc(other)} Sedang Bertugas (Shift #${r.id})</b><div class="small muted">Dibuka ${shiftTimeShort(r.opened_at)} WIB (${esc(shiftShortLabel(r))}). Tidak bisa memulai shift baru, menunggu <b>${esc(other)}</b> mengakhiri shiftnya.</div>`}
       </div>
       ${canCloseShift(r)
-        ? `<button type="button" class="shift-top-btn close-s" id="ks-close">${mine ? "Tutup Shift" : "Tutup Shift (Owner)"}</button>`
+        ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="shift-top-btn handover-s" id="ks-handover" title="Cuma BOLEH DIPAKAI jika kasir pengganti sudah ada di tempat">Serah Terima</button><button type="button" class="shift-top-btn close-s" id="ks-close">${mine ? "Tutup Shift" : "Tutup Shift (Owner)"}</button></div>`
         : `<span class="badge warn" style="font-size:11.5px;padding:6px 12px">Menunggu ${esc(other)}</span>`}
     </div>
     <div class="stats">
@@ -2807,6 +3072,7 @@ function renderKasirShift() {
     <div class="stat"><div class="v">${fmtMoney(r.pengeluaran_laci + r.pengeluaran_rekening)}</div><div class="k">pengeluaran</div></div>
   </div>`;
   const c = $("#ks-close"); if (c) c.onclick = tutupKasModal;
+  const h = $("#ks-handover"); if (h) h.onclick = serahTerimaModal;
 }
 
 function renderCart() {

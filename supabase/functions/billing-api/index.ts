@@ -1,7 +1,8 @@
-// Supabase Edge Function: billing-api (v1.5.5)
-// Unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
-// session controls (end/pause/resume/bonus/save-time), idempotency lock, thermal receipt endpoints,
-// multi-PS auto-promo engine, unit flags, shift owner lock, rename enforcement, and itemized expenses CRUD.
+// Supabase Edge Function: billing-api (v1.6.0)
+// Shift handover v2: optional float guidance (no forced default), atomic dual-count handover,
+// blind-count discipline (selisih != 0 requires note), cash-without-shift guard, post-clock-out kas_fisik,
+// unified WIB billing, free payment isolation, active-tier extend, proportional reduce/refund,
+// session controls, idempotency lock, thermal receipt endpoints, multi-PS auto-promo engine, and itemized expenses CRUD.
 // Security hardened: whitelisted pay_method, CORS allowlist, username passed to Fonnte invoice, masked 500 errors.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -277,6 +278,79 @@ async function applyAutoPromos(pc: Record<string, unknown>, sessId: number | nul
     await db.from("vouchers").update({ terpakai: Number(m.terpakai || 0) + 1 }).eq("id", Number(m.id));
   }
 }
+const fmtRpDot = (n: number) => `Rp ${Math.round(Math.abs(n)).toLocaleString("id-ID")}`;
+const parseOptionalFloat = (raw: unknown): number | null => {
+  if (raw === null || raw === undefined || raw === "" || raw === "null") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(50_000_000, Math.floor(n));
+};
+async function getShiftConfig() {
+  const [floatRaw, policyRaw, winRaw] = await Promise.all([
+    getSet("float_standar", null),
+    getSet("cash_no_shift_policy", "require_shift"),
+    getSet("shift_kas_fisik_window_min", 120),
+  ]);
+  const float_standar = parseOptionalFloat(floatRaw);
+  const cash_no_shift_policy = String(policyRaw || "require_shift") === "warn_only" ? "warn_only" : "require_shift";
+  const shift_kas_fisik_window_min = Math.max(15, Math.min(1440, Math.floor(Number(winRaw) || 120)));
+  return { float_standar, float_recommended_min: 200_000, cash_no_shift_policy, shift_kas_fisik_window_min };
+}
+async function getLastClosedShift() {
+  const { data } = await db.from("shifts").select("id,opened_by,closed_by,closed_at,kas_ditinggal,kas_fisik,setoran,handover_to,handover_status").eq("status", "tutup").order("id", { ascending: false }).limit(1).maybeSingle();
+  return data || null;
+}
+async function getHandoverStaffCandidates(excludeUserId?: number | null) {
+  const { data } = await db.from("users").select("id,username,full_name,role").eq("is_active", true).in("role", ["cashier", "supervisor", "teknisi", "owner", "admin"]).order("id");
+  return (data || []).filter((x: Record<string, unknown>) => !excludeUserId || Number(x.id) !== Number(excludeUserId));
+}
+async function requireShiftForCash(payMethod: string): Promise<{ shift: { id: number } | null; blocked: Response | null }> {
+  const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+  if (sh) return { shift: sh, blocked: null };
+  if (String(payMethod || "").toLowerCase() === "tunai") {
+    const cfg = await getShiftConfig();
+    if (cfg.cash_no_shift_policy === "require_shift") {
+      return {
+        shift: null,
+        blocked: err(409, "shift_required", "Belum ada shift kas aktif. Buka shift dulu sebelum menerima pembayaran tunai, supaya uang laci tercatat rapi."),
+      };
+    }
+  }
+  return { shift: null, blocked: null };
+}
+function formatShiftWaText(pre: Record<string, unknown>, sh: Record<string, unknown>, title: string, actorFull: string, actorUser: string) {
+  const seh = Number(pre.kas_seharusnya ?? sh.kas_seharusnya ?? 0);
+  const fis = sh.kas_fisik != null ? Number(sh.kas_fisik) : null;
+  const sel = sh.selisih != null ? Number(sh.selisih) : (fis != null ? fis - seh : null);
+  const dit = sh.kas_ditinggal != null ? Number(sh.kas_ditinggal) : null;
+  const setoran = sh.setoran != null ? Number(sh.setoran) : (fis != null && dit != null ? fis - dit : null);
+  const freeLine = Number(pre.sewa_free_count || 0) || Number(pre.fnb_free_count || 0)
+    ? `\nGratis/Bonus: ${pre.sewa_free_count || 0} sesi (${pre.sewa_free_minutes || 0} mnt), ${pre.fnb_free_count || 0} item F&B`
+    : "";
+  const lines = [
+    `*${title} - ${pre.cafe_name} (Shift #${sh.id})*`,
+    `Kasir: ${actorFull} (@${actorUser})`,
+    `Sewa Tunai: Rp${Number(pre.sewa_tunai || 0).toLocaleString("id-ID")} | QRIS: Rp${Number(pre.sewa_qris || 0).toLocaleString("id-ID")}`,
+    `F&B Tunai: Rp${Number(pre.fnb_tunai || 0).toLocaleString("id-ID")} | QRIS: Rp${Number(pre.fnb_qris || 0).toLocaleString("id-ID")}`,
+    `Pengeluaran Laci: Rp${Number(pre.pengeluaran_laci || 0).toLocaleString("id-ID")}${freeLine}`,
+    `Seharusnya di laci: Rp${seh.toLocaleString("id-ID")}`,
+  ];
+  if (fis != null) {
+    lines.push(`Fisik dihitung: Rp${fis.toLocaleString("id-ID")}`);
+    lines.push(`Selisih: Rp${Number(sel || 0).toLocaleString("id-ID")}`);
+  } else {
+    lines.push(`Catatan: Kas fisik belum dihitung manual.`);
+  }
+  if (dit != null) {
+    lines.push(`Serah terima: laci disisakan Rp${dit.toLocaleString("id-ID")} untuk kasir berikutnya.`);
+    if (setoran != null) lines.push(`Setoran ke Owner: Rp${setoran.toLocaleString("id-ID")}`);
+  }
+  if (sh.handover_to) {
+    lines.push(`Diterima oleh: @${sh.handover_to}`);
+  }
+  if (sh.catatan) lines.push(`Ket: ${String(sh.catatan)}`);
+  return lines.join("\n");
+}
 async function awardPoints(memberId: unknown, amountPaid: number, ref: string, actor: string): Promise<number> {
   const mid = Number(memberId || 0), amt = Math.floor(Number(amountPaid) || 0);
   if (!mid || amt <= 0) return 0;
@@ -402,7 +476,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.5.5" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "billing-api", version: "1.6.0" });
 
     if (path === "/api/public/billboard" && method === "GET") {
       const [b, pcsR, tiersR, qR, tR, vR, pR] = await Promise.all([
@@ -491,7 +565,8 @@ Deno.serve(async (req: Request) => {
         }
         const rTok = randHex(12), b = await getBrand(), invUrl = invoiceUrl(String(b.public_url), rTok);
         const expIso = body.is_open_billing ? new Date(Date.now() + 86400_000).toISOString() : new Date(Date.now() + totM * 60_000).toISOString();
-        const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        const { shift: sh, blocked: shBlock } = await requireShiftForCash(pay);
+        if (shBlock) { await clearIdempotency(idem.key); return shBlock; }
         await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "replaced" }).eq("pc_id", pc.id).eq("status", "active");
         const { data: sess } = await db.from("sessions").insert({ pc_id: pc.id, tier_id: tier?.id || null, tier_name: tierName, status: "active", started_at: nowIso(), expires_at: expIso, minutes_purchased: totM, total_paid: amt, created_by: u.id, cashier: u.username, is_open_billing: Boolean(body.is_open_billing), member_id: body.member_id ? Number(body.member_id) : null }).select().single();
         const { data: tx } = await db.from("transactions").insert({ pc_id: pc.id, pc_name: pc.name, session_id: sess?.id || null, kind: useS > 0 && mins === 0 ? "saved_minutes" : "sale", tier: tierName, price_per_hour: pay === "free" ? 0 : (tier?.price_per_hour || 0), start_time: nowIso(), end_time: expIso, duration_minutes: mins + useS, amount_paid: amt, discount_amount: disc, pay_method: pay, shift_id: sh?.id || null, cashier: u.username, note: body.note ? String(body.note) : null, member_id: body.member_id ? Number(body.member_id) : null, receipt_token: rTok }).select().single();
@@ -551,7 +626,8 @@ Deno.serve(async (req: Request) => {
         const totalAddM = addM + promo.bonus_minutes;
         const newExpIso = new Date(Math.max(Date.now(), ce) + totalAddM * 60_000).toISOString();
         const rTok = randHex(12), b = await getBrand();
-        const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        const { shift: sh, blocked: shBlock } = await requireShiftForCash(pay);
+        if (shBlock) { await clearIdempotency(idem.key); return shBlock; }
         await db.from("pcs").update({ session_expires_at: newExpIso, session_minutes: (pc.session_minutes || 0) + totalAddM, session_total_paid: (pc.session_total_paid || 0) + amt }).eq("id", pc.id);
         const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
         if (actSess) await db.from("sessions").update({ expires_at: newExpIso, minutes_added: (actSess.minutes_added || 0) + totalAddM, total_paid: (actSess.total_paid || 0) + amt }).eq("id", actSess.id);
@@ -601,7 +677,8 @@ Deno.serve(async (req: Request) => {
         const newExpMs = expMs - reqMin * 60_000;
         const endedNow = newExpMs <= nowMs + 30_000 || reqMin >= remMin;
         const newExpIso = endedNow ? nowIso() : new Date(newExpMs).toISOString();
-        const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+        const { shift: sh, blocked: shBlock } = await requireShiftForCash(pay);
+        if (shBlock) { await clearIdempotency(idem.key); return shBlock; }
         const { data: actSess } = await db.from("sessions").select("id,minutes_added,total_paid").eq("pc_id", pc.id).eq("status", "active").order("id", { ascending: false }).limit(1).maybeSingle();
         if (endedNow) {
           await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
@@ -691,9 +768,35 @@ Deno.serve(async (req: Request) => {
 
     if (path === "/api/shifts/active" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
-      const { data: sh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
-      if (!sh) return json({ shift: null });
-      return json({ shift: await buildShiftReport(sh) });
+      const [{ data: sh }, cfg, prevClosed] = await Promise.all([
+        db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle(),
+        getShiftConfig(),
+        getLastClosedShift(),
+      ]);
+      if (!sh) return json({ shift: null, prev_shift: prevClosed, config: cfg, staff_candidates: [] });
+      const [rep, staffList] = await Promise.all([
+        buildShiftReport(sh),
+        getHandoverStaffCandidates(Number(sh.opened_by || 0)),
+      ]);
+      return json({ shift: rep, prev_shift: prevClosed, config: cfg, staff_candidates: staffList });
+    }
+    if (path === "/api/shifts/config" && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      return json({ config: await getShiftConfig() });
+    }
+    if (path === "/api/shifts/config" && method === "PUT") {
+      const u = await reqRole(req, "owner"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      const floatVal = parseOptionalFloat(b.float_standar);
+      const policyVal = String(b.cash_no_shift_policy || "require_shift") === "warn_only" ? "warn_only" : "require_shift";
+      const winVal = Math.max(15, Math.min(1440, Math.floor(Number(b.shift_kas_fisik_window_min) || 120)));
+      await Promise.all([
+        db.from("app_settings").upsert({ key: "float_standar", value_json: JSON.stringify(floatVal), updated_at: nowIso() }, { onConflict: "key" }),
+        db.from("app_settings").upsert({ key: "cash_no_shift_policy", value_json: JSON.stringify(policyVal), updated_at: nowIso() }, { onConflict: "key" }),
+        db.from("app_settings").upsert({ key: "shift_kas_fisik_window_min", value_json: JSON.stringify(winVal), updated_at: nowIso() }, { onConflict: "key" }),
+      ]);
+      await recordAudit(String(u.username), "shift_config_update", "Pengaturan Shift", `float=${floatVal ?? "none"} | policy=${policyVal} | window=${winVal}m`, 0);
+      return json({ config: { float_standar: floatVal, float_recommended_min: 200_000, cash_no_shift_policy: policyVal, shift_kas_fisik_window_min: winVal } });
     }
     if (path === "/api/shifts" && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
@@ -707,16 +810,113 @@ Deno.serve(async (req: Request) => {
         return err(409, "shift_already_open", `Tidak bisa memulai shift baru: ${ownerName} sedang bertugas (Shift #${openSh.id}). Menunggu ${ownerName} mengakhiri shiftnya.`);
       }
       const b = await rBody(req);
-      return json({ shift: (await db.from("shifts").insert({ opened_by: u.id, kas_awal: Math.max(0, Math.floor(Number(b.kas_awal) || 0)), status: "buka" }).select().single()).data }, 201);
+      if (b.kas_awal === undefined || b.kas_awal === null || String(b.kas_awal).trim() === "") {
+        return err(422, "kas_awal_required", "Mohon hitung dan isi jumlah uang di laci sekarang terlebih dahulu.");
+      }
+      const kasAwal = Number(b.kas_awal);
+      if (!Number.isFinite(kasAwal) || kasAwal < 0 || kasAwal > 200_000_000) {
+        return err(422, "invalid_kas_awal", "Nominal uang di laci tidak valid (minimal Rp 0).");
+      }
+      const kasAwalInt = Math.floor(kasAwal);
+      const kasAwalNote = b.kas_awal_note ? String(b.kas_awal_note).trim().slice(0, 300) : null;
+      const [prevClosed, cfg] = await Promise.all([getLastClosedShift(), getShiftConfig()]);
+      const { data: ins, error: iErr } = await db.from("shifts").insert({
+        opened_by: u.id, kas_awal: kasAwalInt, status: "buka",
+        prev_shift_id: prevClosed ? Number(prevClosed.id) : null,
+        kas_awal_note: kasAwalNote,
+        handover_status: "normal",
+      }).select().single();
+      if (iErr) {
+        if (iErr.code === "23505") return err(409, "shift_already_open", "Shift baru saja dibuka oleh kasir lain. Muat ulang halaman.");
+        return err(500, "shift_open_error", "Gagal membuka shift.");
+      }
+      // Soft discrepancy audits (never block opening - let audit report speak!)
+      if (prevClosed && prevClosed.kas_ditinggal != null && Number(prevClosed.kas_ditinggal) !== kasAwalInt) {
+        await recordAudit(String(u.username), "selisih_serah_terima", `Shift #${ins.id} vs #${prevClosed.id}`, `Kas awal Rp${kasAwalInt.toLocaleString("id-ID")} != sisa shift lalu Rp${Number(prevClosed.kas_ditinggal).toLocaleString("id-ID")}${kasAwalNote ? ` | Alasan: ${kasAwalNote}` : " | Tanpa alasan"}`, Math.abs(kasAwalInt - Number(prevClosed.kas_ditinggal)) >= 10000 ? 6 : 2);
+      }
+      if (cfg.float_standar != null && kasAwalInt !== cfg.float_standar) {
+        await recordAudit(String(u.username), "kas_awal_off_float", `Shift #${ins.id}`, `Kas awal Rp${kasAwalInt.toLocaleString("id-ID")} != target Owner Rp${cfg.float_standar.toLocaleString("id-ID")}${kasAwalNote ? ` | Alasan: ${kasAwalNote}` : ""}`, 0);
+      } else if (cfg.float_standar == null && kasAwalInt === 0) {
+        await recordAudit(String(u.username), "kas_awal_zero", `Shift #${ins.id}`, `Kas awal dibuka Rp0${kasAwalNote ? ` | Alasan: ${kasAwalNote}` : " | Tanpa alasan"}`, 1);
+      }
+      return json({ shift: ins, prev_shift: prevClosed, config: cfg }, 201);
+    }
+    if (path === "/api/shifts/handover-cash" && method === "POST") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      if (isGenericKasir(u.username)) return err(409, "rename_required", "Wajib ganti username dari kasir1/kasir2 ke nama asli sebelum serah terima shift.");
+      const b = await rBody(req);
+      const nextUserId = parsePosInt(b.kasir_berikut_id ?? b.next_user_id, 1, 9999999);
+      if (!nextUserId) return err(422, "next_cashier_required", "Pilih kasir penerima terlebih dahulu.");
+      if (b.kas_fisik_joint === undefined || b.kas_fisik_joint === null || String(b.kas_fisik_joint).trim() === "") {
+        return err(422, "invalid_kas_fisik", "Masukkan nominal uang fisik hasil hitung bersama.");
+      }
+      if (b.kas_ditinggal === undefined || b.kas_ditinggal === null || String(b.kas_ditinggal).trim() === "") {
+        return err(422, "invalid_ditinggal", "Masukkan nominal uang yang ditinggal di laci (disarankan min. Rp 200.000 receh).");
+      }
+      const { data: openSh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      if (!openSh) return err(404, "shift_not_open", "Tidak ada shift aktif untuk diserahterimakan.");
+      const targetShiftId = b.shift_id ? Number(b.shift_id) : Number(openSh.id);
+      const { data: rpcRes, error: rpcErr } = await db.rpc("handover_shift_cash_atomic", {
+        p_shift_id: targetShiftId,
+        p_actor_user_id: Number(u.id),
+        p_actor_username: String(u.username),
+        p_is_owner: OWNER_ROLES.has(String(u.role)),
+        p_next_user_id: nextUserId,
+        p_kas_fisik_joint: Math.floor(Number(b.kas_fisik_joint)),
+        p_kas_ditinggal: Math.floor(Number(b.kas_ditinggal)),
+        p_catatan: b.catatan ? String(b.catatan) : null,
+        p_joint_confirmed: Boolean(b.joint_confirmed),
+      });
+      if (rpcErr) { console.error("handover rpc error:", rpcErr); return err(500, "handover_error", "Gagal memproses serah terima shift."); }
+      if (!rpcRes?.ok) {
+        return json({ code: rpcRes?.code || "handover_failed", detail: rpcRes?.detail || "Gagal serah terima.", kas_seharusnya: rpcRes?.kas_seharusnya, selisih: rpcRes?.selisih, kas_fisik: rpcRes?.kas_fisik, float_standar: rpcRes?.float_standar }, Number(rpcRes?.status || 400));
+      }
+      const pre = await buildShiftReport(rpcRes.closed_shift as Record<string, unknown>);
+      const cl = rpcRes.closed_shift as Record<string, unknown>;
+      const waText = formatShiftWaText(pre, cl, "SERAH TERIMA SHIFT", String(u.full_name || u.username), String(u.username));
+      return json({
+        closed_shift: { ...pre, ...cl, closed_by_name: u.full_name || u.username, wa_text: waText },
+        opened_shift: rpcRes.opened_shift,
+        next_cashier: rpcRes.next_cashier,
+        float_standar: rpcRes.float_standar,
+      });
     }
     if (path === "/api/shifts" && method === "GET") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
-      const [{ data: list }, { data: us }] = await Promise.all([
-        db.from("shifts").select("*").order("id", { ascending: false }).limit(20),
+      const [{ data: list }, { data: us }, cfg] = await Promise.all([
+        db.from("shifts").select("*").order("id", { ascending: false }).limit(30),
         db.from("users").select("id,username,full_name"),
+        getShiftConfig(),
       ]);
       const uMap = new Map<number, string>((us || []).map((x: { id: number; username: string }) => [Number(x.id), x.username]));
-      return json({ shifts: (list || []).map((s: Record<string, unknown>) => ({ ...s, opened_by_username: s.opened_by ? (uMap.get(Number(s.opened_by)) || null) : null })) });
+      return json({ shifts: (list || []).map((s: Record<string, unknown>) => ({ ...s, opened_by_username: s.opened_by ? (uMap.get(Number(s.opened_by)) || null) : null })), config: cfg });
+    }
+    const skfM = path.match(/^\/api\/shifts\/(\d+)\/kas-fisik$/);
+    if (skfM && method === "PATCH") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const b = await rBody(req);
+      if (b.kas_fisik === undefined || b.kas_fisik === null || String(b.kas_fisik).trim() === "") {
+        return err(422, "invalid_kas_fisik", "Masukkan nominal uang fisik di laci.");
+      }
+      const cfg = await getShiftConfig();
+      const { data: rpcRes, error: rpcErr } = await db.rpc("update_shift_kas_fisik_atomic", {
+        p_shift_id: Number(skfM[1]),
+        p_actor_user_id: Number(u.id),
+        p_actor_username: String(u.username),
+        p_is_owner: OWNER_ROLES.has(String(u.role)),
+        p_kas_fisik: Math.floor(Number(b.kas_fisik)),
+        p_kas_ditinggal: b.kas_ditinggal === undefined || b.kas_ditinggal === null || String(b.kas_ditinggal).trim() === "" ? null : Math.floor(Number(b.kas_ditinggal)),
+        p_catatan: b.catatan ? String(b.catatan) : null,
+        p_window_minutes: cfg.shift_kas_fisik_window_min,
+      });
+      if (rpcErr) { console.error("kas-fisik rpc error:", rpcErr); return err(500, "kas_fisik_error", "Gagal menyimpan hitungan kas fisik."); }
+      if (!rpcRes?.ok) {
+        return json({ code: rpcRes?.code || "update_failed", detail: rpcRes?.detail || "Gagal menyimpan kas fisik.", kas_seharusnya: rpcRes?.kas_seharusnya, selisih: rpcRes?.selisih, kas_fisik: rpcRes?.kas_fisik }, Number(rpcRes?.status || 400));
+      }
+      const shRow = rpcRes.shift as Record<string, unknown>;
+      const pre = await buildShiftReport(shRow);
+      const waText = formatShiftWaText(pre, shRow, "HITUNG KAS SUSULAN", String(u.full_name || u.username), String(u.username));
+      return json({ ...pre, ...shRow, closed_by_name: u.full_name || u.username, wa_text: waText });
     }
     const srM = path.match(/^\/api\/shifts\/(\d+)\/report$/);
     if (srM && method === "GET") {
@@ -738,12 +938,53 @@ Deno.serve(async (req: Request) => {
         return err(403, "not_shift_owner", `Hanya ${ownerName} yang dapat menutup Shift #${sh.id}. Menunggu ${ownerName} mengakhiri shiftnya.`);
       }
       if (isGenericKasir(u.username)) return err(409, "rename_required", "Wajib ganti username dari kasir1/kasir2 ke nama asli sebelum tutup shift.");
+      if (b.kas_fisik === undefined || b.kas_fisik === null || String(b.kas_fisik).trim() === "") {
+        return err(422, "invalid_kas_fisik", "Mohon hitung dan isi jumlah uang fisik di laci terlebih dahulu.");
+      }
+      if (b.kas_ditinggal === undefined || b.kas_ditinggal === null || String(b.kas_ditinggal).trim() === "") {
+        return err(422, "invalid_ditinggal", "Isi nominal uang yang ditinggal di laci (isi 0 kalau laci dikosongkan; disarankan min. Rp 200.000 receh).");
+      }
+      const fis = Number(b.kas_fisik), ditRaw = Number(b.kas_ditinggal);
+      if (!Number.isFinite(fis) || fis < 0 || fis > 200_000_000) return err(422, "invalid_kas_fisik", "Nominal uang fisik tidak valid.");
+      const fisInt = Math.floor(fis), ditInt = Math.floor(ditRaw);
+      if (!Number.isFinite(ditRaw) || ditInt < 0 || ditInt > fisInt) return err(422, "invalid_ditinggal", "Uang ditinggal harus antara Rp 0 dan uang fisik yang dihitung.");
       const pre = await buildShiftReport(sh);
       const seh = Number(pre.kas_seharusnya || 0);
-      const fis = Math.max(0, Math.floor(Number(b.kas_fisik) || 0)), sel = fis - seh, dit = Math.max(0, Math.min(Math.floor(Number(b.kas_ditinggal) || 0), fis));
-      const { data: cl } = await db.from("shifts").update({ status: "tutup", closed_at: nowIso(), kas_fisik: fis, kas_seharusnya: seh, selisih: sel, kas_ditinggal: dit, setoran: fis - dit, catatan: b.catatan ? String(b.catatan) : null, closed_by: u.username }).eq("id", sh.id).select().single();
-      const freeLine = pre.sewa_free_count || pre.fnb_free_count ? `\nGratis/Bonus: ${pre.sewa_free_count} sesi (${pre.sewa_free_minutes} mnt), ${pre.fnb_free_count} item F&B` : "";
-      const waText = `*TUTUP KAS - ${pre.cafe_name} (Shift #${sh.id})*\nKasir: ${u.full_name || u.username} (@${u.username})\nSewa Tunai: Rp${pre.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${pre.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${pre.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${seh.toLocaleString("id-ID")}\nFisik dihitung: Rp${fis.toLocaleString("id-ID")}\nSelisih: Rp${sel.toLocaleString("id-ID")}\nDitinggal: Rp${dit.toLocaleString("id-ID")} | Setoran: Rp${(fis - dit).toLocaleString("id-ID")}`;
+      const sel = fisInt - seh;
+      const noteClean = b.catatan ? String(b.catatan).trim().slice(0, 400) : "";
+      const cfg = await getShiftConfig();
+      if (sel !== 0 && !noteClean) {
+        return json({
+          code: "note_required",
+          detail: `Ada selisih ${sel > 0 ? "+" : "-"}${fmtRpDot(sel)} (seharusnya ${fmtRpDot(seh)}, fisik ${fmtRpDot(fisInt)}). Mohon tulis keterangan singkat sebelum menutup shift.`,
+          kas_seharusnya: seh,
+          selisih: sel,
+          kas_fisik: fisInt,
+        }, 422);
+      }
+      if (cfg.float_standar != null && ditInt < cfg.float_standar && !noteClean) {
+        return json({
+          code: "below_float_note_required",
+          detail: `Uang ditinggal (${fmtRpDot(ditInt)}) di bawah target uang kembalian Owner (${fmtRpDot(cfg.float_standar)}). Mohon tulis alasan singkat.`,
+          float_standar: cfg.float_standar,
+        }, 422);
+      }
+      const nowT = nowIso();
+      const { data: cl } = await db.from("shifts").update({
+        status: "tutup", closed_at: nowT, kas_fisik: fisInt, kas_seharusnya: seh,
+        selisih: sel, kas_ditinggal: ditInt, setoran: fisInt - ditInt,
+        catatan: noteClean || null, closed_by: u.username,
+        kas_fisik_counted_at: nowT, kas_fisik_counted_by: String(u.username),
+        handover_status: "normal",
+      }).eq("id", sh.id).eq("status", "buka").select().maybeSingle();
+      if (!cl) return err(409, "shift_already_closed", "Shift sudah ditutup.");
+      if (sel !== 0) {
+        await recordAudit(String(u.username), "shift_selisih", `Shift #${sh.id}`, `Selisih Rp${sel.toLocaleString("id-ID")} (seharusnya Rp${seh.toLocaleString("id-ID")}, fisik Rp${fisInt.toLocaleString("id-ID")}) | ${noteClean}`, Math.abs(sel) >= 50000 ? 15 : Math.abs(sel) >= 10000 ? 8 : 4);
+      }
+      if (cfg.float_standar != null && ditInt !== cfg.float_standar) {
+        await recordAudit(String(u.username), "kas_awal_off_float", `Shift #${sh.id}`, `Uang ditinggal Rp${ditInt.toLocaleString("id-ID")} != target Owner Rp${cfg.float_standar.toLocaleString("id-ID")}${noteClean ? ` | ${noteClean}` : ""}`, 0);
+      }
+      const waText = formatShiftWaText(pre, cl, "TUTUP KAS", String(u.full_name || u.username), String(u.username));
       return json({ ...pre, ...cl, closed_by_name: u.full_name || u.username, wa_text: waText });
     }
 
@@ -753,7 +994,9 @@ Deno.serve(async (req: Request) => {
       const { data: o } = await db.from("self_orders").select("*").eq("id", Number(oaM[1])).eq("status", "pending").maybeSingle();
       if (!o) return err(404, "not_found", "Order pending tidak ditemukan.");
       const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
-      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      const effOrdPay = o.pay_method === "qris_unik" ? "qris" : String(o.pay_method || "tunai").toLowerCase();
+      const { shift: sh, blocked: shBlock } = await requireShiftForCash(effOrdPay);
+      if (shBlock) return shBlock;
       let pointsEarned = 0;
       if (o.order_type === "fnb") {
         const items = o.items_json ? JSON.parse(o.items_json) : [];
@@ -924,12 +1167,12 @@ Deno.serve(async (req: Request) => {
             const { data: cl } = await db.from("shifts").update({
               status: "tutup", closed_at: nowIso(), kas_fisik: null, kas_seharusnya: seh,
               selisih: null, kas_ditinggal: null, setoran: null, catatan: nextNote, closed_by: uname,
+              handover_status: "auto_clockout_uncounted",
             }).eq("id", openSh.id).eq("status", "buka").select().maybeSingle();
             if (cl) {
               shiftAutoClosed = true;
               await recordAudit(uname, "shift_auto_close", `Shift #${openSh.id}`, `Otomatis ditutup saat clock out. Seharusnya di laci Rp${seh.toLocaleString("id-ID")} (kas fisik belum dihitung)`, 0);
-              const freeLine = pre.sewa_free_count || pre.fnb_free_count ? `\nGratis/Bonus: ${pre.sewa_free_count} sesi (${pre.sewa_free_minutes} mnt), ${pre.fnb_free_count} item F&B` : "";
-              const waText = `*TUTUP SHIFT OTOMATIS (CLOCK OUT) - ${pre.cafe_name} (Shift #${openSh.id})*\nKasir: ${fname} (@${uname})\nSewa Tunai: Rp${pre.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${pre.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${pre.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${pre.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${seh.toLocaleString("id-ID")}\nCatatan: Kas fisik belum dihitung manual (ditutup otomatis saat absen pulang).`;
+              const waText = formatShiftWaText(pre, cl, "TUTUP SHIFT OTOMATIS (CLOCK OUT)", fname, uname);
               shiftReport = { ...pre, ...cl, closed_by: uname, closed_by_name: fname, auto_closed: true, wa_text: waText };
             }
           } else {
@@ -943,9 +1186,8 @@ Deno.serve(async (req: Request) => {
           const { data: lastClosed } = await db.from("shifts").select("*").eq("status", "tutup").or(`opened_by.eq.${u.id},closed_by.eq.${uname}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle();
           if (lastClosed) {
             const rep = await buildShiftReport(lastClosed);
-            const freeLine = rep.sewa_free_count || rep.fnb_free_count ? `\nGratis/Bonus: ${rep.sewa_free_count} sesi (${rep.sewa_free_minutes} mnt), ${rep.fnb_free_count} item F&B` : "";
-            const waText = `*LAPORAN SHIFT (CLOCK OUT) - ${rep.cafe_name} (Shift #${lastClosed.id})*\nKasir: ${fname} (@${uname})\nSewa Tunai: Rp${rep.sewa_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.sewa_qris.toLocaleString("id-ID")}\nF&B Tunai: Rp${rep.fnb_tunai.toLocaleString("id-ID")} | QRIS: Rp${rep.fnb_qris.toLocaleString("id-ID")}\nPengeluaran Laci: Rp${rep.pengeluaran_laci.toLocaleString("id-ID")}${freeLine}\nSeharusnya di laci: Rp${rep.kas_seharusnya.toLocaleString("id-ID")}`;
-            shiftReport = { ...rep, closed_by: lastClosed.closed_by || uname, closed_by_name: fname, auto_closed: false, wa_text: waText };
+            const waText = formatShiftWaText(rep, lastClosed, "LAPORAN SHIFT (CLOCK OUT)", fname, uname);
+            shiftReport = { ...rep, closed_by: lastClosed.closed_by || uname, closed_by_name: fname, auto_closed: lastClosed.handover_status === "auto_clockout_uncounted", wa_text: waText };
           }
         }
         return json({ action: "clock_out", distance_m: dist, radius_m: gf.radius_m, attendance: upd, shift_auto_closed: shiftAutoClosed, shift_warning: shiftWarning, shift_report: shiftReport });

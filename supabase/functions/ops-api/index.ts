@@ -138,6 +138,7 @@ async function buildShiftReportForClockOut(userId: number, username: string, ful
     const { data: cl } = await db.from("shifts").update({
       status: "tutup", closed_at: nowIso(), kas_fisik: null, kas_seharusnya: seh,
       selisih: null, kas_ditinggal: null, setoran: null, catatan: nextNote, closed_by: username,
+      handover_status: "auto_clockout_uncounted",
     }).eq("id", Number(sh.id)).eq("status", "buka").select().maybeSingle();
     if (cl) {
       sh = cl;
@@ -157,7 +158,7 @@ async function buildShiftReportForClockOut(userId: number, username: string, ful
       cafe_phone: brR.data?.cafe_phone || "",
       closed_by: sh.closed_by || username,
       closed_by_name: fname,
-      auto_closed: autoClosed,
+      auto_closed: autoClosed || sh.handover_status === "auto_clockout_uncounted",
       sewa_tunai: st, sewa_qris: sq, sewa_count: paidTx.length, sewa_minutes: paidTx.reduce((a, t) => a + (t.duration_minutes || 0), 0),
       sewa_free_count: freeTx.length, sewa_free_minutes: freeMin,
       fnb_tunai: ft, fnb_qris: fq, fnb_count: paidSales.length, fnb_free_count: freeSales.length,
@@ -257,7 +258,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url), path = getPath(url), method = req.method;
   try {
-    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.5" });
+    if (path === "/api/health" && method === "GET") return json({ status: "ok", backend: "ops-api", version: "1.6.6" });
 
     // Unit Logs (kapan dinyalakan / dimatikan / jeda / pindah / order)
     if (path === "/api/unit-logs" && method === "GET") {

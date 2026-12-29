@@ -915,6 +915,7 @@ async function loadOpsTab() {
             <h3 style="margin:0 0 4px">Absen Kasir (Geofence GPS Rental)</h3>
             <div class="small muted">Titik rental: <b>${Number(gf.lat).toFixed(6)}, ${Number(gf.lng).toFixed(6)}</b> · Radius izin: <b>${Math.round(Number(gf.radius_m))} m</b></div>
             <div class="small" style="margin-top:6px">Akun login: <b>${esc(meAtt.user.full_name)}</b> (${esc(meAtt.user.username)}) · Status: ${isOpen ? `<span style="color:#86efac;font-weight:700">Sedang Bertugas</span> <span class="muted">(masuk ${localStamp(meAtt.open_attendance.clock_in)})</span>` : `<span class="muted">Belum Absen Masuk</span>`}</div>
+            ${isOpen && S.shift && typeof isShiftOwner === "function" && isShiftOwner(S.shift) ? `<div class="shift-note" style="margin:8px 0 0">Ada shift kas aktif (#${S.shift.id}) - saat absen pulang, shiftmu akan ditutup otomatis. Kalau sempat, tutup kas atau <b>Serah Terima</b> dulu dari halaman Kasir supaya uang laci sempat dihitung.</div>` : ""}
             ${window.isGenericKasirName && window.isGenericKasirName(meAtt.user.username) ? `<div class="warnbox" style="margin:8px 0 0">Username masih <b>${esc(meAtt.user.username)}</b>. Sebelum <b>Absen Pulang (Clock Out)</b> kamu wajib mengganti ke nama asli (kartu ganti username muncul otomatis).</div>` : ""}
           </div>
           <div style="display:flex;gap:8px;align-items:center">
@@ -1004,8 +1005,8 @@ async function loadOpsTab() {
         const res = await api("/api/attendance/check", { method: "POST", body: JSON.stringify({ lat: g.lat, lng: g.lng }) });
         const lbl = res.action === "clock_in"
           ? "Absen Masuk berhasil"
-          : (res.shift_auto_closed && res.shift_report ? `Absen Pulang berhasil & Shift #${res.shift_report.id} ditutup otomatis` : "Absen Pulang berhasil");
-        toast(`${lbl} (${res.distance_m} m dari rental)`, "ok", 5500);
+          : (res.shift_auto_closed && res.shift_report ? `Absen Pulang berhasil & Shift #${res.shift_report.id} ditutup otomatis - mohon kirim laporan WA & kabari Owner soal kas laci` : "Absen Pulang berhasil");
+        toast(`${lbl} (${res.distance_m} m dari rental)`, "ok", 7000);
         if (res.shift_warning) toast(res.shift_warning, "err", 6500);
         if (res.shift_auto_closed) {
           if (typeof loadShift === "function") loadShift();
@@ -2214,6 +2215,7 @@ window.loadOwnerTab = async function () {
   if (!el || !isOwnerRole()) return;
   el.innerHTML = `<div class="subtabs">
     <button class="${OWN_SUB === "cashiers" ? "active" : ""}" data-osub="cashiers">Laporan Per Kasir</button>
+    <button class="${OWN_SUB === "shifts" ? "active" : ""}" data-osub="shifts">Shift &amp; Serah Terima</button>
     <button class="${OWN_SUB === "staff" ? "active" : ""}" data-osub="staff">Buat Akun Kasir / Staf</button>
     <button class="${OWN_SUB === "branches" ? "active" : ""}" data-osub="branches">Cabang</button>
     <button class="${OWN_SUB === "brand" ? "active" : ""}" data-osub="brand">Brand &amp; Logo</button>
@@ -2265,6 +2267,69 @@ window.loadOwnerTab = async function () {
     $("#cr-today").onclick = () => { $("#cr-from").value = today; $("#cr-to").value = today; load(today, today); };
     $("#cr-all").onclick = () => { $("#cr-from").value = ""; $("#cr-to").value = ""; load("", ""); };
     await load("", "");
+  } else if (OWN_SUB === "shifts") {
+    const r = await api("/api/shifts");
+    if (OWN_SUB !== curSub || !body.isConnected) return;
+    const cfg = r.config || { float_standar: null, cash_no_shift_policy: "require_shift", shift_kas_fisik_window_min: 120 };
+    const list = r.shifts || [];
+    const stBadge = s => {
+      const hs = String(s.handover_status || "");
+      if (s.status === "buka") return '<span class="badge available">AKTIF</span>';
+      if (hs === "joint_handover") return '<span class="badge available">HITUNG BERSAMA</span>';
+      if (hs === "auto_clockout_uncounted") return '<span class="badge warn">BELUM DIHITUNG</span>';
+      if (hs === "post_counted") return '<span class="badge">SUSULAN</span>';
+      return '<span class="badge">NORMAL</span>';
+    };
+    body.innerHTML = `<h3 style="margin-top:0">Pengaturan Shift &amp; Serah Terima Kas</h3>
+      <div class="shift-note" style="margin-top:0">
+        💡 Tidak ada angka default wajib untuk uang kembalian laci. Kalau dikosongkan, sistem hanya memberi saran lembut kepada kasir: <b>disarankan minimal Rp 200.000 (uang receh/kembalian) atau lebih</b>.
+      </div>
+      <div class="filters" style="align-items:flex-end">
+        <div style="flex:1 1 220px"><label>Target Uang Kembalian Laci (opsional)</label><input id="sc-float" type="number" min="0" inputmode="numeric" value="${cfg.float_standar != null ? cfg.float_standar : ""}" placeholder="Kosong = tanpa target wajib"></div>
+        <div style="flex:1 1 220px"><label>Saat Shift Belum Dibuka</label><select id="sc-pol">
+          <option value="require_shift" ${cfg.cash_no_shift_policy !== "warn_only" ? "selected" : ""}>Tolak bayar tunai (wajib buka shift)</option>
+          <option value="warn_only" ${cfg.cash_no_shift_policy === "warn_only" ? "selected" : ""}>Izinkan bayar tunai (tidak disarankan)</option>
+        </select></div>
+        <div style="flex:0 1 180px"><label>Batas Isi Fisik Susulan (mnt)</label><input id="sc-win" type="number" min="15" max="1440" value="${cfg.shift_kas_fisik_window_min || 120}"></div>
+        <button type="button" class="primary" id="sc-save">Simpan Aturan</button>
+      </div>
+      <hr>
+      <h3>Riwayat Rantai Serah Terima Shift (${list.length})</h3>
+      <div class="table-wrap"><table><thead><tr><th>Shift</th><th>Dari &rarr; Ke</th><th>Status</th><th class="num">Awal</th><th class="num">Seharusnya</th><th class="num">Fisik</th><th class="num">Selisih</th><th class="num">Ditinggal</th><th class="num">Setoran</th><th>Aksi</th></tr></thead><tbody>
+        ${list.length ? list.map(s => `<tr>
+          <td><b>#${s.id}</b>${s.prev_shift_id ? `<div class="small muted">dari #${s.prev_shift_id}</div>` : ""}<div class="small muted">${localStamp(s.opened_at)}</div></td>
+          <td><b>${esc(s.opened_by_username || s.closed_by || "-")}</b>${s.handover_to ? `<div class="small muted">&rarr; @${esc(s.handover_to)}</div>` : ""}${s.kas_awal_note ? `<div class="small muted">${esc(s.kas_awal_note)}</div>` : ""}</td>
+          <td>${stBadge(s)}</td>
+          <td class="num">${fmtMoney(s.kas_awal || 0)}</td>
+          <td class="num">${s.kas_seharusnya != null ? fmtMoney(s.kas_seharusnya) : "-"}</td>
+          <td class="num">${s.kas_fisik != null ? fmtMoney(s.kas_fisik) : '<span class="muted">-</span>'}</td>
+          <td class="num ${Number(s.selisih || 0) < 0 ? "selisih-neg" : Number(s.selisih || 0) > 0 ? "selisih-pos" : ""}">${s.selisih != null ? fmtMoney(s.selisih) : "-"}</td>
+          <td class="num">${s.kas_ditinggal != null ? fmtMoney(s.kas_ditinggal) : "-"}</td>
+          <td class="num">${s.setoran != null ? fmtMoney(s.setoran) : "-"}</td>
+          <td>${s.status === "tutup" && s.kas_fisik == null ? `<button type="button" class="small primary" data-skf="${s.id}">Isi Fisik</button>` : "-"}</td>
+        </tr>`).join("") : '<tr><td colspan="10" class="muted">Belum ada riwayat shift.</td></tr>'}
+      </tbody></table></div>`;
+    $("#sc-save").onclick = async () => {
+      try {
+        const fv = $("#sc-float").value.trim();
+        await api("/api/shifts/config", { method: "PUT", body: JSON.stringify({
+          float_standar: fv === "" ? null : Math.floor(+fv),
+          cash_no_shift_policy: $("#sc-pol").value,
+          shift_kas_fisik_window_min: Math.max(15, Math.min(1440, Math.floor(+$("#sc-win").value || 120))),
+        }) });
+        toast("Aturan shift & serah terima disimpan", "ok");
+        if (typeof loadShift === "function") loadShift();
+        window.loadOwnerTab();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    body.querySelectorAll("[data-skf]").forEach(b => {
+      b.onclick = () => {
+        const row = list.find(x => String(x.id) === String(b.dataset.skf));
+        if (row && window.openShiftKasFisikModal) {
+          window.openShiftKasFisikModal(row, () => { window.loadOwnerTab(); });
+        }
+      };
+    });
   } else if (OWN_SUB === "staff") {
     const [stRes, brRes] = await Promise.all([api("/api/platform/staff"), api("/api/platform/branches")]);
     if (OWN_SUB !== curSub || !body.isConnected) return;

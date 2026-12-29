@@ -1,4 +1,4 @@
-// Supabase Edge Function: portal-api (v9.1 - atomic wallet order RPC, idempotent points refs, universal time rate, security hardening)
+// Supabase Edge Function: portal-api (v9.2 - cash-without-shift guard on POS F&B sales, shift handover consistency)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 
@@ -484,7 +484,7 @@ Deno.serve(async (req: Request) => {
   try {
     if (path === "/api/health" && method === "GET") {
       const { count } = await db.from("pcs").select("*", { count: "exact", head: true });
-      return json({ status: "ok", backend: "supabase", version: "cloud-1.9.1-points-hardened", server_time: nowIso(), pcs_total: count || 0 });
+      return json({ status: "ok", backend: "supabase", version: "cloud-1.9.2-handover", server_time: nowIso(), pcs_total: count || 0 });
     }
     if (path === "/api/platform/branding" && method === "GET") {
       const { qris_static_payload: _, ...pub } = await getBrand();
@@ -1120,6 +1120,14 @@ Deno.serve(async (req: Request) => {
     }
     if (path === "/api/pos/sale" && method === "POST") {
       const u = await reqRole(req, "staff"); if (u instanceof Response) return u; const b = await rBody(req);
+      const payMethod = String(b.pay_method || "tunai").toLowerCase();
+      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
+      if (!sh && payMethod === "tunai") {
+        const pol = String((await getSet("cash_no_shift_policy", "require_shift")) || "require_shift");
+        if (pol !== "warn_only") {
+          return err(409, "shift_required", "Belum ada shift kas aktif. Buka shift dulu sebelum menerima pembayaran tunai, supaya uang laci tercatat rapi.");
+        }
+      }
       let total = 0; const lines: Array<Record<string, unknown>> = [];
       for (const it of Array.isArray(b.items) ? b.items : []) {
         const qty = parsePosInt(it?.qty, 1, 100); if (qty === null) return err(422, "invalid_qty", "Jumlah item harus positif (1–100).");
@@ -1129,9 +1137,8 @@ Deno.serve(async (req: Request) => {
         if (pr.stok !== null) await db.from("products").update({ stok: Math.max(0, pr.stok - qty) }).eq("id", pr.id);
       }
       const rTok = randHex(12), br = await getBrand(), invUrl = invoiceUrl(String(br.public_url), rTok);
-      const { data: sh } = await db.from("shifts").select("id").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
       const memId = b.member_id ? parsePosInt(b.member_id, 1, 9999999) : null;
-      const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: String(b.pay_method || "tunai"), seat: b.seat ? String(b.seat) : null, total, cashier: u.username, receipt_token: rTok, member_id: memId }).select().single();
+      const { data: sale } = await db.from("pos_sales").insert({ shift_id: sh?.id || null, pay_method: payMethod, seat: b.seat ? String(b.seat) : null, total, cashier: u.username, receipt_token: rTok, member_id: memId }).select().single();
       if (sale && lines.length) await db.from("pos_sale_items").insert(lines.map((l) => ({ ...l, sale_id: sale.id })));
       return json({ sale: { ...sale, items: lines }, invoice_url: invUrl }, 201);
     }
