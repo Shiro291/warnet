@@ -849,7 +849,11 @@ async function api(path, opts) {
   const res = await fetch(apiUrl(path, opts.method), fetchOpts);
   if (res.status === 401) { doLogout("Session expired - please sign in again."); throw new Error("unauthorized"); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const err = new Error(data.detail || ("HTTP " + res.status)); err.code = data.code; err.data = data; throw err; }
+  if (!res.ok) {
+    if ((res.status === 402 || res.status === 429) && window.ArenaQuotaGuard) window.ArenaQuotaGuard.report(res.status, data.detail || data.message);
+    const err = new Error(data.detail || data.message || ("HTTP " + res.status)); err.code = data.code; err.status = res.status; err.data = data; throw err;
+  }
+  if (window.ArenaQuotaGuard) window.ArenaQuotaGuard.reset();
   return data;
 }
 
@@ -1588,12 +1592,13 @@ function isRealtimeLive() {
 }
 setInterval(function () {
   if (document.hidden || S.wsOk || !S.token || !$("#grid")) return;
+  if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
   const now = Date.now();
-  const minGap = isRealtimeLive() ? 58000 : 14000;
+  const minGap = isRealtimeLive() ? 180000 : 30000;
   if (now - LAST_POLL_TICK < minGap) return;
   LAST_POLL_TICK = now;
   api("/api/pcs").then(ingestPcs).then(function () { if (S.tab === "grid") updateGrid(); }).catch(function () {});
-}, 10000);
+}, 15000);
 
 /* countdown tick — updates text/bar/state in place (zero innerHTML flicker!) */
 setInterval(function () {

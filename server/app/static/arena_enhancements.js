@@ -81,11 +81,13 @@
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
     if (!r.ok) {
-      const e = new Error(data.detail || `HTTP ${r.status}`);
+      if ((r.status === 402 || r.status === 429) && window.ArenaQuotaGuard) window.ArenaQuotaGuard.report(r.status, data.detail || data.message);
+      const e = new Error(data.detail || data.message || `HTTP ${r.status}`);
       e.status = r.status;
       e.data = data;
       throw e;
     }
+    if (window.ArenaQuotaGuard) window.ArenaQuotaGuard.reset();
     return data;
   }
 
@@ -209,13 +211,17 @@
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.deferredInstall = e; });
 
   // ---- Fetch Tabs + KDS + Optional Modules ----
+  let lastModFetchAt = 0;
+  let lastEnhPollAt = 0;
   async function refreshArenaState() {
     if (!authToken() || !isStaff()) return;
+    if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
     try {
+      const needMods = !lastModFetchAt || (Date.now() - lastModFetchAt) > 1800000;
       const [tabsRes, kdsRes, modRes, bkRes] = await Promise.all([
         arena("/api/unit-tabs").catch(() => ({ tabs: {} })),
         arena("/api/kds/orders").catch(() => ({ orders: [] })),
-        arena("/api/config/modules").catch(() => ({ optional_modules: state.modules })),
+        needMods ? arena("/api/config/modules").then((d) => { lastModFetchAt = Date.now(); return d; }).catch(() => ({ optional_modules: state.modules })) : Promise.resolve({ optional_modules: state.modules }),
         arena("/api/bookings").catch(() => ({ bookings: [] })),
       ]);
       state.tabs = tabsRes.tabs || {};
@@ -1004,14 +1010,19 @@
 
   wireRealtime();
   setTimeout(() => { tick(); refreshArenaState(); }, 600);
-  // Gentle 60s fallback (Realtime broadcasts handle instant updates without polling flicker!)
+  // Quota-safe fallback: 5 min when Realtime is connected, 2 min when disconnected; halted during 402/429 backoff.
   setInterval(() => {
     if (document.hidden || !authToken()) return;
+    if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
+    const rtOk = Boolean(window.ArenaRealtime && window.ArenaRealtime.isConnected());
+    const minGap = rtOk ? 300000 : 120000;
+    if (Date.now() - lastEnhPollAt < minGap) return;
+    lastEnhPollAt = Date.now();
     refreshArenaState();
-    if (!(window.ArenaRealtime && window.ArenaRealtime.isConnected()) && isStaff() && typeof window.loadShift === "function") {
+    if (!rtOk && isStaff() && typeof window.loadShift === "function") {
       window.loadShift();
     }
-  }, 60000);
+  }, 30000);
 
   window.ArenaEnh = {
     decorateGrid: enhanceUnitCards,

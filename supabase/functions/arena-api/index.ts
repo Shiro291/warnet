@@ -566,19 +566,19 @@ Deno.serve(async (req: Request) => {
         let cols: string[] = [];
         if (type === "transactions") {
           cols = ["id", "sold_at", "pc_name", "kind", "tier", "duration_minutes", "amount_paid", "discount_amount", "pay_method", "shift_id", "cashier", "is_void", "note"];
-          rows = (await db.from("transactions").select(cols.join(",")).gte("sold_at", since).order("id", { ascending: false }).limit(5000)).data || [];
+          rows = ((await db.from("transactions").select(cols.join(",")).gte("sold_at", since).order("id", { ascending: false }).limit(5000)).data || []) as unknown as Array<Record<string, unknown>>;
         } else if (type === "pos_sales") {
           cols = ["id", "sold_at", "seat", "pay_method", "total", "cashier", "shift_id", "kds_status", "note"];
-          rows = (await db.from("pos_sales").select(cols.join(",")).gte("sold_at", since).order("id", { ascending: false }).limit(5000)).data || [];
+          rows = ((await db.from("pos_sales").select(cols.join(",")).gte("sold_at", since).order("id", { ascending: false }).limit(5000)).data || []) as unknown as Array<Record<string, unknown>>;
         } else if (type === "shifts") {
           cols = ["id", "opened_at", "closed_at", "status", "kas_awal", "kas_seharusnya", "kas_fisik", "selisih", "kas_ditinggal", "setoran", "handover_to", "catatan"];
-          rows = (await db.from("shifts").select(cols.join(",")).gte("opened_at", since).order("id", { ascending: false }).limit(1000)).data || [];
+          rows = ((await db.from("shifts").select(cols.join(",")).gte("opened_at", since).order("id", { ascending: false }).limit(1000)).data || []) as unknown as Array<Record<string, unknown>>;
         } else if (type === "expenses") {
           cols = ["id", "created_at", "shift_id", "kategori", "nama_item", "qty", "satuan", "harga_satuan", "jumlah", "sumber", "status", "created_by"];
-          rows = (await db.from("expenses").select(cols.join(",")).gte("created_at", since).order("id", { ascending: false }).limit(2000)).data || [];
+          rows = ((await db.from("expenses").select(cols.join(",")).gte("created_at", since).order("id", { ascending: false }).limit(2000)).data || []) as unknown as Array<Record<string, unknown>>;
         } else if (type === "members") {
           cols = ["id", "kode", "nama", "tier", "saldo", "poin", "saved_minutes", "saved_credit_rp", "referral_code", "is_active", "created_at"];
-          rows = (await db.from("members").select(cols.join(",")).order("id", { ascending: false }).limit(2000)).data || [];
+          rows = ((await db.from("members").select(cols.join(",")).order("id", { ascending: false }).limit(2000)).data || []) as unknown as Array<Record<string, unknown>>;
         } else return err(422, "invalid_export_type", "Tipe export tidak dikenal.");
         if (format === "json") return json({ type, days, count: rows.length, rows });
         const csv = [cols.map(csvCell).join(","), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(","))].join("\r\n");

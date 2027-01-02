@@ -1450,12 +1450,13 @@ window.renderMemberShell = async function () {
   let lastMbrPoll = 0;
   S.memberTimer = setInterval(() => {
     if (document.hidden || !isMemberRole()) return;
+    if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
     const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
-    const minGap = rtOk ? 29000 : 10000;
+    const minGap = rtOk ? 90000 : 20000;
     if (Date.now() - lastMbrPoll < minGap) return;
     lastMbrPoll = Date.now();
     loadMemberData(false);
-  }, 10000);
+  }, 15000);
 };
 
 async function loadMemberData(showToast) {
@@ -3027,12 +3028,13 @@ async function pollPendingOrders() {
 let LAST_ORDER_POLL = 0;
 setInterval(() => {
   if (document.hidden) return;
+  if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
   const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
-  const minGap = rtOk ? 44000 : 10000;
+  const minGap = rtOk ? 180000 : 25000;
   if (Date.now() - LAST_ORDER_POLL < minGap) return;
   LAST_ORDER_POLL = Date.now();
   pollPendingOrders();
-}, 6000);
+}, 15000);
 setTimeout(pollPendingOrders, 2200);
 document.addEventListener("pointerdown", () => { try { ensureAudio(); } catch (e) {} }, { once: true });
 

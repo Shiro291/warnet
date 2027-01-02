@@ -20,6 +20,7 @@ export function corsFor(req?: Request, allowHeaders = "Authorization, Content-Ty
     "Access-Control-Allow-Origin": ok ? origin : "https://premiumgaming.vercel.app",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": allowHeaders,
+    "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
 }

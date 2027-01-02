@@ -108,6 +108,44 @@
     return () => { const s = listeners.get(target); if (s) s.delete(fn); };
   }
 
+  window.ArenaQuotaGuard = (function () {
+    let blockedUntil = 0;
+    let backoffMs = 0;
+    let lastReason = "";
+    function banner(show, msg) {
+      let el = document.getElementById("arena-quota-banner");
+      if (!show) { if (el) el.remove(); return; }
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "arena-quota-banner";
+        el.setAttribute("role", "alert");
+        el.style.cssText = "position:fixed;left:12px;right:12px;bottom:14px;z-index:99998;background:#3b0f18;border:1px solid #ef4444;color:#fee2e2;padding:10px 14px;border-radius:10px;font:600 12.5px/1.4 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5);text-align:center";
+        document.body.appendChild(el);
+      }
+      el.textContent = msg;
+    }
+    return {
+      canPoll: () => Date.now() >= blockedUntil,
+      remainingMs: () => Math.max(0, blockedUntil - Date.now()),
+      report(status, detail) {
+        if (status !== 402 && status !== 429) return;
+        backoffMs = backoffMs ? Math.min(600000, backoffMs * 2) : 60000;
+        blockedUntil = Date.now() + backoffMs;
+        lastReason = status === 402
+          ? `Kuota server Supabase habis (HTTP 402). Sinkron otomatis dijeda ${Math.round(backoffMs / 60000)} mnt agar tidak spam.`
+          : `Rate limit server (HTTP 429). Sinkron otomatis dijeda ${Math.round(backoffMs / 1000)} dtk.`;
+        banner(true, lastReason);
+      },
+      reset() {
+        if (!blockedUntil && !backoffMs) return;
+        blockedUntil = 0;
+        backoffMs = 0;
+        lastReason = "";
+        banner(false);
+      },
+    };
+  })();
+
   window.ArenaRealtime = {
     on,
     connect,
