@@ -1155,11 +1155,17 @@ async function loadOpsTab() {
         </tr>`).join("")}
       </tbody></table></div>` : ""}
 
-      <h4 style="margin:0 0 8px">Riwayat Slip Gaji (${(r.payrolls || []).length})</h4>
-      <div class="table-wrap"><table><thead><tr><th>Periode</th><th>Karyawan</th><th class="num">Pokok</th><th class="num">Bonus/Tunj/Lbr</th><th class="num">Pot. Absen</th><th class="num">Kasbon</th><th class="num">Pot. Lain</th><th class="num">Total Diterima</th><th>Aksi</th></tr></thead><tbody>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px">
+        <h4 style="margin:0">Riwayat Slip Gaji (${(r.payrolls || []).length})</h4>
+        ${(r.payrolls || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <button class="small" id="py-print-sel">Print Gabung (2 / A4)</button>
+        </div>` : ""}
+      </div>
+      <div class="table-wrap"><table><thead><tr><th style="width:28px"><input type="checkbox" id="py-chk-all" title="Pilih semua"></th><th>Periode</th><th>Karyawan</th><th class="num">Pokok</th><th class="num">Bonus/Tunj/Lbr</th><th class="num">Pot. Absen</th><th class="num">Kasbon</th><th class="num">Pot. Lain</th><th class="num">Total Diterima</th><th>Aksi</th></tr></thead><tbody>
         ${(r.payrolls || []).length ? r.payrolls.map(p => {
           const addSum = Number(p.bonus || 0) + Number(p.tunjangan || 0) + Number(p.lembur || 0);
           return `<tr>
+            <td><input type="checkbox" class="py-chk" value="${p.id}" aria-label="Pilih slip ${esc(p.employee_nama || "")}"></td>
             <td><b>${esc(p.periode)}</b><div class="small muted">${localStamp(p.paid_at)}</div></td>
             <td><b>${esc(p.employee_nama || ("EMP #" + p.employee_id))}</b><div class="small muted">Hadir ${p.hari_hadir ?? 0}/${p.hari_periode ?? 0}h · Absen ${p.hari_absen ?? 0}h</div></td>
             <td class="num">${fmtMoney(p.gaji_pokok)}</td>
@@ -1168,9 +1174,13 @@ async function loadOpsTab() {
             <td class="num">${Number(p.potongan_kasbon||0) > 0 ? "-" + fmtMoney(p.potongan_kasbon) : "-"}</td>
             <td class="num">${Number(p.potongan_lain||0) > 0 ? "-" + fmtMoney(p.potongan_lain) : "-"}${p.catatan_potongan ? `<div class="small muted">${esc(p.catatan_potongan)}</div>` : ""}</td>
             <td class="num"><b style="color:#7dd3fc">${fmtMoney(p.total_diterima)}</b></td>
-            <td><button class="small" data-pyslip="${p.id}">Salin Slip</button></td>
+            <td style="white-space:nowrap">
+              <button class="primary small" data-pyprint="${p.id}" title="Cetak 1 slip (setengah A4)">Print</button>
+              <button class="small" data-pyprint2="${p.id}" title="Cetak rangkap 2 di 1 kertas A4 dengan garis potong">x2</button>
+              <button class="small" data-pyslip="${p.id}">WA</button>
+            </td>
           </tr>`;
-        }).join("") : '<tr><td colspan="9" class="muted">Belum ada slip gaji yang diproses.</td></tr>'}
+        }).join("") : '<tr><td colspan="10" class="muted">Belum ada slip gaji yang diproses.</td></tr>'}
       </tbody></table></div>` : ""}`;
     const readGps = () => new Promise((resolve, reject) => {
       if (!navigator.geolocation) return reject(new Error("Browser tidak mendukung GPS."));
@@ -1284,6 +1294,209 @@ async function loadOpsTab() {
     body.querySelectorAll("[data-kblunas]").forEach(b => b.onclick = async () => {
       try { await api(`/api/employees/kasbon/${b.dataset.kblunas}/lunas`, { method: "POST" }); toast("Kasbon ditandai lunas", "ok"); loadOpsTab(); }
       catch (e) { toast(e.message, "err"); }
+    });
+    const openPrintablePayrollSlips = (slips) => {
+      if (!slips || !slips.length) return toast("Tidak ada slip gaji untuk dicetak", "err");
+      const brand = (typeof S !== "undefined" && S.brand) || {};
+      const cafeName = String(brand.cafe_name || "Premium Gaming").toUpperCase();
+      const tagline = String(brand.tagline || "PlayStation Rental & Lounge");
+      const rawLogo = typeof brandLogoSrc === "function" ? brandLogoSrc(brand.logo_url) : "/static/logo.webp";
+      const logoAbs = /^https?:/i.test(rawLogo) ? rawLogo : (location.origin + (rawLogo.startsWith("/") ? rawLogo : "/" + rawLogo));
+      const ownerName = "Arief Khairul Huda";
+      const bulanId = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
+      const nowWib = new Date(Date.now() + 7 * 3600_000);
+      const printDate = `${nowWib.getUTCDate()} ${bulanId[nowWib.getUTCMonth()]} ${nowWib.getUTCFullYear()}`;
+      const fmtPeriode = (ym) => {
+        const m = String(ym || "").match(/^(\d{4})-(\d{2})$/);
+        if (!m) return String(ym || "-");
+        const idx = Number(m[2]) - 1;
+        return idx >= 0 && idx < 12 ? `${bulanId[idx]} ${m[1]}` : String(ym);
+      };
+      const empById = new Map((r.employees || []).map(e => [Number(e.id), e]));
+      const renderSlipCard = (p) => {
+        const emp = empById.get(Number(p.employee_id)) || {};
+        const empNama = String(p.employee_nama || emp.nama || ("EMP #" + p.employee_id));
+        const empJab = String(emp.jabatan || "Kasir");
+        const pokok = Number(p.gaji_pokok || 0);
+        const tunj = Number(p.tunjangan || 0);
+        const lbr = Number(p.lembur || 0);
+        const bonus = Number(p.bonus || 0);
+        const totEarn = pokok + tunj + lbr + bonus;
+        const pAbs = Number(p.potongan_absen || 0);
+        const pKb = Number(p.potongan_kasbon || 0);
+        const pLain = Number(p.potongan_lain || 0);
+        const totDed = pAbs + pKb + pLain;
+        const totNet = Number(p.total_diterima || 0);
+        const absHr = Number(p.hari_absen_kena_potongan || 0);
+        const potKet = p.catatan_potongan ? ` <span class="note">(${esc(p.catatan_potongan)})</span>` : "";
+        return `<section class="slip">
+          <div class="kop">
+            <img class="logo" src="${esc(logoAbs)}" alt="Logo">
+            <div class="kop-txt">
+              <div class="brand">${esc(cafeName)}</div>
+              <div class="sub">${esc(tagline)}</div>
+            </div>
+            <div class="kop-right">
+              <div class="badge">SLIP GAJI KARYAWAN</div>
+              <div class="per">Periode: <b>${esc(fmtPeriode(p.periode))}</b></div>
+              <div class="dt">Dicetak: ${esc(printDate)}</div>
+            </div>
+          </div>
+          <div class="meta">
+            <div><span class="lbl">Nama</span>: <b>${esc(empNama)}</b></div>
+            <div><span class="lbl">Hadir</span>: <b>${p.hari_hadir ?? 0}/${p.hari_periode ?? 0} hr</b></div>
+            <div><span class="lbl">Jabatan</span>: ${esc(empJab)}</div>
+            <div><span class="lbl">Absen</span>: ${p.hari_absen ?? 0} hr <span class="note">(jatah libur ${p.hari_libur_jatah ?? 4} hr)</span></div>
+          </div>
+          <div class="grid">
+            <table class="tbl">
+              <thead><tr><th colspan="2">PENDAPATAN</th></tr></thead>
+              <tbody>
+                <tr><td>Gaji Pokok</td><td class="num">${fmtMoney(pokok)}</td></tr>
+                <tr><td>Tunjangan</td><td class="num">${tunj > 0 ? fmtMoney(tunj) : "-"}</td></tr>
+                <tr><td>Lembur</td><td class="num">${lbr > 0 ? fmtMoney(lbr) : "-"}</td></tr>
+                <tr><td>Bonus</td><td class="num">${bonus > 0 ? fmtMoney(bonus) : "-"}</td></tr>
+                <tr class="subtot"><td>Total Pendapatan</td><td class="num">${fmtMoney(totEarn)}</td></tr>
+              </tbody>
+            </table>
+            <table class="tbl">
+              <thead><tr><th colspan="2">POTONGAN</th></tr></thead>
+              <tbody>
+                <tr><td>Pot. Absen${absHr > 0 ? ` (${absHr}h)` : ""}</td><td class="num">${pAbs > 0 ? fmtMoney(pAbs) : "-"}</td></tr>
+                <tr><td>Pot. Kasbon</td><td class="num">${pKb > 0 ? fmtMoney(pKb) : "-"}</td></tr>
+                <tr><td>Pot. Lain${potKet}</td><td class="num">${pLain > 0 ? fmtMoney(pLain) : "-"}</td></tr>
+                <tr><td>&nbsp;</td><td class="num">&nbsp;</td></tr>
+                <tr class="subtot"><td>Total Potongan</td><td class="num">${totDed > 0 ? fmtMoney(totDed) : "-"}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="net">
+            <span>TOTAL DITERIMA</span>
+            <b>${fmtMoney(totNet)}</b>
+          </div>
+          ${p.catatan ? `<div class="catatan">Catatan: ${esc(p.catatan)}</div>` : ""}
+          <div class="ttd-date">Tanggal: ${esc(printDate)}</div>
+          <div class="ttd">
+            <div class="ttd-col">
+              <div>Mengetahui / Owner,</div>
+              <div class="ttd-space"></div>
+              <div class="ttd-name">( ${esc(ownerName)} )</div>
+              <div class="ttd-role">Owner</div>
+            </div>
+            <div class="ttd-col">
+              <div>Diterima oleh / ${esc(empJab)},</div>
+              <div class="ttd-space"></div>
+              <div class="ttd-name">( ${esc(empNama)} )</div>
+              <div class="ttd-role">${esc(empJab)}</div>
+            </div>
+          </div>
+        </section>`;
+      };
+
+      const pagesHtml = [];
+      for (let i = 0; i < slips.length; i += 2) {
+        const top = slips[i];
+        const bot = slips[i + 1] || null;
+        pagesHtml.push(`<div class="page">
+          <div class="slot slot-top">${renderSlipCard(top)}</div>
+          <div class="cut-line"><span>&#9986; &nbsp;POTONG DI SINI&nbsp; &#9986;</span></div>
+          <div class="slot slot-bot">${bot ? renderSlipCard(bot) : ""}</div>
+        </div>`);
+      }
+
+      const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Slip Gaji - ${esc(cafeName)}</title>
+<style>
+@page { size: A4 portrait; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 11px; line-height: 1.3; }
+.page { width: 210mm; height: 297mm; margin: 0 auto; background: #fff; display: flex; flex-direction: column; page-break-after: always; break-after: page; overflow: hidden; }
+.page:last-child { page-break-after: auto; break-after: auto; }
+.slot { width: 210mm; height: 148.5mm; padding: 6mm 10mm; display: flex; align-items: stretch; }
+.slot-bot { padding-top: 5mm; padding-bottom: 6mm; }
+.slot-top { padding-top: 6mm; padding-bottom: 5mm; }
+.cut-line { height: 0; border-top: 1.2px dashed #64748b; position: relative; margin: 0 5mm; }
+.cut-line span { position: absolute; left: 50%; top: -8px; transform: translateX(-50%); background: #fff; padding: 0 8px; font-size: 8.5px; letter-spacing: 0.8px; color: #475569; font-weight: 600; white-space: nowrap; }
+.slip { width: 100%; border: 1.2px solid #0f172a; border-radius: 5px; padding: 5mm 7mm 4.5mm; display: flex; flex-direction: column; justify-content: space-between; background: #fff; }
+.kop { display: flex; align-items: center; gap: 10px; border-bottom: 3px double #0f172a; padding-bottom: 3.5mm; margin-bottom: 3mm; }
+.logo { width: 42px; height: 42px; border-radius: 6px; object-fit: cover; border: 1px solid #cbd5e1; flex: 0 0 auto; }
+.kop-txt { flex: 1; min-width: 0; }
+.brand { font-size: 16px; font-weight: 800; letter-spacing: 0.6px; color: #0f172a; line-height: 1.1; }
+.sub { font-size: 9.5px; color: #475569; margin-top: 2px; }
+.kop-right { text-align: right; flex: 0 0 auto; }
+.badge { display: inline-block; background: #0f172a; color: #fff; font-weight: 700; font-size: 9.5px; letter-spacing: 0.5px; padding: 2px 7px; border-radius: 3px; }
+.per { font-size: 10px; margin-top: 3px; color: #0f172a; }
+.dt { font-size: 9px; color: #475569; margin-top: 1px; }
+.meta { display: grid; grid-template-columns: 1.1fr 1fr; gap: 2px 14px; font-size: 10.5px; margin-bottom: 3mm; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2.2mm 3.5mm; }
+.meta .lbl { display: inline-block; width: 46px; color: #475569; }
+.note { font-size: 9px; color: #64748b; font-weight: 400; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 2.5mm; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 10.2px; }
+.tbl th { background: #e2e8f0; color: #0f172a; text-align: left; font-size: 9.2px; letter-spacing: 0.4px; padding: 3px 6px; border: 1px solid #94a3b8; }
+.tbl td { padding: 2.8px 6px; border: 1px solid #cbd5e1; }
+.tbl td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl tr.subtot td { background: #f8fafc; font-weight: 700; border-top: 1.2px solid #64748b; }
+.net { display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; border: 1.5px solid #0f172a; border-radius: 4px; padding: 2.4mm 4mm; margin-bottom: 1.5mm; font-size: 11.5px; font-weight: 800; }
+.net b { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.catatan { font-size: 9.3px; color: #334155; font-style: italic; margin-bottom: 1mm; }
+.ttd-date { text-align: right; font-size: 9.8px; color: #334155; margin-top: 1mm; }
+.ttd { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; text-align: center; font-size: 10.2px; margin-top: 1mm; }
+.ttd-col { display: flex; flex-direction: column; align-items: center; }
+.ttd-space { height: 3.4em; min-height: 15mm; width: 100%; }
+.ttd-name { font-weight: 700; border-top: 1px solid #0f172a; padding-top: 2px; min-width: 145px; }
+.ttd-role { font-size: 8.8px; color: #475569; }
+@media screen {
+  body { padding: 12px 0; }
+  .page { box-shadow: 0 8px 30px rgba(15,23,42,.25); margin-bottom: 16px; }
+}
+@media print {
+  body { background: #fff; padding: 0; }
+  .page { box-shadow: none; margin: 0; }
+}
+</style></head><body>${pagesHtml.join("")}</body></html>`;
+
+      const win = window.open("", "_blank", "width=850,height=920");
+      if (!win) {
+        toast("Izinkan popup browser untuk mencetak slip gaji.", "err", 6000);
+        return;
+      }
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      const triggerPrint = () => {
+        try { win.focus(); win.print(); } catch (e) {}
+      };
+      const imgs = Array.from(win.document.images || []);
+      let pending = imgs.filter(im => !im.complete).length;
+      if (!pending) {
+        setTimeout(triggerPrint, 250);
+      } else {
+        const done = () => { if (--pending <= 0) setTimeout(triggerPrint, 180); };
+        imgs.forEach(im => { if (!im.complete) { im.addEventListener("load", done, { once: true }); im.addEventListener("error", done, { once: true }); } });
+        setTimeout(triggerPrint, 1800);
+      }
+    };
+
+    const chkAll = $("#py-chk-all");
+    if (chkAll) chkAll.onchange = () => {
+      body.querySelectorAll(".py-chk").forEach(c => { c.checked = chkAll.checked; });
+    };
+    const btnPrintSel = $("#py-print-sel");
+    if (btnPrintSel) btnPrintSel.onclick = () => {
+      const checkedIds = Array.from(body.querySelectorAll(".py-chk:checked")).map(c => +c.value);
+      const allP = r.payrolls || [];
+      let picks = checkedIds.length
+        ? checkedIds.map(id => allP.find(x => Number(x.id) === id)).filter(Boolean)
+        : allP.slice(0, 2);
+      if (!picks.length) return toast("Belum ada slip gaji yang dipilih", "err");
+      openPrintablePayrollSlips(picks);
+    };
+    body.querySelectorAll("[data-pyprint]").forEach(b => b.onclick = () => {
+      const p = (r.payrolls || []).find(x => Number(x.id) === +b.dataset.pyprint);
+      if (p) openPrintablePayrollSlips([p]);
+    });
+    body.querySelectorAll("[data-pyprint2]").forEach(b => b.onclick = () => {
+      const p = (r.payrolls || []).find(x => Number(x.id) === +b.dataset.pyprint2);
+      if (p) openPrintablePayrollSlips([p, p]);
     });
     body.querySelectorAll("[data-pyslip]").forEach(b => b.onclick = () => {
       const p = (r.payrolls || []).find(x => Number(x.id) === +b.dataset.pyslip);
