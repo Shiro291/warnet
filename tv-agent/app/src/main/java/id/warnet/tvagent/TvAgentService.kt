@@ -60,9 +60,11 @@ class TvAgentService : Service() {
     private var lastHttpPollAt = 0L
     private var preExpireCheckDone = false
     private var backoffMs = 0L
+    private var netRetryMs = 0L
     private var rtWakeScheduled = false
     private var cmdFetchScheduled = false
     private var lastCmdFetchAt = 0L
+    private var hasConnectedWsOnce = false
     private var idleSinceElapsedMs = 0L
     private var idleSleepIssued = false
     private var wifiLock: WifiManager.WifiLock? = null
@@ -96,7 +98,23 @@ class TvAgentService : Service() {
                 }
             }
         },
-        onStateChange = { /* poll delay automatically reads rtClient.isConnected() */ }
+        onStateChange = { connected ->
+            if (connected) {
+                ui.post {
+                    val isReconnect = hasConnectedWsOnce
+                    hasConnectedWsOnce = true
+                    // Catch-up sync immediately after WS reconnect so missed extend/start/end never stay stale.
+                    if (isReconnect && backoffMs == 0L && !rtWakeScheduled) {
+                        rtWakeScheduled = true
+                        val jitter = 800L + rtRng.nextInt(1200).toLong()
+                        ui.postDelayed({
+                            rtWakeScheduled = false
+                            pool.execute { pollServer(fromRealtime = true) }
+                        }, jitter)
+                    }
+                }
+            }
+        }
     )
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -173,6 +191,7 @@ class TvAgentService : Service() {
 
     private fun nextPollDelayMs(): Long {
         if (backoffMs > 0L) return backoffMs
+        if (netRetryMs > 0L) return netRetryMs
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
         val bridgeFresh = (System.currentTimeMillis() - lastBridgeSyncAt) < TvRemoteConfig.bridgeFreshMs(prefs)
         return when {
@@ -438,6 +457,7 @@ class TvAgentService : Service() {
             val code = conn!!.responseCode
             if (code == 200) {
                 backoffMs = 0L
+                netRetryMs = 0L
                 val json = JSONObject(conn!!.inputStream.bufferedReader().readText())
                 val newState = json.optString("layar", "siaga")
                 val sisa = json.optLong("sisa_detik", 0L)
@@ -453,10 +473,13 @@ class TvAgentService : Service() {
                         ui.postDelayed(poller, waitMs)
                     }
                 }
+            } else {
+                netRetryMs = if (netRetryMs == 0L) 10_000L else (netRetryMs * 2L).coerceAtMost(60_000L)
             }
         }.onFailure {
+            // Keep Realtime pushes active on transient Wi-Fi/socket glitches; only 402/429/404 pause WS.
             if (!maybeRefreshConfig(forceOnError = true)) {
-                bumpBackoff(prefs)
+                netRetryMs = if (netRetryMs == 0L) 10_000L else (netRetryMs * 2L).coerceAtMost(60_000L)
             }
         }
         runCatching { conn?.disconnect() }
@@ -711,7 +734,7 @@ class TvAgentService : Service() {
         val (volPct, isMuted) = readVolumeState()
         val pm = getSystemService(POWER_SERVICE) as? PowerManager
         val awake = pm?.isInteractive ?: true
-        val stateTag = "${screenState}|vol=$volPct|m=${if (isMuted) 1 else 0}|scr=${if (awake) "on" else "off"}"
+        val stateTag = "${screenState}|vol=$volPct|m=${if (isMuted) 1 else 0}|scr=${if (awake) "on" else "off"}|rem=$remainingSec|ws=${if (rtClient.isConnected()) 1 else 0}|bo=${backoffMs / 1000}"
         val bodyStr = JSONObject()
             .put("agent_version", TvSessionState.appVersionCode(this).let { "vc$it" })
             .put("screen_state", stateTag)
@@ -784,7 +807,7 @@ class TvAgentService : Service() {
                 "ping" -> {
                     val (vp, mt) = readVolumeState()
                     val onNow = (getSystemService(POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
-                    note = "vol=$vp%,muted=${if (mt) 1 else 0},scr=${if (onNow) "on" else "off"},kunci=${if (isKunciRemoteEnabled()) 1 else 0}"
+                    note = "vol=$vp%,muted=${if (mt) 1 else 0},scr=${if (onNow) "on" else "off"},kunci=${if (isKunciRemoteEnabled()) 1 else 0},layar=$screenState,rem=$remainingSec,ws=${if (rtClient.isConnected()) 1 else 0},bo=${backoffMs / 1000}"
                 }
                 else -> {
                     ok = false; note = "unsupported"
