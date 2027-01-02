@@ -1019,7 +1019,7 @@
           ${!prog.has_referrer ? `<div style="display:flex;gap:6px;margin-top:6px"><input class="ae-inp" id="ae-ref-in" placeholder="Punya kode teman?" style="max-width:190px"><button type="button" class="ae-qbtn green" id="ae-ref-go">Pakai</button></div>` : ""}
           <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;font-size:12px;color:var(--muted)"><input type="checkbox" id="ae-wa-rem10" ${prog.wa_remind_10m ? "checked" : ""}> Kirim pengingat WA 10 menit sebelum waktu habis</label>
         </div>`;
-      if (mbrMain) root.insertBefore(card, mbrMain);
+      if (mbrMain) mbrMain.appendChild(card);
       else root.insertBefore(card, root.firstChild);
       const pi = el("ae-pwa-inst");
       if (pi) pi.addEventListener("click", async () => { state.deferredInstall.prompt(); await state.deferredInstall.userChoice; state.deferredInstall = null; pi.remove(); });
