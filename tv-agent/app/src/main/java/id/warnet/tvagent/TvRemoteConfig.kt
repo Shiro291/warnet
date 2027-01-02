@@ -23,7 +23,7 @@ object TvRemoteConfig {
     private const val DEFAULT_BACKOFF_MAX_MS = 600_000L
     private const val DEFAULT_BRIDGE_FRESH_MS = 120_000L
     private const val DEFAULT_CONFIG_FETCH_MS = 1_800_000L
-    private const val DEFAULT_IDLE_SLEEP_MS = 60_000L
+    private const val DEFAULT_IDLE_SLEEP_MS = 0L
     private const val ERROR_RETRY_CONFIG_MS = 300_000L
     private const val MAX_BODY_BYTES = 16 * 1024
 
@@ -82,7 +82,7 @@ object TvRemoteConfig {
     }
 
     fun sleepOnExpire(prefs: SharedPreferences): Boolean =
-        prefs.getBoolean(KEY_SLEEP_ON_EXPIRE, true)
+        prefs.getBoolean(KEY_SLEEP_ON_EXPIRE, false)
 
     fun pollActiveMs(prefs: SharedPreferences): Long =
         prefs.getLong(KEY_POLL_ACTIVE_MS, DEFAULT_POLL_ACTIVE_MS).coerceIn(30_000L, 600_000L)

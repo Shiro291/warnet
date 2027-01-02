@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     companion object {
         const val ACTION_UNLOCK_HIDE = "id.warnet.tvagent.ACTION_UNLOCK_HIDE"
         const val ACTION_LOCK_SHOW = "id.warnet.tvagent.ACTION_LOCK_SHOW"
+        const val ACTION_WAKE_SCREEN = "id.warnet.tvagent.ACTION_WAKE_SCREEN"
     }
 
     private lateinit var webView: WebView
@@ -48,6 +49,19 @@ class MainActivity : Activity() {
                     applyLockState(true)
                     loadUnitUrl(force = false)
                 }
+                ACTION_WAKE_SCREEN -> {
+                    if (Build.VERSION.SDK_INT >= 27) {
+                        setShowWhenLocked(true)
+                        setTurnScreenOn(true)
+                    }
+                    @Suppress("DEPRECATION")
+                    window.addFlags(
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                            WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD or
+                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    )
+                }
             }
         }
     }
@@ -55,8 +69,13 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled", "UnspecifiedRegisterReceiverFlag")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         window.addFlags(
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
@@ -76,6 +95,7 @@ class MainActivity : Activity() {
         val filter = IntentFilter().apply {
             addAction(ACTION_UNLOCK_HIDE)
             addAction(ACTION_LOCK_SHOW)
+            addAction(ACTION_WAKE_SCREEN)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(stateReceiver, filter, RECEIVER_NOT_EXPORTED)

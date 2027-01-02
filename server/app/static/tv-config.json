@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": 5,
+  "revision": 6,
   "server_url": "https://premiumgaming.vercel.app",
   "api_base": "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/member-api",
   "arena_api_base": "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/arena-api",
@@ -14,6 +14,6 @@
   "backoff_max_ms": 600000,
   "bridge_fresh_ms": 120000,
   "config_fetch_ms": 1800000,
-  "idle_sleep_ms": 60000,
-  "sleep_on_expire": true
+  "idle_sleep_ms": 0,
+  "sleep_on_expire": false
 }

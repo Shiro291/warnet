@@ -184,8 +184,9 @@ class TvAgentService : Service() {
         updateOverlay()
         if (newState == "berjalan" && prevState != "berjalan" && !wasRestoredActive) {
             wakeAndSwitchToHdmi()
-        } else if (newState != "berjalan" && prevState == "berjalan") {
-            lockTvScreen()
+        } else if (newState != "berjalan" && prevState == "berjalan" && !wasRestoredActive) {
+            // Avoid spurious sleep when transitioning straight from stale state on boot/reconnect.
+            lockTvScreen(allowSleep = (lastCheckpointSec > 0L || newState == "habis"))
         }
     }
 
@@ -487,7 +488,11 @@ class TvAgentService : Service() {
 
     @Suppress("DEPRECATION")
     private fun wakeAndSwitchToHdmi() {
-        // Wake TV screen if it was put to sleep when the previous session expired.
+        // Reset idle auto-sleep state immediately so nothing races the session start.
+        idleSinceElapsedMs = 0L
+        idleSleepIssued = false
+        // Wake TV panel reliably: both Activity turn-screen-on and WakeLock fallback.
+        sendBroadcast(Intent(MainActivity.ACTION_WAKE_SCREEN).setPackage(packageName))
         runCatching {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             if (!pm.isInteractive) {
@@ -495,19 +500,17 @@ class TvAgentService : Service() {
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
                     "warnet_tv:wake"
                 )
-                wl.acquire(3000L)
+                wl.acquire(4000L)
             }
         }
 
-        // First unlock and hide the QR/timer web screen
+        // First unlock and hide the QR/timer web screen, then wait briefly so stopLockTask finishes before HDMI launch.
         sendBroadcast(Intent(MainActivity.ACTION_UNLOCK_HIDE).setPackage(packageName))
-
-        // Auto-switch straight into the connected PS5/PS4 HDMI input
-        val switched = openBestHdmiInput()
-        if (!switched) {
-            // Fallback already handled by ACTION_UNLOCK_HIDE (moveTaskToBack)
-            return
-        }
+        ui.postDelayed({
+            if (screenState == "berjalan") {
+                openBestHdmiInput()
+            }
+        }, 180L)
     }
 
     private fun openBestHdmiInput(): Boolean {
@@ -561,16 +564,16 @@ class TvAgentService : Service() {
         return hdmiInputs.first().id
     }
 
-    private fun lockTvScreen() {
+    private fun lockTvScreen(allowSleep: Boolean = true) {
         removeOverlay()
         sendBroadcast(Intent(MainActivity.ACTION_LOCK_SHOW).setPackage(packageName))
         val i = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         startActivity(i)
-        // Put TV to sleep/standby automatically when session ends (no Sonoff/Tasmota needed!)
+        // Only sleep via dpm.lockNow() when explicitly enabled by remote config (default off until TV wakeup is verified).
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-        if (TvRemoteConfig.sleepOnExpire(prefs)) {
+        if (allowSleep && TvRemoteConfig.sleepOnExpire(prefs)) {
             sleepTvScreen()
         } else {
             idleSinceElapsedMs = SystemClock.elapsedRealtime()
@@ -595,6 +598,7 @@ class TvAgentService : Service() {
 
     @Suppress("DEPRECATION")
     private fun wakeScreenOnly() {
+        sendBroadcast(Intent(MainActivity.ACTION_WAKE_SCREEN).setPackage(packageName))
         runCatching {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             if (!pm.isInteractive) {
@@ -602,7 +606,7 @@ class TvAgentService : Service() {
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
                     "warnet_tv:wake"
                 )
-                wl.acquire(3000L)
+                wl.acquire(4000L)
             }
             idleSinceElapsedMs = SystemClock.elapsedRealtime()
             idleSleepIssued = false
@@ -613,6 +617,8 @@ class TvAgentService : Service() {
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
         val idleLimitMs = TvRemoteConfig.idleSleepMs(prefs)
         if (idleLimitMs <= 0L || idleSleepIssued) return
+        // Never race with an active session transition or recent server sync.
+        if (screenState == "berjalan" || rtWakeScheduled) return
         val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
         if (!pm.isInteractive) {
             idleSleepIssued = true
