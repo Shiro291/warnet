@@ -833,18 +833,21 @@
       ${units.map((u) => {
         const volTxt = u.is_muted ? "MUTE" : (u.volume_pct != null ? `${u.volume_pct}%` : "-");
         const scrTxt = u.screen_awake === false ? "Sleep" : (u.screen_awake === true ? "Nyala" : "-");
+        const remTxt = u.tv_remaining_seconds != null ? `${Math.floor(u.tv_remaining_seconds / 60)}m${String(u.tv_remaining_seconds % 60).padStart(2, "0")}s` : "-";
+        const wsTxt = u.ws_connected === true ? "WS ok" : (u.ws_connected === false ? "WS off" : "");
         return `
         <div class="ae-row" style="flex-direction:column;align-items:stretch;gap:8px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div>
               <span class="ae-dot ${u.online ? "on" : "off"}"></span><b>${escHtml(u.name)}</b>
-              <small style="color:var(--muted)"> ${u.online ? "Online" : "Offline"} · ${escHtml(u.agent_version || "-")} · Layar: <b>${scrTxt}</b> · Suara: <b>${volTxt}</b> · Antre: ${u.pending_commands}</small>
+              <small style="color:var(--muted)"> ${u.online ? "Online" : "Offline"} · ${escHtml(u.agent_version || "-")} · Layar: <b>${scrTxt}</b> · Timer TV: <b>${remTxt}</b>${wsTxt ? ` · ${wsTxt}` : ""} · Suara: <b>${volTxt}</b> · Antre: ${u.pending_commands}</small>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:4px">
               ${["ping", "wake_screen", "sleep_screen", "hdmi_switch", "restart_app", "force_lock"].map((cmd) => {
                 const lbl = cmd === "wake_screen" ? "Bangunkan" : cmd === "sleep_screen" ? "Tidurkan" : cmd.replace("_", " ");
                 return `<button type="button" class="ae-qbtn" data-pc="${u.id}" data-cmd="${cmd}">${lbl}</button>`;
               }).join("")}
+              ${isOwner() ? `<button type="button" class="ae-qbtn amber" data-pc="${u.id}" data-cmd="update_apk" title="Update APK TV jarak jauh (OTA, timer main otomatis pause & resume)">Update OTA</button>` : ""}
             </div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
@@ -866,9 +869,15 @@
     `);
     document.querySelectorAll(".ae-modal button[data-cmd]").forEach((b) => {
       b.addEventListener("click", async () => {
+        const cmd = b.dataset.cmd;
+        if (cmd === "update_apk") {
+          const ok = typeof window.uiConfirm === "function"
+            ? await window.uiConfirm("Kirim update APK OTA ke unit TV ini sekarang? Timer sesi aktif otomatis dipause saat update dan dilanjut lagi setelah selesai.", { title: "Update APK TV (OTA)", okText: "Kirim Update" })
+            : true;
+          if (!ok) return;
+        }
         b.disabled = true;
         try {
-          const cmd = b.dataset.cmd;
           const payload = b.dataset.level !== undefined ? { level: Number(b.dataset.level) } : {};
           await arena(`/api/tv-health/${b.dataset.pc}/command`, { method: "POST", body: { command: cmd, payload } });
           toastMsg(`Perintah ${cmd}${payload.level != null ? " " + payload.level + "%" : ""} dikirim`, "ok");

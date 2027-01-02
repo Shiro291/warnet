@@ -807,7 +807,14 @@ class TvAgentService : Service() {
                 "ping" -> {
                     val (vp, mt) = readVolumeState()
                     val onNow = (getSystemService(POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
-                    note = "vol=$vp%,muted=${if (mt) 1 else 0},scr=${if (onNow) "on" else "off"},kunci=${if (isKunciRemoteEnabled()) 1 else 0},layar=$screenState,rem=$remainingSec,ws=${if (rtClient.isConnected()) 1 else 0},bo=${backoffMs / 1000}"
+                    note = "vol=$vp%,muted=${if (mt) 1 else 0},scr=${if (onNow) "on" else "off"},kunci=${if (isKunciRemoteEnabled()) 1 else 0},do=${if (TvOtaUpdater.isDeviceOwner(this)) 1 else 0},layar=$screenState,rem=$remainingSec,ws=${if (rtClient.isConnected()) 1 else 0},bo=${backoffMs / 1000}"
+                }
+                "update_apk" -> {
+                    val otaUrl = pl.optString("url", "").trim().ifEmpty { null }
+                    val otaSha = pl.optString("sha256", "").trim().ifEmpty { null }
+                    val res = TvOtaUpdater.startUpdate(this, otaUrl, otaSha, cid, arenaBase, token)
+                    ok = res.ok
+                    note = res.note
                 }
                 else -> {
                     ok = false; note = "unsupported"
