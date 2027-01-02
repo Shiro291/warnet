@@ -80,21 +80,22 @@ async function buildShiftReportForClockOut(userId: number, username: string, ful
   const fname = fullName || username;
   let autoClosed = false;
   let warning: string | null = null;
-  let sh: Record<string, unknown> | null = null;
+  let foundSh: Record<string, unknown> | null = null;
   const { data: openSh } = await db.from("shifts").select("*").eq("status", "buka").order("id", { ascending: false }).limit(1).maybeSingle();
   if (openSh) {
     if (Number(openSh.opened_by) === Number(userId)) {
-      sh = openSh;
+      foundSh = openSh;
     } else {
       const { data: opener } = openSh.opened_by ? await db.from("users").select("username,full_name").eq("id", Number(openSh.opened_by)).maybeSingle() : { data: null };
       warning = `Shift #${openSh.id} dibuka oleh ${opener?.username || opener?.full_name || "kasir lain"}, jadi tidak ditutup otomatis.`;
     }
   }
-  if (!sh) {
+  if (!foundSh) {
     const cutoff = new Date(Date.now() - 18 * 3600_000).toISOString();
-    sh = (await db.from("shifts").select("*").eq("status", "tutup").or(`opened_by.eq.${userId},closed_by.eq.${username}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle()).data;
+    foundSh = (await db.from("shifts").select("*").eq("status", "tutup").or(`opened_by.eq.${userId},closed_by.eq.${username}`).gte("opened_at", cutoff).order("id", { ascending: false }).limit(1).maybeSingle()).data;
   }
-  if (!sh) return { shift_auto_closed: false, shift_warning: warning, shift_report: null };
+  if (!foundSh) return { shift_auto_closed: false, shift_warning: warning, shift_report: null };
+  let sh: Record<string, unknown> = foundSh;
   const [txsR, salesR, expsR, brR] = await Promise.all([
     db.from("transactions").select("id,pc_name,kind,tier,duration_minutes,amount_paid,discount_amount,pay_method,cashier,note,is_void,sold_at").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
     db.from("pos_sales").select("id,pay_method,seat,note,total,cashier,sold_at,pos_sale_items(nama,qty,harga,subtotal)").eq("shift_id", sh.id).order("sold_at", { ascending: true }),
