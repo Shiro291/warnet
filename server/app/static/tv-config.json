@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "server_url": "https://premiumgaming.vercel.app",
+  "api_base": "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/member-api",
+  "poll_active_ms": 60000,
+  "poll_idle_bridge_ms": 300000,
+  "backoff_min_ms": 60000,
+  "backoff_max_ms": 600000,
+  "bridge_fresh_ms": 120000,
+  "config_fetch_ms": 1800000,
+  "sleep_on_expire": true
+}

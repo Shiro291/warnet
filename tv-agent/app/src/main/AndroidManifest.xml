@@ -63,6 +63,14 @@
         </receiver>
 
         <receiver
+            android:name=".PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".AdminReceiver"
             android:label="Premium Gaming TV Device Admin"
             android:permission="android.permission.BIND_DEVICE_ADMIN"

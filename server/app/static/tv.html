@@ -363,8 +363,14 @@ async function poll() {
     if (d.layar === "berjalan") { ST.latchedHabis = false; ST.habisAt = 0; }
     else if (d.layar === "siaga" && !ST.latchedHabis) { ST.habisAt = 0; }
     quotaBackoffMs = 0;
-    if (window.WarnetTvBridge && typeof window.WarnetTvBridge.onStatusUpdate === "function") {
-      try { window.WarnetTvBridge.onStatusUpdate(String(ST.layar), Math.max(0, Math.floor(Number(ST.sisa) || 0))); } catch (e) {}
+    if (window.WarnetTvBridge) {
+      try {
+        if (typeof window.WarnetTvBridge.onStatusUpdateV2 === "function") {
+          window.WarnetTvBridge.onStatusUpdateV2(String(ST.layar), Math.max(0, Math.floor(Number(ST.sisa) || 0)), !!ST.isPaused);
+        } else if (typeof window.WarnetTvBridge.onStatusUpdate === "function") {
+          window.WarnetTvBridge.onStatusUpdate(String(ST.layar), Math.max(0, Math.floor(Number(ST.sisa) || 0)));
+        }
+      } catch (e) {}
     }
     $("#cafe").textContent = d.cafe_name || "Premium Gaming";
     $("#unit").textContent = ST.unit;

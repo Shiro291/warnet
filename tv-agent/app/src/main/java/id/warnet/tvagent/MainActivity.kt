@@ -32,8 +32,8 @@ class MainActivity : Activity() {
 
     private lateinit var webView: WebView
     private val prefs by lazy { getSharedPreferences("warnet_tv", Context.MODE_PRIVATE) }
-    private val defaultDash = "https://premiumgaming.vercel.app"
-    private val defaultApi = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/member-api"
+    private val defaultDash = TvRemoteConfig.DEFAULT_SERVER_URL
+    private val defaultApi = TvRemoteConfig.DEFAULT_API_BASE
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -89,8 +89,8 @@ class MainActivity : Activity() {
 
         val url = prefs.getString("server_url", "") ?: ""
         val oldApi = prefs.getString("api_base", "") ?: ""
-        if (oldApi.contains("dgmltfhweiisxadmvhpm.supabase.co")) {
-            prefs.edit().putString("api_base", oldApi.replace("dgmltfhweiisxadmvhpm.supabase.co", "nnnsffafzfjgmzjimzul.supabase.co")).apply()
+        if (oldApi.contains(TvRemoteConfig.LEGACY_SUPA_HOST)) {
+            prefs.edit().putString("api_base", oldApi.replace(TvRemoteConfig.LEGACY_SUPA_HOST, TvRemoteConfig.NEW_SUPA_HOST)).apply()
         }
         if (url.isEmpty()) {
             prefs.edit().putString("server_url", defaultDash).putString("api_base", defaultApi).apply()
@@ -100,7 +100,7 @@ class MainActivity : Activity() {
         }
 
         // If session is already active (berjalan), immediately stay out of the way of HDMI.
-        if (!prefs.getBoolean("tv_locked", true)) {
+        if (TvSessionState.shouldStayUnlocked(prefs)) {
             moveTaskToBack(true)
         } else {
             loadUnitUrl(force = true)
@@ -141,7 +141,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadUnitUrl(force: Boolean) {
-        val base = (prefs.getString("server_url", defaultDash) ?: defaultDash).trimEnd('/')
+        val base = TvRemoteConfig.serverUrl(prefs)
         val tok = prefs.getString("tv_token", "") ?: ""
         val target = if (tok.isNotEmpty()) "$base/tv/$tok" else "$base/tv"
         if (force || webView.url != target) webView.loadUrl(target)
@@ -228,6 +228,17 @@ class MainActivity : Activity() {
                 setPackage(packageName)
                 putExtra(TvAgentService.EXTRA_LAYAR, layar.trim())
                 putExtra(TvAgentService.EXTRA_SISA, sisaDetik)
+            }
+            sendBroadcast(i)
+        }
+
+        @JavascriptInterface
+        fun onStatusUpdateV2(layar: String, sisaDetik: Long, isPaused: Boolean) {
+            val i = Intent(TvAgentService.ACTION_STATUS_SYNC).apply {
+                setPackage(packageName)
+                putExtra(TvAgentService.EXTRA_LAYAR, layar.trim())
+                putExtra(TvAgentService.EXTRA_SISA, sisaDetik)
+                putExtra(TvAgentService.EXTRA_PAUSED, isPaused)
             }
             sendBroadcast(i)
         }

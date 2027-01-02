@@ -55,6 +55,8 @@ const PLAIN_ASSETS = [
 for (const asset of PLAIN_ASSETS) {
   await copyFile(new URL(asset, STATIC_SRC), new URL(asset, OUT_STATIC));
 }
+// Root-level remote config for Android TV agent (read once per 30m or on backend error)
+await copyFile(new URL("tv-config.json", STATIC_SRC), new URL("tv-config.json", OUT_DIR));
 
 // 3. Process HTML pages: inject BUILD_API_BASE, rewrite JS refs to hashed names, extract inline <script>
 const PAGES = ["index.html", "public.html", "tv.html", "play.html", "invoice.html"];

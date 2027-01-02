@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
@@ -33,11 +34,11 @@ class TvAgentService : Service() {
         const val ACTION_STATUS_SYNC = "id.warnet.tvagent.ACTION_STATUS_SYNC"
         const val EXTRA_LAYAR = "layar"
         const val EXTRA_SISA = "sisa_detik"
-        private const val POLL_ACTIVE_MS = 60_000L
-        private const val POLL_IDLE_BRIDGE_MS = 300_000L
-        private const val BACKOFF_MIN_MS = 60_000L
-        private const val BACKOFF_MAX_MS = 600_000L
-        private const val BRIDGE_FRESH_MS = 120_000L
+        const val EXTRA_PAUSED = "is_paused"
+        const val EXTRA_AFTER_UPDATE = "after_update"
+        private const val UPDATE_PAUSE_MAX_MS = 15_000L
+        private const val CHECKPOINT_NORMAL_SEC = 10L
+        private const val CHECKPOINT_LOW_SEC = 5L
     }
 
     private val pool = Executors.newSingleThreadExecutor()
@@ -46,6 +47,11 @@ class TvAgentService : Service() {
     private var overlayView: TextView? = null
     private var remainingSec = 0L
     private var screenState = "siaga"
+    private var isServerPaused = false
+    private var isUpdatePaused = false
+    private var updatePauseUntilElapsed = 0L
+    private var restoredFromActive = false
+    private var lastCheckpointSec = -1L
     private var lastBridgeSyncAt = 0L
     private var lastHttpPollAt = 0L
     private var preExpireCheckDone = false
@@ -56,20 +62,35 @@ class TvAgentService : Service() {
             if (intent?.action != ACTION_STATUS_SYNC) return
             val newState = intent.getStringExtra(EXTRA_LAYAR) ?: return
             val sisa = intent.getLongExtra(EXTRA_SISA, 0L).coerceAtLeast(0L)
+            val paused = if (intent.hasExtra(EXTRA_PAUSED)) intent.getBooleanExtra(EXTRA_PAUSED, false) else isServerPaused
             lastBridgeSyncAt = System.currentTimeMillis()
-            applyServerState(newState, sisa)
+            applyServerState(newState, sisa, paused, fromServer = true)
         }
     }
 
-    private fun applyServerState(newState: String, sisa: Long) {
+    private fun saveCheckpoint(pausedForUpdate: Boolean) {
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-        prefs.edit().putBoolean("tv_locked", newState != "berjalan").apply()
+        TvSessionState.saveSync(this, prefs, screenState, remainingSec, isServerPaused, pausedForUpdate)
+        lastCheckpointSec = remainingSec
+    }
+
+    private fun applyServerState(newState: String, sisa: Long, paused: Boolean, fromServer: Boolean) {
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
         val prevState = screenState
+        val wasRestoredActive = restoredFromActive
         screenState = newState
-        remainingSec = sisa
+        remainingSec = sisa.coerceAtLeast(0L)
+        isServerPaused = paused
+        if (fromServer) {
+            isUpdatePaused = false
+            updatePauseUntilElapsed = 0L
+            restoredFromActive = false
+            TvSessionState.clearUpdatePauseSync(this, prefs)
+        }
+        saveCheckpoint(pausedForUpdate = isUpdatePaused)
         if (newState != "berjalan" || sisa > 20L) preExpireCheckDone = false
         updateOverlay()
-        if (newState == "berjalan" && prevState != "berjalan") {
+        if (newState == "berjalan" && prevState != "berjalan" && !wasRestoredActive) {
             wakeAndSwitchToHdmi()
         } else if (newState != "berjalan" && prevState == "berjalan") {
             lockTvScreen()
@@ -78,14 +99,29 @@ class TvAgentService : Service() {
 
     private fun nextPollDelayMs(): Long {
         if (backoffMs > 0L) return backoffMs
-        val bridgeFresh = (System.currentTimeMillis() - lastBridgeSyncAt) < BRIDGE_FRESH_MS
-        return if (screenState != "berjalan" && bridgeFresh) POLL_IDLE_BRIDGE_MS else POLL_ACTIVE_MS
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        val bridgeFresh = (System.currentTimeMillis() - lastBridgeSyncAt) < TvRemoteConfig.bridgeFreshMs(prefs)
+        return if (screenState != "berjalan" && bridgeFresh) {
+            TvRemoteConfig.pollIdleBridgeMs(prefs)
+        } else {
+            TvRemoteConfig.pollActiveMs(prefs)
+        }
     }
 
     private val ticker = object : Runnable {
         override fun run() {
-            if (screenState == "berjalan" && remainingSec > 0) {
+            if (isUpdatePaused && SystemClock.elapsedRealtime() >= updatePauseUntilElapsed) {
+                isUpdatePaused = false
+                updatePauseUntilElapsed = 0L
+                saveCheckpoint(pausedForUpdate = false)
+                updateOverlay()
+            }
+            if (screenState == "berjalan" && remainingSec > 0 && !isServerPaused && !isUpdatePaused) {
                 remainingSec--
+                val step = if (remainingSec <= 60L) CHECKPOINT_LOW_SEC else CHECKPOINT_NORMAL_SEC
+                if (lastCheckpointSec < 0L || (lastCheckpointSec - remainingSec) >= step || remainingSec == 0L) {
+                    saveCheckpoint(pausedForUpdate = false)
+                }
                 updateOverlay()
                 // One safety check near expiry so cashier extensions wake up before lock.
                 if (remainingSec == 15L && !preExpireCheckDone && backoffMs == 0L) {
@@ -94,8 +130,8 @@ class TvAgentService : Service() {
                 }
                 if (remainingSec <= 0) {
                     screenState = "habis"
-                    getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-                        .edit().putBoolean("tv_locked", true).apply()
+                    isServerPaused = false
+                    saveCheckpoint(pausedForUpdate = false)
                     lockTvScreen()
                 }
             }
@@ -121,11 +157,54 @@ class TvAgentService : Service() {
         } else {
             registerReceiver(syncReceiver, filter)
         }
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        val snap = TvSessionState.restore(this, prefs, afterUpdateExtra = false)
+        if (snap.hasSavedState) {
+            screenState = snap.layar
+            remainingSec = snap.remainingSec
+            isServerPaused = snap.serverPaused
+            isUpdatePaused = snap.pausedForUpdate
+            restoredFromActive = (snap.layar == "berjalan" && snap.remainingSec > 0L)
+            if (isUpdatePaused) {
+                updatePauseUntilElapsed = SystemClock.elapsedRealtime() + UPDATE_PAUSE_MAX_MS
+            }
+            lastCheckpointSec = remainingSec
+            updateOverlay()
+        }
+
         ui.post(ticker)
-        ui.postDelayed(poller, 8_000L)
+        ui.postDelayed({ pool.execute { maybeRefreshConfig(forceOnError = false) } }, 2_000L)
+        val firstPollDelay = if (restoredFromActive || snap.wasUpdated || snap.pausedForUpdate) 1_500L else 8_000L
+        ui.postDelayed(poller, firstPollDelay)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(EXTRA_AFTER_UPDATE, false) == true) {
+            val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+            val snap = TvSessionState.restore(this, prefs, afterUpdateExtra = true)
+            if (snap.layar == "berjalan" && snap.remainingSec > 0L) {
+                screenState = snap.layar
+                remainingSec = snap.remainingSec
+                isServerPaused = snap.serverPaused
+                isUpdatePaused = true
+                restoredFromActive = true
+                updatePauseUntilElapsed = SystemClock.elapsedRealtime() + UPDATE_PAUSE_MAX_MS
+                lastCheckpointSec = remainingSec
+                updateOverlay()
+            }
+            ui.removeCallbacks(poller)
+            ui.postDelayed(poller, 1_500L)
+        }
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        saveCheckpoint(pausedForUpdate = (screenState == "berjalan" && remainingSec > 0L))
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
+        saveCheckpoint(pausedForUpdate = (screenState == "berjalan" && remainingSec > 0L))
         runCatching { unregisterReceiver(syncReceiver) }
         ui.removeCallbacks(ticker)
         ui.removeCallbacks(poller)
@@ -149,11 +228,41 @@ class TvAgentService : Service() {
         startForeground(101, notif)
     }
 
+    private fun maybeRefreshConfig(forceOnError: Boolean): Boolean {
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        val res = TvRemoteConfig.refreshIfDue(prefs, forceOnError)
+        if (res.serverUrlChanged) {
+            ui.post {
+                if (screenState != "berjalan") {
+                    sendBroadcast(Intent(MainActivity.ACTION_LOCK_SHOW).setPackage(packageName))
+                }
+            }
+        }
+        if (res.apiBaseChanged) {
+            backoffMs = 0L
+            lastHttpPollAt = 0L
+            ui.post {
+                ui.removeCallbacks(poller)
+                ui.postDelayed(poller, 2_000L)
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun bumpBackoff(prefs: android.content.SharedPreferences): Long {
+        val min = TvRemoteConfig.backoffMinMs(prefs)
+        val max = TvRemoteConfig.backoffMaxMs(prefs)
+        backoffMs = if (backoffMs == 0L) min else (backoffMs * 2L).coerceAtMost(max)
+        return backoffMs
+    }
+
     private fun pollServer() {
         val now = System.currentTimeMillis()
         if (now - lastHttpPollAt < 5_000L) return
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-        val base = (prefs.getString("api_base", "") ?: prefs.getString("server_url", "") ?: "").trimEnd('/')
+        if (maybeRefreshConfig(forceOnError = false)) return
+        val base = TvRemoteConfig.apiBase(prefs)
         val token = prefs.getString("tv_token", "") ?: ""
         if (base.isEmpty() || token.isEmpty()) return
         lastHttpPollAt = now
@@ -170,17 +279,22 @@ class TvAgentService : Service() {
                 val json = JSONObject(conn!!.inputStream.bufferedReader().readText())
                 val newState = json.optString("layar", "siaga")
                 val sisa = json.optLong("sisa_detik", 0L)
-                ui.post { applyServerState(newState, sisa) }
-            } else if (code == 402 || code == 429) {
-                // Stop hammering Supabase on quota block / rate limit.
-                backoffMs = if (backoffMs == 0L) BACKOFF_MIN_MS else (backoffMs * 2L).coerceAtMost(BACKOFF_MAX_MS)
-                ui.post {
-                    ui.removeCallbacks(poller)
-                    ui.postDelayed(poller, backoffMs)
+                val paused = json.optBoolean("is_paused", false)
+                ui.post { applyServerState(newState, sisa, paused, fromServer = true) }
+            } else if (code == 402 || code == 429 || code == 404) {
+                // Stop hammering Supabase on quota block / rate limit and check remote config for failover.
+                if (!maybeRefreshConfig(forceOnError = true)) {
+                    val waitMs = bumpBackoff(prefs)
+                    ui.post {
+                        ui.removeCallbacks(poller)
+                        ui.postDelayed(poller, waitMs)
+                    }
                 }
             }
         }.onFailure {
-            backoffMs = if (backoffMs == 0L) BACKOFF_MIN_MS else (backoffMs * 2L).coerceAtMost(BACKOFF_MAX_MS)
+            if (!maybeRefreshConfig(forceOnError = true)) {
+                bumpBackoff(prefs)
+            }
         }
         runCatching { conn?.disconnect() }
     }
@@ -315,11 +429,14 @@ class TvAgentService : Service() {
         val h = remainingSec / 3600
         val m = (remainingSec % 3600) / 60
         val s = remainingSec % 60
-        val txt = if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        val timeTxt = if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        val pausedNow = isUpdatePaused || isServerPaused
+        val txt = if (pausedNow) "|| $timeTxt" else timeTxt
         overlayView?.apply {
             text = txt
             setTextColor(
                 when {
+                    pausedNow -> Color.parseColor("#fbbf24")
                     remainingSec <= 60 -> Color.parseColor("#f472b6")
                     remainingSec <= 300 -> Color.parseColor("#fbbf24")
                     else -> Color.parseColor("#38bdf8")
