@@ -96,6 +96,7 @@ function header(title, active){
 
 function promoBonusText(p) {
   const parts = [];
+  if (p.jenis === "nominal" && Number(p.nilai || 0) > 0) parts.push(`Hemat ${rp(p.nilai)}`);
   if (p.bonus_minutes > 0) parts.push(`+${p.bonus_minutes >= 60 && p.bonus_minutes % 60 === 0 ? (p.bonus_minutes/60) + " jam" : p.bonus_minutes + " mnt"} waktu GRATIS`);
   if (Array.isArray(p.bonus_items_json)) {
     p.bonus_items_json.forEach(it => {
@@ -103,6 +104,24 @@ function promoBonusText(p) {
     });
   }
   return parts.join(" + ") || "Bonus spesial";
+}
+
+function renderMemberPackages(pkgs) {
+  const list = pkgs || [];
+  if (!list.length) return "";
+  const upcoming = list.some(x => x.starts_at && new Date(x.starts_at).getTime() > Date.now());
+  const groups = ["Silver", "Gold", "VIP"].map(lbl => ({ lbl, rows: list.filter(x => x.tier_label === lbl) })).filter(g => g.rows.length);
+  return `<div class="card"><b>Paket Member Bulanan (Masa Aktif 30 Hari)${upcoming ? ` <span style="font-size:11px;color:#fde68a;font-weight:600">· Berlaku mulai 6 Jan 2027</span>` : ""}</b>
+    <div class="promo-grid">${groups.map(g => `
+      <div class="promo-card" style="background:var(--panel2);border-color:var(--line-strong)">
+        <span class="tag">${esc(g.lbl.toUpperCase())} · ${esc(g.rows[0].hours)} JAM / 30 HARI</span>
+        ${g.rows.map(r => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px;margin-top:6px;border-bottom:1px dashed var(--line);padding-bottom:4px">
+          <span><b>${esc(String(r.console_model || "").toUpperCase())}</b>${r.fnb_voucher_rp > 0 ? `<br><small style="margin:0;color:#86efac">+Voucher F&amp;B ${rp(r.fnb_voucher_rp)}</small>` : ""}</span>
+          <b style="color:#7dd3fc;white-space:nowrap">${rp(r.price)}</b>
+        </div>`).join("")}
+      </div>`).join("")}</div>
+    <small style="display:block;color:var(--muted);margin-top:8px">Paket member berlaku selama 30 hari terhitung sejak pembayaran. Daftar/beli langsung di kasir.</small>
+  </div>`;
 }
 
 function renderPromoCards(promos) {
@@ -177,6 +196,7 @@ async function renderBillboard(){
     const pct = promo ? Math.round(((t.normal_price_per_hour - t.price_per_hour) / t.normal_price_per_hour) * 100) : 0;
     return `<div class="unit available" style="cursor:default"><b>${esc(t.tier_name)}${promo ? ` <span style="font-size:10px;color:#fca5a5">-${pct}%</span>` : ""}</b><div class="st" style="color:var(--text)">${rp(t.price_per_hour)} / jam</div></div>`;
   }).join("")}</div></div>`;
+  html += renderMemberPackages(res.member_packages || []);
   const menu = res.public_menu || [];
   if (menu.length) {
     html += `<div class="card" id="menu"><b>Menu Makanan &amp; Minuman (${menu.length})</b>
@@ -221,10 +241,10 @@ async function renderBooking(){
       <label for="bk-start">Jam Mulai (09:00 – 02:00 WIB)</label><input id="bk-start" type="datetime-local" value="${defaultStart}">
       <label for="bk-dur">Durasi Bermain</label><select id="bk-dur">
         <option value="60">1 Jam</option>
-        <option value="120" selected>2 Jam (+30m &amp; Es Teh/Kopi)</option>
-        <option value="180">3 Jam (+30m &amp; Es Teh/Kopi)</option>
-        <option value="240">4 Jam (+1 Jam, Es Teh/Kopi &amp; Indomie)</option>
-        <option value="360">6 Jam (+2 Jam, 2 Es Teh/Kopi &amp; Indomie)</option>
+        <option value="120" selected>2 Jam</option>
+        <option value="180">3 Jam</option>
+        <option value="240">4 Jam</option>
+        <option value="360">6 Jam</option>
       </select>
       <div id="bk-prev" class="prev-box" aria-live="polite"></div>
       <div class="hp-field" aria-hidden="true"><label for="bk-website">Website</label><input id="bk-website" tabindex="-1" autocomplete="off"></div>
@@ -257,11 +277,13 @@ async function renderBooking(){
       const dur = Number(document.getElementById("bk-dur").value || 120);
       const prevEl = document.getElementById("bk-prev");
       if (!unit || !prevEl) return;
-      const fullEst = Math.round(((Number(unit.price_per_hour || 10000) * dur) / 60) / 100) * 100;
-      const dpAmt = Math.max(10_000, Math.round((fullEst * 0.3) / 1000) * 1000);
+      const fullEstRaw = Math.round(((Number(unit.price_per_hour || 10000) * dur) / 60) / 100) * 100;
       const pr = matchPromoFor(promos, dur, unit.console_model || unit.name);
+      const discRp = pr && pr.jenis === "nominal" ? Math.max(0, Number(pr.nilai || 0)) : 0;
+      const fullEst = Math.max(0, fullEstRaw - discRp);
+      const dpAmt = Math.max(10_000, Math.round((fullEst * 0.3) / 1000) * 1000);
       prevEl.innerHTML = `<b>${esc(unit.name)}</b> · ${dur/60} jam (${rp(unit.price_per_hour)}/jam${unit.happy_hour_name ? ` — ${esc(unit.happy_hour_name)}` : ""})<br>
-        Estimasi Total: <b>${rp(fullEst)}</b> · DP 30%: <b style="color:#7dd3fc">${rp(dpAmt)}</b>
+        Estimasi Total: <b>${rp(fullEst)}</b>${discRp ? ` <span style="color:#86efac">(Hemat ${rp(discRp)})</span>` : ""} · DP 30%: <b style="color:#7dd3fc">${rp(dpAmt)}</b>
         ${pr ? `<div style="color:#d8b4fe;margin-top:4px;font-weight:600">Bonus Otomatis: ${esc(promoBonusText(pr))}</div>` : ""}`;
     };
     document.querySelectorAll("#bk-floor .unit").forEach(btn => {

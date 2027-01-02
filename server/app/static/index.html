@@ -704,7 +704,8 @@ function apiUrl(path, method) {
       p === "/api/pricing/quote" ||
       /^\/api\/pcs\/\d+\/sessions$/.test(p) ||
       /^\/api\/sessions\/\d+\/(end|extend|reduce|pause|resume|bonus|save-time|attach-member)$/.test(p) ||
-      /^\/api\/members\/\d+\/topup$/.test(p) ||
+      /^\/api\/members\/\d+\/(topup|buy-package)$/.test(p) ||
+      p === "/api/member-packages" ||
       p.startsWith("/api/shifts") ||
       /^\/api\/self-orders\/\d+\/approve$/.test(p) ||
       p === "/api/transactions" ||
@@ -1057,6 +1058,7 @@ async function renderLanding() {
         pBanner.innerHTML = promos.length ? promos.map(pr => {
           const exp = pr.expires_at ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(pr.expires_at)) : "";
           const bParts = [];
+          if (pr.jenis === "nominal" && Number(pr.nilai || 0) > 0) bParts.push(`Hemat ${fmtMoney(pr.nilai)}`);
           if (pr.bonus_minutes > 0) bParts.push(`Gratis ${pr.bonus_minutes >= 60 && pr.bonus_minutes % 60 === 0 ? (pr.bonus_minutes/60) + " jam" : pr.bonus_minutes + " mnt"}`);
           if (Array.isArray(pr.bonus_items_json)) pr.bonus_items_json.forEach(it => { if (it && it.label) bParts.push(`${it.qty || 1}x ${it.label}`); });
           else if (pr.bonus_product_nama) bParts.push(`${pr.bonus_product_qty || 1}x ${pr.bonus_product_nama}`);

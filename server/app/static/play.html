@@ -307,16 +307,22 @@ function renderNeedsTime(res) {
   </div>`;
 
   const syncCost = () => {
-    const c = calc();
+    const isPs45 = /ps[45]/i.test(String((u && (u.console_model || u.name)) || ""));
+    const now = Date.now();
+    const oldPromo = isPs45 && now <= Date.parse("2027-01-05T16:59:59Z");
+    const newPromo = isPs45 && now >= Date.parse("2027-01-05T17:00:00Z");
+    const disc = newPromo ? (mins >= 360 ? 20000 : mins >= 240 ? 10000 : mins >= 120 ? 5000 : 0) : 0;
+    const c = Math.max(0, calc() - disc);
     $("#est-cost").textContent = rp(c);
     $("#pay-saldo").disabled = (m.saldo || 0) < c;
     const ph = $("#tv-promo-hint");
     if (ph) {
-      const isPs45 = /ps[45]/i.test(String((u && (u.console_model || u.name)) || ""));
-      const validPromo = isPs45 && Date.now() <= Date.parse("2027-01-05T16:59:59Z");
-      if (validPromo && mins >= 360) { ph.hidden = false; ph.textContent = "Bonus Promo: +2 Jam GRATIS + 2x Es Teh/Kopi + 1x Indomie!"; }
-      else if (validPromo && mins >= 240) { ph.hidden = false; ph.textContent = "Bonus Promo: +1 Jam GRATIS + 1x Es Teh/Kopi + 1x Indomie!"; }
-      else if (validPromo && mins >= 120) { ph.hidden = false; ph.textContent = "Bonus Promo: +30 Menit GRATIS + 1x Es Teh/Kopi!"; }
+      if (oldPromo && mins >= 360) { ph.hidden = false; ph.textContent = "Bonus Promo: +2 Jam GRATIS + 2x Es Teh/Kopi + 1x Indomie!"; }
+      else if (oldPromo && mins >= 240) { ph.hidden = false; ph.textContent = "Bonus Promo: +1 Jam GRATIS + 1x Es Teh/Kopi + 1x Indomie!"; }
+      else if (oldPromo && mins >= 120) { ph.hidden = false; ph.textContent = "Bonus Promo: +30 Menit GRATIS + 1x Es Teh/Kopi!"; }
+      else if (newPromo && mins >= 360) { ph.hidden = false; ph.textContent = "Paket Hemat: Diskon Rp 20.000 + Es Teh Manis & Indomie GRATIS!"; }
+      else if (newPromo && mins >= 240) { ph.hidden = false; ph.textContent = "Paket Hemat: Diskon Rp 10.000 + Es Teh Manis & Kopi Hitam GRATIS!"; }
+      else if (newPromo && mins >= 120) { ph.hidden = false; ph.textContent = "Paket Hemat: Diskon Rp 5.000 + Es Teh Manis GRATIS!"; }
       else { ph.hidden = true; }
     }
   };

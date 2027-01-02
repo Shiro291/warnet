@@ -284,6 +284,7 @@
 
   // ---- Unit Card Quick Actions & Tab Badges (synchronous, zero layout shift!) ----
   const PROMO_2J_END_MS = new Date("2027-01-05T16:59:59Z").getTime();
+  const JAN6_START_MS = new Date("2027-01-05T17:00:00Z").getTime();
   function renderBookingBanner() {
     const gridBar = el("grid-bar");
     if (!gridBar) return;
@@ -302,10 +303,17 @@
     bn.querySelector("#ae-bk-open").addEventListener("click", openBookingsModal);
   }
   function promo2jLabelFor(p) {
-    const active = Date.now() <= PROMO_2J_END_MS;
+    const now = Date.now();
     const cm = String((p && (p.console_model || p.name)) || "").toLowerCase();
-    const eligible = active && (cm.includes("ps4") || cm.includes("ps5"));
-    return { eligible, text: eligible ? "+2J (+30m+Minum)" : "+2 Jam", bonusMin: eligible ? 30 : 0 };
+    const isPs45 = cm.includes("ps4") || cm.includes("ps5");
+    if (!isPs45) return { eligible: false, text: "+2 Jam", bonusMin: 0, discountRp: 0, note: "" };
+    if (now <= PROMO_2J_END_MS) {
+      return { eligible: true, text: "+2J (+30m+Minum)", bonusMin: 30, discountRp: 0, note: " + Es Teh/Kopi" };
+    }
+    if (now >= JAN6_START_MS) {
+      return { eligible: true, text: "+2J (Hemat 5k+Teh)", bonusMin: 0, discountRp: 5000, note: " + Es Teh Manis" };
+    }
+    return { eligible: false, text: "+2 Jam", bonusMin: 0, discountRp: 0, note: "" };
   }
   function estPriceFor(p, mins) {
     const tiers = (window.S && window.S.tiers) || [];
@@ -317,11 +325,13 @@
   }
   function openQuickPayModal(p, mins, isExtend) {
     const est = estPriceFor(p, mins);
-    const pr = mins >= 120 ? promo2jLabelFor(p) : { eligible: false, bonusMin: 0 };
+    const pr = mins >= 120 ? promo2jLabelFor(p) : { eligible: false, bonusMin: 0, discountRp: 0, note: "" };
+    const netPrice = Math.max(0, est.price - (pr.discountRp || 0));
     openModal(`${isExtend ? "Tambah Waktu" : "Mulai Sesi"} · ${p.name}`, `
       <div class="ae-kpi" style="margin-bottom:12px">
-        <small>${escHtml(est.tierName)} · ${mins / 60} Jam${pr.bonusMin ? ` + ${pr.bonusMin}m GRATIS` : ""}</small>
-        <b>${est.price ? rp(est.price) : "Sesuai tarif aktif"}</b>
+        <small>${escHtml(est.tierName)} · ${mins / 60} Jam${pr.bonusMin ? ` + ${pr.bonusMin}m GRATIS` : ""}${pr.note ? escHtml(pr.note) : ""}</small>
+        <b>${est.price ? rp(netPrice) : "Sesuai tarif aktif"}</b>
+        ${pr.discountRp && est.price ? `<div style="font-size:11.5px;color:#86efac">Hemat ${rp(pr.discountRp)} (normal ${rp(est.price)})</div>` : ""}
       </div>
       <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Pilih metode pembayaran:</div>
       <div class="ae-grid2">
@@ -773,7 +783,7 @@
     const jan6 = new Date("2027-01-06T00:00:00+07:00").getTime() - Date.now();
     const daysLeft = Math.max(0, Math.ceil(jan6 / 86400_000));
     openModal("Kalender Promo & Happy Hour", `
-      <div class="ae-kpi" style="margin-bottom:12px"><small>Transisi Promo -> Poin Member 10%</small><b style="font-size:15px">${daysLeft > 0 ? `${daysLeft} hari menuju 6 Jan 2027` : "Program Poin 10% AKTIF!"}</b><div style="font-size:11.5px;color:var(--muted)">PROMO2J30M berakhir 5 Jan 2027 23:59 WIB · Poin mulai 6 Jan 2027 00:00 WIB</div></div>
+      <div class="ae-kpi" style="margin-bottom:12px"><small>Transisi Promo -> Paket Baru &amp; Poin 10%</small><b style="font-size:15px">${daysLeft > 0 ? `${daysLeft} hari menuju 6 Jan 2027` : "Harga Baru, Paket Hemat & Poin 10% AKTIF!"}</b><div style="font-size:11.5px;color:var(--muted)">${daysLeft > 0 ? "Promo lama berakhir 5 Jan 2027 23:59 WIB · Harga baru (7k/15k/25k), paket hemat, member bulanan & poin 10% mulai 6 Jan 2027 00:00 WIB" : "Tarif reguler PS3 7k · PS4 15k · PS5 25k/jam · Paket 2/4/6 jam + F&B · Poin 10% aktif!"}</div></div>
       <div style="background:var(--surface2);padding:12px;border-radius:10px;border:1px solid var(--line);margin-bottom:12px">
         <div class="ae-grid2">
           <input class="ae-inp" id="ae-hh-name" placeholder="Nama (mis. Happy Hour Pagi)">
@@ -803,7 +813,11 @@
     });
     el("ae-wa-bcast").addEventListener("click", async () => {
       try {
-        const res = await req(WA_API, "/api/wa/send-promo", { method: "POST", body: { promo_judul: "Main 2 Jam Gratis 30 Menit!", promo_detail: "Berlaku untuk PS4 & PS5 s/d 5 Januari 2027. Mulai 6 Jan 2027 poin member 10% otomatis aktif!", berlaku_sampai: "5 Januari 2027" } });
+        const isJan6 = Date.now() >= JAN6_START_MS;
+        const payload = isJan6
+          ? { promo_judul: "Paket Hemat PS4/PS5 & Poin Member 10%!", promo_detail: "PS4 2j Rp25k (+Es Teh), 4j Rp50k (+Es Teh+Kopi), 6j Rp70k (+Es Teh+Indomie). PS5 2j Rp45k, 4j Rp90k, 6j Rp130k. Bonus poin member 10% tiap pembelian waktu!", berlaku_sampai: "Promo Berjalan" }
+          : { promo_judul: "Main 2 Jam Gratis 30 Menit!", promo_detail: "Berlaku untuk PS4 & PS5 s/d 5 Januari 2027. Mulai 6 Jan 2027 harga normal, paket hemat baru & poin member 10% otomatis aktif!", berlaku_sampai: "5 Januari 2027" };
+        const res = await req(WA_API, "/api/wa/send-promo", { method: "POST", body: payload });
         toastMsg(`Broadcast selesai: ${res.sent} terkirim, ${res.failed} gagal`, "ok");
       } catch (e) { toastMsg(e.message, "err"); }
     });

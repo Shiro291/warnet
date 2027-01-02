@@ -577,11 +577,16 @@ window.loadPromosTab = async function () {
     };
     const ruleText = (v) => {
       const minLbl = v.min_minutes ? `Min. main ${v.min_minutes >= 60 ? (Math.round(v.min_minutes / 6) / 10) + " jam" : v.min_minutes + " mnt"}` : "Tanpa minimum";
-      let bonus = "";
-      if (v.bonus_minutes > 0) bonus = `Gratis ${v.bonus_minutes} mnt`;
-      else if (v.bonus_product_id) bonus = `Gratis ${v.bonus_product_qty || 1}x ${v.bonus_product_nama || "Item F&B"}`;
-      else if (v.jenis === "persen") bonus = `Diskon ${v.nilai}%`;
-      else bonus = `Diskon ${fmtMoney(v.nilai)}`;
+      const parts = [];
+      if (v.jenis === "persen" && Number(v.nilai || 0) > 0) parts.push(`Diskon ${v.nilai}%`);
+      else if (v.jenis === "nominal" && Number(v.nilai || 0) > 0) parts.push(`Diskon ${fmtMoney(v.nilai)}`);
+      if (v.bonus_minutes > 0) parts.push(`Gratis ${v.bonus_minutes} mnt`);
+      if (Array.isArray(v.bonus_items_json) && v.bonus_items_json.length) {
+        v.bonus_items_json.forEach(it => { if (it && (it.label || it.nama)) parts.push(`Gratis ${it.qty || 1}x ${it.label || it.nama}`); });
+      } else if (v.bonus_product_id) {
+        parts.push(`Gratis ${v.bonus_product_qty || 1}x ${v.bonus_product_nama || "Item F&B"}`);
+      }
+      const bonus = parts.join(" + ") || "Bonus spesial";
       const extra = [v.kelipatan ? "kelipatan" : "sekali", v.auto_apply ? "otomatis" : "kode manual"].join(" · ");
       return `${minLbl} -> ${bonus} (${extra})`;
     };
@@ -762,10 +767,10 @@ async function loadMembersTab() {
         </div>
         <table><thead><tr><th>Kode / Nama</th><th class="num">Saldo</th><th class="num">Simpan Waktu</th><th>Aksi</th></tr></thead><tbody>
           ${mRes.members.map(m => `<tr>
-            <td><b>${esc(m.nama)}</b> <span class="badge">${esc(m.tier)} ${m.discount_pct ? m.discount_pct+"%" : ""}</span><div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA terenkripsi" : "-")} · Poin ${Number(m.poin || 0).toLocaleString("id-ID")} pt (aktif 6 Jan 2027)</div></td>
+            <td><b>${esc(m.nama)}</b> <span class="badge">${esc(m.tier)} ${m.discount_pct ? m.discount_pct+"%" : ""}</span><div class="small muted">${esc(m.kode)} · ${isOwnerRole() ? esc(m.hp || "-") : (m.has_wa ? "WA terenkripsi" : "-")} · Poin ${Number(m.poin || 0).toLocaleString("id-ID")} pt${Date.now() < Date.parse("2027-01-05T17:00:00Z") ? " (aktif 6 Jan 2027)" : ""}</div></td>
             <td class="num">${fmtMoney(m.saldo)}</td>
             <td class="num">${m.saved_minutes} mnt</td>
-            <td><button class="small" data-topup="${m.id}">+ Saldo</button></td>
+            <td style="white-space:nowrap"><button class="small" data-topup="${m.id}">+ Saldo</button> <button class="small primary" data-buypkg="${m.id}" data-mpname="${esc(m.nama)}">Paket</button></td>
           </tr>`).join("")}
         </tbody></table>
       </div>
@@ -791,6 +796,40 @@ async function loadMembersTab() {
     await api("/api/members", { method: "POST", body: JSON.stringify({ nama: $("#mb-nama").value, hp: $("#mb-hp").value || null, tier: $("#mb-tier").value, discount_pct: +$("#mb-disc").value || 0 }) });
     toast("Member ditambahkan", "ok"); loadMembersTab();
   };
+  el.querySelectorAll("[data-buypkg]").forEach(b => b.onclick = async () => {
+    try {
+      const pRes = await api("/api/member-packages");
+      const pkgs = pRes.packages || [];
+      if (!pkgs.length) return toast("Belum ada paket member bulanan.", "err");
+      const mId = Number(b.dataset.buypkg), mName = b.dataset.mpname || "Member";
+      const form = await uiFormModal({
+        title: `Paket Member Bulanan · ${mName}`,
+        okText: "Proses Pembayaran",
+        fields: [
+          {
+            name: "package_id",
+            label: "Pilih Paket (Masa Aktif 30 Hari)",
+            type: "select",
+            value: String(pkgs[0].id),
+            options: pkgs.map(pk => ({
+              value: String(pk.id),
+              label: `${pk.tier_label} ${String(pk.console_model || "").toUpperCase()} (${pk.hours}j) — ${fmtMoney(pk.price)}${pk.fnb_voucher_rp ? " + Voucher F&B " + fmtMoney(pk.fnb_voucher_rp) : ""}${pk.active_now ? "" : " [Aktif 6 Jan]"}`,
+            })),
+          },
+          { name: "pay_method", label: "Metode Pembayaran", type: "select", value: "tunai", options: [{ value: "tunai", label: "Tunai (Laci)" }, { value: "qris", label: "QRIS" }, { value: "transfer", label: "Transfer" }] },
+          { name: "note", label: "Catatan (opsional)", type: "text", placeholder: "mis. lunas di kasir" },
+        ],
+      });
+      if (!form) return;
+      const res = await api(`/api/members/${mId}/buy-package`, {
+        method: "POST",
+        body: JSON.stringify({ package_id: Number(form.package_id), pay_method: form.pay_method, note: form.note || null }),
+      });
+      const vMsg = res.fnb_voucher_code ? ` · Kode Voucher F&B: ${res.fnb_voucher_code} (${fmtMoney(res.fnb_voucher_rp)})` : "";
+      toast(`Paket ${res.tier_label} ${String(res.console_model || "").toUpperCase()} aktif (+${res.hours}j, 30 hari)${vMsg}`, "ok", 9000);
+      loadMembersTab();
+    } catch (e) { toast(e.message, "err"); }
+  });
   el.querySelectorAll("[data-topup]").forEach(b => b.onclick = async () => {
     const form = await uiFormModal({
       title: "Top-up Saldo Member",
