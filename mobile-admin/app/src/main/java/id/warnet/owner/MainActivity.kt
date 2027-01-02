@@ -27,18 +27,21 @@ class MainActivity : Activity() {
     private var fileUploadCb: ValueCallback<Array<Uri>>? = null
 
     private val defaultDash = "https://premiumgaming.vercel.app/login"
-    private val defaultApi = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/ops-api"
+    private val defaultApi = QrisNotifListener.DEFAULT_API_BASE
     private val fileReqCode = 1001
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if ((prefs.getString("dashboard_url", "") ?: "").isEmpty()) {
-            prefs.edit()
-                .putString("dashboard_url", defaultDash)
-                .putString("api_base", defaultApi)
-                .apply()
+            prefs.edit().putString("dashboard_url", defaultDash).apply()
         }
+        QrisNotifListener.migrateApiBase(this)
         requirePinThenLoad()
+    }
+
+    private fun isNotifListenerGranted(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
+        return enabled.contains(packageName)
     }
 
     private fun sha256(s: String): String =
@@ -51,7 +54,7 @@ class MainActivity : Activity() {
             hint = if (savedHash == null) "Buat PIN Keamanan (4-8 angka)" else "Masukkan PIN Keamanan"
         }
         AlertDialog.Builder(this)
-            .setTitle("Premium Gaming Owner v1.5")
+            .setTitle("Premium Gaming Owner v1.6")
             .setView(input)
             .setCancelable(false)
             .setPositiveButton("Masuk") { _, _ ->
@@ -99,7 +102,12 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("notif_enabled", false)
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean("notif_enabled", checked).apply()
-                if (checked) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                if (checked && !isNotifListenerGranted()) {
+                    Toast.makeText(this@MainActivity, "Aktifkan izin 'Premium Gaming QRIS Listener'", Toast.LENGTH_LONG).show()
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                } else if (checked) {
+                    Toast.makeText(this@MainActivity, "Listener QRIS aktif (termasuk ShopeePay)", Toast.LENGTH_SHORT).show()
+                }
             }
         }
         val reloadBtn = Button(this).apply {
@@ -168,28 +176,89 @@ class MainActivity : Activity() {
     }
 
     private fun showConfigDialog() {
+        val scroll = ScrollView(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 20, 40, 10)
+        }
+        val statusTv = TextView(this).apply {
+            val granted = isNotifListenerGranted()
+            val secSet = !(prefs.getString("webhook_secret", "") ?: "").isBlank()
+            text = "Izin Notifikasi: ${if (granted) "AKTIF" else "BELUM AKTIF"}\nWebhook Secret: ${if (secSet) "SUDAH DIISI" else "KOSONG (isi dari Tab Operasional)"}\nAplikasi: ShopeePay (com.beeasy.airpay), Shopee Merchant, GoPay, DANA, OVO, BCA, BRI, Mandiri, BNI"
+            setTextColor(if (granted && secSet) Color.parseColor("#86efac") else Color.parseColor("#fde68a"))
+            textSize = 12f
+            setPadding(0, 0, 0, 14)
         }
         val dashIn = EditText(this).apply {
             hint = "URL Dashboard (default: $defaultDash)"
             setText(prefs.getString("dashboard_url", defaultDash))
         }
         val apiIn = EditText(this).apply {
-            hint = "URL API Webhook (default: Supabase portal-api)"
-            setText(prefs.getString("api_base", defaultApi))
+            hint = "URL API Webhook (default: Supabase ops-api)"
+            setText(QrisNotifListener.migrateApiBase(this@MainActivity))
         }
         val secIn = EditText(this).apply {
             hint = "Webhook Secret (dari Tab Operasional -> Order Mandiri)"
             setText(prefs.getString("webhook_secret", ""))
         }
+        val ttsChk = CheckBox(this).apply {
+            text = "Bacakan nominal QRIS masuk (Suara HP Indonesia)"
+            isChecked = prefs.getBoolean("tts_enabled", true)
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 10, 0, 10)
+        }
+        val permBtn = Button(this).apply {
+            text = "Izin Notif"
+            textSize = 11f
+            setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
+        val testBtn = Button(this).apply {
+            text = "Tes Baca Rp3.000"
+            textSize = 11f
+            setOnClickListener {
+                val sampleTitle = "Pembayaran sebesar Rp3.000 diterima"
+                val sampleBody = "Pembayaran sebesar Rp3.000 telah diterima pada transaksi 106285748172510649."
+                val amt = QrisNotifListener.extractAmountRp("$sampleTitle $sampleBody") ?: 3000
+                val txId = QrisNotifListener.extractTxId("$sampleTitle $sampleBody")
+                QrisNotifListener.speakAmount(this@MainActivity, amt)
+                Toast.makeText(this@MainActivity, "Tes kirim Rp3.000 ke webhook...", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val (code, msg) = QrisNotifListener.postWebhook(
+                        this@MainActivity, "com.beeasy.airpay", sampleTitle, sampleBody, txId, amt, 0, System.currentTimeMillis()
+                    )
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, "Hasil tes: HTTP $code · ${msg.take(80)}", Toast.LENGTH_LONG).show()
+                    }
+                }.start()
+            }
+        }
+        val logBtn = Button(this).apply {
+            text = "Log"
+            textSize = 11f
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Log Notif QRIS Terakhir")
+                    .setMessage(QrisNotifListener.readLogSummary(this@MainActivity))
+                    .setPositiveButton("Tutup", null)
+                    .show()
+            }
+        }
+        btnRow.addView(permBtn)
+        btnRow.addView(testBtn)
+        btnRow.addView(logBtn)
+
+        box.addView(statusTv)
         box.addView(dashIn)
         box.addView(apiIn)
         box.addView(secIn)
+        box.addView(ttsChk)
+        box.addView(btnRow)
+        scroll.addView(box)
         AlertDialog.Builder(this)
             .setTitle("Pengaturan Cloud & Webhook")
-            .setView(box)
+            .setView(scroll)
             .setPositiveButton("Simpan") { _, _ ->
                 val dash = dashIn.text.toString().trim().trimEnd('/').ifEmpty { defaultDash }
                 val api = apiIn.text.toString().trim().trimEnd('/').ifEmpty { defaultApi }
@@ -198,6 +267,7 @@ class MainActivity : Activity() {
                     .putString("dashboard_url", dash)
                     .putString("api_base", api)
                     .putString("webhook_secret", sec)
+                    .putBoolean("tts_enabled", ttsChk.isChecked)
                     .apply()
                 webView.loadUrl(dash)
             }
