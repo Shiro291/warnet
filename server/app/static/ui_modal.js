@@ -38,6 +38,13 @@
       .pg-um-btn.primary:hover{background:#38bdf8;border-color:#38bdf8}
       .pg-um-btn.danger{background:#ef4444;border-color:#ef4444;color:#fff}
       .pg-um-btn.danger:hover{background:#f87171;border-color:#f87171}
+      .pg-um-btn[disabled]{opacity:.65;cursor:wait}
+      .pg-busy-back{position:fixed;inset:0;z-index:99995;background:rgba(4,6,12,.58);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;animation:pgUmFade .12s ease}
+      .pg-busy-card{display:flex;align-items:center;gap:14px;padding:16px 22px;background:linear-gradient(180deg,#151b2a 0%,#0f131f 100%);border:1px solid rgba(14,165,233,.45);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.65);color:#f1f4f9;font:600 14px/1.35 "Plus Jakarta Sans",system-ui,sans-serif;max-width:340px}
+      .pg-busy-spin{width:22px;height:22px;border-radius:50%;border:2.5px solid rgba(56,189,248,.22);border-top-color:#38bdf8;flex-shrink:0;animation:pgSpin .7s linear infinite}
+      .pg-busy-sub{display:block;font:400 12px/1.35 "Plus Jakarta Sans",system-ui,sans-serif;color:#9aa5ba;margin-top:2px}
+      .pg-btn-spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:pgSpin .7s linear infinite}
+      @keyframes pgSpin{to{transform:rotate(360deg)}}
       @keyframes pgUmFade{from{opacity:0}to{opacity:1}}
       @keyframes pgUmPop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
       @media(max-width:480px){.pg-um-foot{flex-direction:column-reverse}.pg-um-btn{width:100%;min-height:42px}}
@@ -297,21 +304,55 @@
     return "req-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
   };
 
+  let activeBusyCount = 0;
+  window.uiWithBusyOverlay = async function (label, fn, subText) {
+    injectStyle();
+    activeBusyCount++;
+    let ov = document.getElementById("pg-busy-overlay");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "pg-busy-overlay";
+      ov.className = "pg-busy-back";
+      ov.setAttribute("role", "status");
+      ov.setAttribute("aria-live", "polite");
+      ov.innerHTML = `<div class="pg-busy-card"><div class="pg-busy-spin" aria-hidden="true"></div><div><span id="pg-busy-txt"></span><span class="pg-busy-sub" id="pg-busy-sub"></span></div></div>`;
+      document.body.appendChild(ov);
+    }
+    const setText = (main, sub) => {
+      const m = document.getElementById("pg-busy-txt");
+      const s = document.getElementById("pg-busy-sub");
+      if (m && main != null) m.textContent = String(main);
+      if (s && sub !== undefined) s.textContent = String(sub || "");
+    };
+    setText(label || "Memproses...", subText !== undefined ? subText : "Mohon tunggu, jangan klik dua kali.");
+    try {
+      return await fn(setText);
+    } finally {
+      activeBusyCount = Math.max(0, activeBusyCount - 1);
+      if (activeBusyCount === 0) {
+        const cur = document.getElementById("pg-busy-overlay");
+        if (cur) cur.remove();
+      }
+    }
+  };
+
   window.uiWithLock = async function (btn, fn, busyLabel) {
     if (!btn) return fn();
     if (btn.dataset.pgBusy === "1" || btn.disabled) return;
     btn.dataset.pgBusy = "1";
     const origDisabled = btn.disabled;
-    const origText = btn.textContent;
+    const origHtml = btn.innerHTML;
     btn.disabled = true;
-    if (busyLabel) btn.textContent = busyLabel;
+    if (busyLabel) {
+      btn.innerHTML = `<span class="pg-btn-spin" aria-hidden="true"></span>${escHtml(busyLabel)}`;
+    }
     try {
       return await fn();
     } finally {
       btn.dataset.pgBusy = "";
       if (btn.isConnected) {
         btn.disabled = origDisabled;
-        if (busyLabel) btn.textContent = origText;
+        if (busyLabel) btn.innerHTML = origHtml;
       }
     }
   };

@@ -328,9 +328,16 @@ window.openPc = async function (id) {
     const pauseBtn = $("#x-pause");
     pauseBtn.onclick = async () => {
       await uiWithLock(pauseBtn, async () => {
-        try { await api(`/api/sessions/${s.id}/${s.is_paused ? "resume" : "pause"}`, { method: "POST" }); toast(s.is_paused ? "Sesi dilanjutkan" : "Sesi dijeda", "ok"); closeDialog(); }
-        catch (e) { toast(e.message, "err"); }
-      });
+        await uiWithBusyOverlay(`${s.is_paused ? "Melanjutkan" : "Menjeda"} sesi ${p.name}...`, async (setBusy) => {
+          try {
+            await api(`/api/sessions/${s.id}/${s.is_paused ? "resume" : "pause"}`, { method: "POST" });
+            setBusy(`Menyinkronkan ke TV ${p.name}...`, "Menunggu konfirmasi unit.");
+            try { ingestPcs(await api("/api/pcs")); if (typeof updateGrid === "function") updateGrid(true); } catch (e) {}
+            toast(s.is_paused ? "Sesi dilanjutkan" : "Sesi dijeda", "ok");
+            closeDialog();
+          } catch (e) { toast(e.message, "err"); }
+        }, "Mohon tunggu sebentar.");
+      }, "Memproses...");
     };
     const bonusBtn = $("#x-bonus");
     bonusBtn.onclick = async () => {
@@ -352,12 +359,16 @@ window.openPc = async function (id) {
       const m = Math.floor(Number(form.minutes));
       const rsn = String(form.reason || "Kompensasi").trim();
       await uiWithLock(bonusBtn, async () => {
-        try {
-          const reqId = uiGenReqId();
-          await api(`/api/sessions/${s.id}/bonus`, { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: m, reason: rsn, client_req_id: reqId }) });
-          toast(`+${m} menit bonus ditambahkan`, "ok");
-          refreshToday(); loadShift(); closeDialog();
-        } catch (e) { toast(e.message, "err"); }
+        await uiWithBusyOverlay(`Menambah bonus +${m} mnt ke ${p.name}...`, async (setBusy) => {
+          try {
+            const reqId = uiGenReqId();
+            await api(`/api/sessions/${s.id}/bonus`, { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: m, reason: rsn, client_req_id: reqId }) });
+            setBusy(`Menyinkronkan ke TV ${p.name}...`, "Menunggu konfirmasi waktu bertambah.");
+            try { ingestPcs(await api("/api/pcs")); if (typeof updateGrid === "function") updateGrid(true); } catch (e) {}
+            toast(`+${m} menit bonus ditambahkan`, "ok");
+            refreshToday(); loadShift(); closeDialog();
+          } catch (e) { toast(e.message, "err"); }
+        }, "Mohon tunggu, jangan klik dua kali.");
       }, "Memproses...");
     };
     const redBtn = $("#x-reduce");
@@ -400,12 +411,16 @@ window.openPc = async function (id) {
       if (!form) return;
       const m = Math.floor(Number(form.minutes));
       await uiWithLock(redBtn, async () => {
-        try {
-          const reqId = uiGenReqId();
-          const r = await api(`/api/sessions/${s.id}/reduce`, { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: m, reason: String(form.reason || "Pulang awal").trim(), pay_method: form.pay_method || "tunai", client_req_id: reqId }) });
-          toast(r.ended ? `Sesi diakhiri (-${m} mnt, refund ${fmtMoney(r.refund_amount || 0)})` : `Dikurangi ${m} mnt (refund ${fmtMoney(r.refund_amount || 0)})`, "ok", 6000);
-          refreshToday(); loadShift(); closeDialog();
-        } catch (e) { toast(e.message, "err"); }
+        await uiWithBusyOverlay(`Mengurangi ${m} mnt dari ${p.name}...`, async (setBusy) => {
+          try {
+            const reqId = uiGenReqId();
+            const r = await api(`/api/sessions/${s.id}/reduce`, { method: "POST", idempotencyKey: reqId, body: JSON.stringify({ minutes: m, reason: String(form.reason || "Pulang awal").trim(), pay_method: form.pay_method || "tunai", client_req_id: reqId }) });
+            setBusy(`Menyinkronkan ke TV ${p.name}...`, "Menunggu konfirmasi server.");
+            try { ingestPcs(await api("/api/pcs")); if (typeof updateGrid === "function") updateGrid(true); } catch (e) {}
+            toast(r.ended ? `Sesi diakhiri (-${m} mnt, refund ${fmtMoney(r.refund_amount || 0)})` : `Dikurangi ${m} mnt (refund ${fmtMoney(r.refund_amount || 0)})`, "ok", 6000);
+            refreshToday(); loadShift(); closeDialog();
+          } catch (e) { toast(e.message, "err"); }
+        }, "Mohon tunggu, jangan klik dua kali.");
       }, "Memproses...");
     };
     const saveBtn = $("#x-save");
@@ -428,9 +443,13 @@ window.openPc = async function (id) {
         if (!form) return;
         const mid = +form.member_id; if (!mid) return;
         await uiWithLock(saveBtn, async () => {
-          const r = await api(`/api/sessions/${s.id}/save-time`, { method: "POST", body: JSON.stringify({ member_id: mid }) });
-          toast(`Tersimpan ${r.saved_minutes} menit ke member ${r.member_name || ""}`.trim(), "ok");
-          refreshToday(); loadShift(); closeDialog();
+          await uiWithBusyOverlay(`Menyimpan sisa waktu ${p.name}...`, async (setBusy) => {
+            const r = await api(`/api/sessions/${s.id}/save-time`, { method: "POST", body: JSON.stringify({ member_id: mid }) });
+            setBusy(`Menyinkronkan ke TV ${p.name}...`, "Menunggu konfirmasi unit.");
+            try { ingestPcs(await api("/api/pcs")); if (typeof updateGrid === "function") updateGrid(true); } catch (e) {}
+            toast(`Tersimpan ${r.saved_minutes} menit ke member ${r.member_name || ""}`.trim(), "ok");
+            refreshToday(); loadShift(); closeDialog();
+          }, "Mohon tunggu, jangan klik dua kali.");
         }, "Menyimpan...");
       } catch (e) { toast(e.message, "err"); }
     };

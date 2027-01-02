@@ -328,20 +328,41 @@
         <button type="button" class="ae-qbtn green" id="ae-qp-tunai" style="min-height:48px;font-size:14px">Tunai (Laci)</button>
         <button type="button" class="ae-qbtn primary" id="ae-qp-qris" style="min-height:48px;font-size:14px">QRIS</button>
       </div>`, { narrow: true });
+    let quickBusy = false;
     const go = async (pay) => {
-      el("ae-qp-tunai").disabled = true;
-      el("ae-qp-qris").disabled = true;
-      try {
-        const res = isExtend
-          ? await billing(`/api/sessions/${p.id}/extend`, { method: "POST", body: { minutes: mins, pay_method: pay, apply_promo: true } })
-          : await billing(`/api/pcs/${p.id}/sessions`, { method: "POST", body: { minutes: mins, tier_id: p.default_tier_id || null, pay_method: pay, apply_promo: true } });
-        toastMsg(`${p.name} ${isExtend ? "+" + mins + "m" : "dimulai"} (${pay.toUpperCase()})${res.bonus_minutes ? ` (+${res.bonus_minutes}m GRATIS!)` : ""}`, "ok");
-        closeModal();
-        if (typeof window.api === "function") { const d = await window.api("/api/pcs"); window.ingestPcs(d); window.updateGrid(true); }
-      } catch (e) {
-        toastMsg(e.message || "Gagal memproses aksi cepat", "err");
-        el("ae-qp-tunai").disabled = false;
-        el("ae-qp-qris").disabled = false;
+      if (quickBusy) return;
+      quickBusy = true;
+      const tBtn = el("ae-qp-tunai");
+      const qBtn = el("ae-qp-qris");
+      if (tBtn) tBtn.disabled = true;
+      if (qBtn) qBtn.disabled = true;
+      const run = async (setBusy) => {
+        try {
+          const reqId = (typeof window.uiGenReqId === "function") ? window.uiGenReqId() : `qp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const res = isExtend
+            ? await billing(`/api/sessions/${p.id}/extend`, { method: "POST", headers: { "X-Idempotency-Key": reqId }, body: { minutes: mins, pay_method: pay, apply_promo: true, client_req_id: reqId } })
+            : await billing(`/api/pcs/${p.id}/sessions`, { method: "POST", headers: { "X-Idempotency-Key": reqId }, body: { minutes: mins, tier_id: p.default_tier_id || null, pay_method: pay, apply_promo: true, client_req_id: reqId } });
+          if (setBusy) setBusy(`Menyinkronkan ke TV ${p.name}...`, "Menunggu konfirmasi waktu aktif.");
+          if (typeof window.api === "function") {
+            const d = await window.api("/api/pcs");
+            window.ingestPcs(d);
+            window.updateGrid(true);
+            enhanceUnitCards();
+          }
+          toastMsg(`${p.name} ${isExtend ? "+" + mins + "m" : "dimulai"} (${pay.toUpperCase()})${res.bonus_minutes ? ` (+${res.bonus_minutes}m GRATIS!)` : ""}`, "ok");
+          closeModal();
+        } catch (e) {
+          toastMsg(e.message || "Gagal memproses aksi cepat", "err");
+          quickBusy = false;
+          if (tBtn) tBtn.disabled = false;
+          if (qBtn) qBtn.disabled = false;
+        }
+      };
+      const label = `${isExtend ? "Menambah +" + mins + " mnt ke" : "Memulai sesi di"} ${p.name}...`;
+      if (typeof window.uiWithBusyOverlay === "function") {
+        await window.uiWithBusyOverlay(label, run, "Mohon tunggu, jangan klik dua kali.");
+      } else {
+        await run();
       }
     };
     el("ae-qp-tunai").addEventListener("click", () => go("tunai"));

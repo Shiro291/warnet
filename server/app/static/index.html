@@ -1940,8 +1940,15 @@ function openPc(id) {
   if (endBtn) endBtn.onclick = async function () {
     if (!(await uiConfirm("Akhiri sesi di " + p.name + "? Unit akan langsung dikunci.", { title: "Akhiri Sesi", danger: true, okText: "Akhiri Sesi" }))) return;
     await uiWithLock(endBtn, async function () {
-      try { await api("/api/sessions/" + p.session.id + "/end", { method: "POST", body: "{}" }); toast("Sesi diakhiri di " + p.name, "ok"); closeDialog(); }
-      catch (e) { toast(e.message, "err"); }
+      await uiWithBusyOverlay("Mengakhiri sesi " + p.name + "...", async function (setBusy) {
+        try {
+          await api("/api/sessions/" + p.session.id + "/end", { method: "POST", body: "{}" });
+          setBusy("Memperbarui status TV...", "Menunggu konfirmasi server.");
+          try { ingestPcs(await api("/api/pcs")); if (S.tab === "grid") updateGrid(true); } catch (e) {}
+          toast("Sesi diakhiri di " + p.name, "ok");
+          closeDialog();
+        } catch (e) { toast(e.message, "err"); }
+      }, "Jangan tutup halaman sampai TV terkunci.");
     }, "Mengakhiri...");
   };
   const sd = $("#dshutdown");
@@ -2207,21 +2214,25 @@ async function startSession(p) {
   }
   if (minutes < 1) return toast("Masukkan jumlah menit minimal 1", "err");
   await uiWithLock(btn, async function () {
-    try {
-      const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
-      const pv = ($("#newpay") || {}).value || "tunai";
-      const reqId = uiGenReqId();
-      const payload = { tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: pv, apply_promo: applyPromo, client_req_id: reqId };
-      if ($("#new-promo-drink") && $("#new-promo-drink").value) payload.promo_drink_id = +$("#new-promo-drink").value;
-      if (pv === "split") { payload.split_tunai = Math.floor(+($("#new-sp-t").value || 0)); payload.split_qris = Math.floor(+($("#new-sp-q").value || 0)); }
-      const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", idempotencyKey: reqId, body: JSON.stringify(payload) });
-      const bonusParts = [];
-      if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
-      if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
-      toast("Sesi dimulai di " + p.name + ": " + minutes + " mnt, " + fmtMoney(r.transaction.amount_paid) + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
-      refreshToday(); loadShift();
-      closeDialog();
-    } catch (e) { toast(e.message, "err"); }
+    await uiWithBusyOverlay("Memulai sesi di " + p.name + "...", async function (setBusy) {
+      try {
+        const applyPromo = $("#new-apply-promo") ? $("#new-apply-promo").checked : true;
+        const pv = ($("#newpay") || {}).value || "tunai";
+        const reqId = uiGenReqId();
+        const payload = { tier_id: tierId ? +tierId : null, minutes: minutes, note: note || null, pay_method: pv, apply_promo: applyPromo, client_req_id: reqId };
+        if ($("#new-promo-drink") && $("#new-promo-drink").value) payload.promo_drink_id = +$("#new-promo-drink").value;
+        if (pv === "split") { payload.split_tunai = Math.floor(+($("#new-sp-t").value || 0)); payload.split_qris = Math.floor(+($("#new-sp-q").value || 0)); }
+        const r = await api("/api/pcs/" + p.id + "/sessions", { method: "POST", idempotencyKey: reqId, body: JSON.stringify(payload) });
+        setBusy("Menyinkronkan ke TV " + p.name + "...", "Menunggu konfirmasi unit aktif.");
+        try { ingestPcs(await api("/api/pcs")); if (S.tab === "grid") updateGrid(true); } catch (e) {}
+        const bonusParts = [];
+        if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
+        if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
+        toast("Sesi dimulai di " + p.name + ": " + minutes + " mnt, " + fmtMoney(r.transaction.amount_paid) + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
+        refreshToday(); loadShift();
+        closeDialog();
+      } catch (e) { toast(e.message, "err"); }
+    }, "Mohon tunggu, jangan klik dua kali.");
   }, "Memproses...");
 }
 async function addTime(p) {
@@ -2230,21 +2241,25 @@ async function addTime(p) {
   const minutes = +$("#addmin").value || 0;
   if (minutes < 1) return toast("Masukkan jumlah menit minimal 1", "err");
   await uiWithLock(btn, async function () {
-    try {
-      const applyPromo = $("#add-apply-promo") ? $("#add-apply-promo").checked : true;
-      const pv = ($("#addpay") || {}).value || "tunai";
-      const reqId = uiGenReqId();
-      const payload = { minutes: minutes, pay_method: pv, apply_promo: applyPromo, client_req_id: reqId };
-      if ($("#add-promo-drink") && $("#add-promo-drink").value) payload.promo_drink_id = +$("#add-promo-drink").value;
-      if (pv === "split") { payload.split_tunai = Math.floor(+($("#add-sp-t").value || 0)); payload.split_qris = Math.floor(+($("#add-sp-q").value || 0)); }
-      const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", idempotencyKey: reqId, body: JSON.stringify(payload) });
-      const bonusParts = [];
-      if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
-      if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
-      toast("Tambah " + minutes + " mnt di " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
-      refreshToday(); loadShift();
-      closeDialog();
-    } catch (e) { toast(e.message, "err"); }
+    await uiWithBusyOverlay("Menambah " + minutes + " mnt ke " + p.name + "...", async function (setBusy) {
+      try {
+        const applyPromo = $("#add-apply-promo") ? $("#add-apply-promo").checked : true;
+        const pv = ($("#addpay") || {}).value || "tunai";
+        const reqId = uiGenReqId();
+        const payload = { minutes: minutes, pay_method: pv, apply_promo: applyPromo, client_req_id: reqId };
+        if ($("#add-promo-drink") && $("#add-promo-drink").value) payload.promo_drink_id = +$("#add-promo-drink").value;
+        if (pv === "split") { payload.split_tunai = Math.floor(+($("#add-sp-t").value || 0)); payload.split_qris = Math.floor(+($("#add-sp-q").value || 0)); }
+        const r = await api("/api/sessions/" + p.session.id + "/extend", { method: "POST", idempotencyKey: reqId, body: JSON.stringify(payload) });
+        setBusy("Menyinkronkan ke TV " + p.name + "...", "Menunggu konfirmasi waktu bertambah.");
+        try { ingestPcs(await api("/api/pcs")); if (S.tab === "grid") updateGrid(true); } catch (e) {}
+        const bonusParts = [];
+        if (r.bonus_minutes > 0) bonusParts.push("+" + r.bonus_minutes + " mnt GRATIS");
+        if (r.bonus_items && r.bonus_items.length) bonusParts.push("Bonus F&B: " + r.bonus_items.map(i => i.qty + "x " + i.product_nama).join(", ") + " GRATIS");
+        toast("Tambah " + minutes + " mnt di " + p.name + " (+" + fmtMoney(r.transaction.amount_paid) + ")" + (bonusParts.length ? " | " + bonusParts.join(" + ") : ""), "ok", bonusParts.length ? 8000 : 4000);
+        refreshToday(); loadShift();
+        closeDialog();
+      } catch (e) { toast(e.message, "err"); }
+    }, "Mohon tunggu, jangan klik dua kali.");
   }, "Memproses...");
 }
 
