@@ -219,6 +219,16 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun onStatusUpdate(layar: String, sisaDetik: Long) {
+            val i = Intent(TvAgentService.ACTION_STATUS_SYNC).apply {
+                setPackage(packageName)
+                putExtra(TvAgentService.EXTRA_LAYAR, layar.trim())
+                putExtra(TvAgentService.EXTRA_SISA, sisaDetik)
+            }
+            sendBroadcast(i)
+        }
+
+        @JavascriptInterface
         fun unlockByStaff() {
             runOnUiThread {
                 prefs.edit().putBoolean("tv_locked", false).apply()

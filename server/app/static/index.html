@@ -1291,6 +1291,9 @@ function reachProblem(base, e) {
       return "No Warnet server answers at " + base + " on this PC - is it running on that port?";
     return "The browser did not reach " + base + ". An https page may call http://127.0.0.1 or http://localhost; a LAN address over http depends on the browser (recent Chrome asks for permission), anything else is blocked. Use the server's https:// address (for example a Cloudflare Tunnel) or open the dashboard from the server itself.";
   }
+  if (/\.supabase\.co/i.test(base)) {
+    return "Server Supabase (" + base + ") tidak bisa diakses dari browser (cek kuota HTTP 402 / status project Supabase, koneksi internet, atau firewall).";
+  }
   return "Could not reach " + base + ". The server may be offline, a firewall may block it, or (for an https address) its certificate is not accepted by this browser.";
 }
 

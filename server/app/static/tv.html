@@ -188,12 +188,12 @@ const api = (path, opts) => {
   return fetch(base + "/api" + path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}))
   .then(async r => {
     const d = r.status === 204 ? null : await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(d.detail || ("HTTP " + r.status)), { code: d.code });
+    if (!r.ok) throw Object.assign(new Error(d.detail || d.message || ("HTTP " + r.status)), { code: d.code, status: r.status });
     return d;
   });
 };
 
-let pollTimer = null, beepTimer = null, lastScreenSig = "";
+let pollTimer = null, beepTimer = null, lastScreenSig = "", quotaBackoffMs = 0;
 const ST = {
   token: null, sisa: 0, elapsed: 0, localAt: 0, layar: "siaga",
   latchedHabis: false, habisAt: 0, lastCall: 0, unit: "", memberName: null,
@@ -362,11 +362,25 @@ async function poll() {
     ST.qrSvgUrl = d.qr_svg_url || "";
     if (d.layar === "berjalan") { ST.latchedHabis = false; ST.habisAt = 0; }
     else if (d.layar === "siaga" && !ST.latchedHabis) { ST.habisAt = 0; }
+    quotaBackoffMs = 0;
+    if (window.WarnetTvBridge && typeof window.WarnetTvBridge.onStatusUpdate === "function") {
+      try { window.WarnetTvBridge.onStatusUpdate(String(ST.layar), Math.max(0, Math.floor(Number(ST.sisa) || 0))); } catch (e) {}
+    }
     $("#cafe").textContent = d.cafe_name || "Premium Gaming";
     $("#unit").textContent = ST.unit;
     render(false);
   } catch (e) {
-    $("#offline").hidden = false;
+    const off = $("#offline");
+    off.hidden = false;
+    if (e.status === 402 || /exceed_.*quota/i.test(String(e.message || ""))) {
+      quotaBackoffMs = quotaBackoffMs ? Math.min(600000, quotaBackoffMs * 2) : 60000;
+      off.textContent = "Kuota Supabase habis (HTTP 402) - coba lagi tiap " + Math.round(quotaBackoffMs / 60000) + " mnt";
+    } else if (e.status === 429) {
+      quotaBackoffMs = quotaBackoffMs ? Math.min(600000, quotaBackoffMs * 2) : 60000;
+      off.textContent = "Terlalu banyak request (429) - menunggu " + Math.round(quotaBackoffMs / 1000) + "d";
+    } else {
+      off.textContent = "Koneksi terputus - mencoba ulang…";
+    }
     if (e.code === "tv_unknown") {
       localStorage.removeItem(TOKEN_KEY);
       $("#isi").innerHTML = `<div class="center-card"><h2>QR TV Tidak Valid</h2><div class="play-sub">Token unit ini tidak ditemukan. Buka ulang dari dashboard kasir.</div></div>`;
@@ -440,11 +454,11 @@ async function pair() {
   }
   pollTimer = setInterval(() => {
     const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
-    const minGap = rtOk ? 29000 : 5000;
+    const minGap = quotaBackoffMs > 0 ? quotaBackoffMs : (rtOk ? 120000 : 30000);
     if (Date.now() - lastTvPoll < minGap) return;
     lastTvPoll = Date.now();
     poll();
-  }, 5000);
+  }, 10000);
   setInterval(() => render(false), 1000);
 })();
 </script>
