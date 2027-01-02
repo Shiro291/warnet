@@ -11,11 +11,13 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.media.tv.TvContract
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -59,6 +61,11 @@ class TvAgentService : Service() {
     private var preExpireCheckDone = false
     private var backoffMs = 0L
     private var rtWakeScheduled = false
+    private var cmdFetchScheduled = false
+    private var lastCmdFetchAt = 0L
+    private var idleSinceElapsedMs = 0L
+    private var idleSleepIssued = false
+    private var wifiLock: WifiManager.WifiLock? = null
     private var networkCb: ConnectivityManager.NetworkCallback? = null
     private var lastSavedLayar = ""
     private var lastSavedServerPaused = false
@@ -77,10 +84,35 @@ class TvAgentService : Service() {
                         pool.execute { pollServer(fromRealtime = true) }
                     }, jitter)
                 }
+            } else if (target == "tv") {
+                ui.post {
+                    if (cmdFetchScheduled || backoffMs > 0L) return@post
+                    cmdFetchScheduled = true
+                    val jitter = 150L + rtRng.nextInt(350).toLong()
+                    ui.postDelayed({
+                        cmdFetchScheduled = false
+                        pool.execute { fetchAndRunTvCommands(fromRealtime = true) }
+                    }, jitter)
+                }
             }
         },
         onStateChange = { /* poll delay automatically reads rtClient.isConnected() */ }
     )
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    idleSinceElapsedMs = SystemClock.elapsedRealtime()
+                    idleSleepIssued = false
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    idleSinceElapsedMs = 0L
+                    idleSleepIssued = true
+                }
+            }
+        }
+    }
 
     private val syncReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -121,6 +153,13 @@ class TvAgentService : Service() {
         val stateChanged = (screenState != lastSavedLayar) || (isServerPaused != lastSavedServerPaused) || (isUpdatePaused != lastSavedUpdatePaused)
         if (stateChanged || kotlin.math.abs(lastCheckpointSec - cleanSisa) >= 5L) {
             saveCheckpoint(pausedForUpdate = isUpdatePaused)
+        }
+        if (newState == "berjalan" || newState == "dibersihkan") {
+            idleSinceElapsedMs = 0L
+            idleSleepIssued = false
+        } else if (prevState == "berjalan" && (newState == "siaga" || newState == "habis")) {
+            idleSinceElapsedMs = SystemClock.elapsedRealtime()
+            idleSleepIssued = false
         }
         refreshNotifStatus()
         if (newState != "berjalan" || cleanSisa > 20L) preExpireCheckDone = false
@@ -179,6 +218,8 @@ class TvAgentService : Service() {
                     saveCheckpoint(pausedForUpdate = false)
                     lockTvScreen()
                 }
+            } else if (screenState == "siaga" || screenState == "habis") {
+                checkIdleAutoSleep()
             }
             ui.postDelayed(this, 1000)
         }
@@ -217,10 +258,18 @@ class TvAgentService : Service() {
             updateOverlay()
         }
 
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(screenReceiver, screenFilter)
+        acquireWifiLock()
+
         syncRealtimeClient()
         registerNetworkWatcher()
         ui.post(ticker)
         ui.postDelayed({ pool.execute { maybeRefreshConfig(forceOnError = false) } }, 2_000L)
+        ui.postDelayed({ pool.execute { fetchAndRunTvCommands(fromRealtime = false) } }, 4_500L)
         val firstPollDelay = if (restoredFromActive || snap.wasUpdated || snap.pausedForUpdate) 1_500L else 8_000L
         ui.postDelayed(poller, firstPollDelay)
     }
@@ -253,7 +302,9 @@ class TvAgentService : Service() {
     override fun onDestroy() {
         saveCheckpoint(pausedForUpdate = (screenState == "berjalan" && remainingSec > 0L))
         unregisterNetworkWatcher()
+        releaseWifiLock()
         rtClient.stop()
+        runCatching { unregisterReceiver(screenReceiver) }
         runCatching { unregisterReceiver(syncReceiver) }
         ui.removeCallbacks(ticker)
         ui.removeCallbacks(poller)
@@ -495,14 +546,273 @@ class TvAgentService : Service() {
         }
         startActivity(i)
         // Put TV to sleep/standby automatically when session ends (no Sonoff/Tasmota needed!)
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        if (TvRemoteConfig.sleepOnExpire(prefs)) {
+            sleepTvScreen()
+        } else {
+            idleSinceElapsedMs = SystemClock.elapsedRealtime()
+            idleSleepIssued = false
+        }
+    }
+
+    private fun sleepTvScreen(): Boolean {
+        return runCatching {
+            idleSleepIssued = true
+            idleSinceElapsedMs = 0L
+            val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            val admin = ComponentName(this, AdminReceiver::class.java)
+            if (dpm.isAdminActive(admin)) {
+                dpm.lockNow()
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wakeScreenOnly() {
         runCatching {
-            val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("sleep_on_expire", true)) {
-                val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-                val admin = ComponentName(this, AdminReceiver::class.java)
-                if (dpm.isAdminActive(admin)) dpm.lockNow()
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            if (!pm.isInteractive) {
+                val wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                    "warnet_tv:wake"
+                )
+                wl.acquire(3000L)
+            }
+            idleSinceElapsedMs = SystemClock.elapsedRealtime()
+            idleSleepIssued = false
+        }
+    }
+
+    private fun checkIdleAutoSleep() {
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        val idleLimitMs = TvRemoteConfig.idleSleepMs(prefs)
+        if (idleLimitMs <= 0L || idleSleepIssued) return
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
+        if (!pm.isInteractive) {
+            idleSleepIssued = true
+            idleSinceElapsedMs = 0L
+            return
+        }
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (idleSinceElapsedMs == 0L) {
+            idleSinceElapsedMs = nowElapsed
+            return
+        }
+        if ((nowElapsed - idleSinceElapsedMs) >= idleLimitMs) {
+            sleepTvScreen()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        runCatching {
+            if (wifiLock?.isHeld == true) return
+            val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager ?: return
+            val mode = if (Build.VERSION.SDK_INT >= 29) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm.createWifiLock(mode, "warnet_tv:rt").apply {
+                setReferenceCounted(false)
+                acquire()
             }
         }
+    }
+
+    private fun releaseWifiLock() {
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        wifiLock = null
+    }
+
+    private fun readVolumeState(): Pair<Int, Boolean> {
+        return runCatching {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+            val pct = Math.round((cur * 100.0) / max).toInt().coerceIn(0, 100)
+            val muted = if (Build.VERSION.SDK_INT >= 23) am.isStreamMute(AudioManager.STREAM_MUSIC) else cur == 0
+            pct to muted
+        }.getOrDefault(0 to false)
+    }
+
+    private fun applyVolumeCommand(cmd: String, payload: JSONObject): Pair<Boolean, String> {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+        runCatching {
+            when (cmd) {
+                "volume_set" -> {
+                    val level = payload.optInt("level", 50).coerceIn(0, 100)
+                    val targetIdx = Math.round((level / 100.0) * max).toInt().coerceIn(0, max)
+                    if (level > 0) {
+                        runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+                        prefs.edit().putInt("last_nonzero_vol_idx", targetIdx).apply()
+                    }
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
+                }
+                "volume_up" -> {
+                    val stepPct = payload.optInt("step", 10).coerceIn(1, 50)
+                    val curPct = Math.round((cur * 100.0) / max).toInt()
+                    val nextPct = (curPct + stepPct).coerceAtMost(100)
+                    val targetIdx = Math.round((nextPct / 100.0) * max).toInt().coerceIn(if (cur < max) cur + 1 else max, max)
+                    runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
+                    prefs.edit().putInt("last_nonzero_vol_idx", targetIdx).apply()
+                }
+                "volume_down" -> {
+                    val stepPct = payload.optInt("step", 10).coerceIn(1, 50)
+                    val curPct = Math.round((cur * 100.0) / max).toInt()
+                    val nextPct = (curPct - stepPct).coerceAtLeast(0)
+                    val targetIdx = Math.round((nextPct / 100.0) * max).toInt().coerceIn(0, if (cur > 0) cur - 1 else 0)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
+                    if (targetIdx > 0) prefs.edit().putInt("last_nonzero_vol_idx", targetIdx).apply()
+                }
+                "volume_mute" -> {
+                    val isMutedNow = if (Build.VERSION.SDK_INT >= 23) am.isStreamMute(AudioManager.STREAM_MUSIC) else cur == 0
+                    val wantMute = if (payload.has("muted")) payload.optBoolean("muted") else !isMutedNow
+                    if (wantMute) {
+                        if (cur > 0) prefs.edit().putInt("last_nonzero_vol_idx", cur).apply()
+                        val didAdj = runCatching {
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+                            true
+                        }.getOrDefault(false)
+                        if (!didAdj || (Build.VERSION.SDK_INT >= 23 && !am.isStreamMute(AudioManager.STREAM_MUSIC))) {
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+                        }
+                    } else {
+                        runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+                        if (am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                            val restoreIdx = prefs.getInt("last_nonzero_vol_idx", Math.max(1, max / 2)).coerceIn(1, max)
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, restoreIdx, 0)
+                        }
+                    }
+                }
+            }
+        }.onFailure {
+            return false to "audio_err"
+        }
+        val (pct, muted) = readVolumeState()
+        return true to "vol=$pct%,muted=${if (muted) 1 else 0}"
+    }
+
+    private fun fetchAndRunTvCommands(fromRealtime: Boolean) {
+        val now = System.currentTimeMillis()
+        if (now - lastCmdFetchAt < (if (fromRealtime) 700L else 5_000L)) return
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        val arenaBase = TvRemoteConfig.arenaApiBase(prefs)
+        val token = prefs.getString("tv_token", "") ?: ""
+        if (arenaBase.isEmpty() || token.isEmpty()) return
+        lastCmdFetchAt = now
+        val (volPct, isMuted) = readVolumeState()
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        val awake = pm?.isInteractive ?: true
+        val stateTag = "${screenState}|vol=$volPct|m=${if (isMuted) 1 else 0}|scr=${if (awake) "on" else "off"}"
+        val bodyStr = JSONObject()
+            .put("agent_version", TvSessionState.appVersionCode(this).let { "vc$it" })
+            .put("screen_state", stateTag)
+            .put("agent_locked", screenState != "berjalan")
+            .put("volume_pct", volPct)
+            .put("is_muted", isMuted)
+            .toString()
+
+        var conn: HttpURLConnection? = null
+        val pending = mutableListOf<Triple<Int, String, JSONObject>>()
+        runCatching {
+            conn = (URL("$arenaBase/api/tv/$token/heartbeat").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn!!.outputStream.use { it.write(bodyStr.toByteArray(Charsets.UTF_8)) }
+            if (conn!!.responseCode == 200) {
+                val res = JSONObject(conn!!.inputStream.bufferedReader().readText())
+                val arr = res.optJSONArray("commands")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val cid = o.optInt("id", 0)
+                        val cmd = o.optString("command", "").lowercase()
+                        val pl = o.optJSONObject("payload") ?: JSONObject()
+                        if (cid > 0 && cmd.isNotEmpty()) pending.add(Triple(cid, cmd, pl))
+                    }
+                }
+            }
+        }
+        runCatching { conn?.disconnect() }
+
+        for ((cid, cmd, pl) in pending) {
+            var ok = true
+            var note = ""
+            when (cmd) {
+                "volume_set", "volume_up", "volume_down", "volume_mute" -> {
+                    val (vOk, vNote) = applyVolumeCommand(cmd, pl)
+                    ok = vOk; note = vNote
+                }
+                "wake_screen" -> {
+                    ui.post { wakeScreenOnly() }
+                    val (vp, mt) = readVolumeState()
+                    note = "scr=on,vol=$vp%,muted=${if (mt) 1 else 0}"
+                }
+                "sleep_screen" -> {
+                    ok = sleepTvScreen()
+                    note = if (ok) "scr=off" else "admin_inactive"
+                }
+                "force_lock" -> {
+                    ui.post { lockTvScreen() }
+                    note = "locked"
+                }
+                "hdmi_switch" -> {
+                    ok = openBestHdmiInput()
+                    note = if (ok) "hdmi_ok" else "hdmi_none"
+                }
+                "restart_app" -> {
+                    ui.post {
+                        val i = Intent(this, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                        runCatching { startActivity(i) }
+                    }
+                    note = "restarted"
+                }
+                "ping" -> {
+                    val (vp, mt) = readVolumeState()
+                    val onNow = (getSystemService(POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+                    note = "vol=$vp%,muted=${if (mt) 1 else 0},scr=${if (onNow) "on" else "off"},kunci=${if (isKunciRemoteEnabled()) 1 else 0}"
+                }
+                else -> {
+                    ok = false; note = "unsupported"
+                }
+            }
+            sendCommandAck(arenaBase, token, cid, ok, note)
+        }
+    }
+
+    private fun sendCommandAck(arenaBase: String, token: String, commandId: Int, ok: Boolean, note: String) {
+        var conn: HttpURLConnection? = null
+        runCatching {
+            val payload = JSONObject()
+                .put("command_id", commandId)
+                .put("ok", ok)
+                .put("note", note.take(180))
+                .toString()
+            conn = (URL("$arenaBase/api/tv/$token/command-ack").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn!!.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            conn!!.responseCode
+        }
+        runCatching { conn?.disconnect() }
     }
 
     private fun updateOverlay() {

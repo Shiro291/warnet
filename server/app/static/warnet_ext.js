@@ -261,6 +261,40 @@ window.openPc = async function (id) {
         toast(`Kode Darurat ${p.name}: ${r.code} (berlaku 5 mnt)`, "ok", 10000);
       };
       actions.appendChild(em);
+      const sendTvCmd = async (btn, cmd, payload, okMsg) => {
+        await uiWithLock(btn, async () => {
+          try {
+            const arBase = apiBase().replace(/\/functions\/v1\/[^/]+$/i, "/functions/v1/arena-api");
+            const r = await fetch(`${arBase}/api/tv-health/${p.id}/command`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.token },
+              body: JSON.stringify({ command: cmd, payload: payload || {} }),
+            });
+            if (!r.ok) {
+              const d = await r.json().catch(() => ({}));
+              throw new Error(d.detail || `HTTP ${r.status}`);
+            }
+            toast(okMsg, "ok", 2500);
+          } catch (e) { toast(e.message, "err"); }
+        });
+      };
+      const tvCtrlWrap = document.createElement("div");
+      tvCtrlWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);width:100%";
+      tvCtrlWrap.innerHTML = `<span class="small muted" style="font-weight:700;margin-right:4px">Suara &amp; Layar TV:</span>
+        <button type="button" class="small" data-tvcmd="volume_down">Vol −</button>
+        <button type="button" class="small" data-tvcmd="volume_up">Vol +</button>
+        <button type="button" class="small" data-tvcmd="volume_mute">Mute</button>
+        <button type="button" class="small" data-tvcmd="volume_set" data-lvl="50">50%</button>
+        <button type="button" class="small" data-tvcmd="wake_screen">Bangunkan</button>
+        <button type="button" class="small" data-tvcmd="sleep_screen">Tidurkan</button>`;
+      tvCtrlWrap.querySelectorAll("button[data-tvcmd]").forEach((b) => {
+        b.onclick = () => {
+          const cmd = b.dataset.tvcmd;
+          const pl = b.dataset.lvl !== undefined ? { level: +b.dataset.lvl } : {};
+          sendTvCmd(b, cmd, pl, `TV ${p.name}: ${b.textContent} dikirim`);
+        };
+      });
+      actions.parentNode.insertBefore(tvCtrlWrap, actions.nextSibling);
     }
   }
   const dsession = $("#dsession");

@@ -946,12 +946,31 @@ Deno.serve(async (req: Request) => {
           db.from("tv_commands").select("*").order("created_at", { ascending: false }).limit(30),
         ]);
         const nowMs = Date.now();
+        const parseTvState = (raw: unknown) => {
+          const s = String(raw || "");
+          const vm = s.match(/vol=(\d{1,3})/);
+          const mm = s.match(/m=([01])/);
+          const sm = s.match(/scr=(on|off)/);
+          return {
+            volume_pct: vm ? Math.min(100, Math.max(0, Number(vm[1]))) : null,
+            is_muted: mm ? mm[1] === "1" : null,
+            screen_awake: sm ? sm[1] === "on" : null,
+          };
+        };
         return json({
-          units: (pcs || []).map((p) => ({
-            ...p,
-            online: Boolean(p.last_seen_at && nowMs - new Date(String(p.last_seen_at)).getTime() < 120_000),
-            pending_commands: (cmds || []).filter((c) => Number(c.pc_id) === Number(p.id) && c.status === "pending").length,
-          })),
+          units: (pcs || []).map((p) => {
+            const latestCmd = (cmds || []).find((c) => Number(c.pc_id) === Number(p.id) && c.result_note);
+            const fromNote = parseTvState(latestCmd?.result_note);
+            const fromScr = parseTvState(p.tv_screen_state);
+            return {
+              ...p,
+              volume_pct: fromNote.volume_pct ?? fromScr.volume_pct,
+              is_muted: fromNote.is_muted ?? fromScr.is_muted,
+              screen_awake: fromScr.screen_awake ?? fromNote.screen_awake,
+              online: Boolean(p.last_seen_at && nowMs - new Date(String(p.last_seen_at)).getTime() < 120_000),
+              pending_commands: (cmds || []).filter((c) => Number(c.pc_id) === Number(p.id) && c.status === "pending").length,
+            };
+          }),
           recent_commands: cmds || [],
         });
       }
@@ -962,15 +981,28 @@ Deno.serve(async (req: Request) => {
         const pcId = Number(tvCmdM[1]);
         const b = await rBody(req);
         const cmd = String(b.command || "").toLowerCase();
-        if (!["restart_app", "screenshot", "force_lock", "force_unlock", "update_apk", "ping", "hdmi_switch"].includes(cmd)) {
+        const allowedCmds = ["restart_app", "screenshot", "force_lock", "force_unlock", "update_apk", "ping", "hdmi_switch", "volume_set", "volume_up", "volume_down", "volume_mute", "wake_screen", "sleep_screen"];
+        if (!allowedCmds.includes(cmd)) {
           return err(422, "invalid_command", "Perintah TV tidak dikenal.");
         }
+        const rawPl = (b.payload && typeof b.payload === "object") ? (b.payload as Record<string, unknown>) : {};
+        const cleanPl: Record<string, unknown> = {};
+        if (cmd === "volume_set") {
+          const lvl = Number(rawPl.level);
+          if (!Number.isFinite(lvl)) return err(422, "invalid_volume", "Level volume 0-100 wajib diisi.");
+          cleanPl.level = Math.max(0, Math.min(100, Math.round(lvl)));
+        } else if (cmd === "volume_up" || cmd === "volume_down") {
+          const stp = rawPl.step != null ? Number(rawPl.step) : 10;
+          cleanPl.step = Number.isFinite(stp) ? Math.max(1, Math.min(50, Math.round(stp))) : 10;
+        } else if (cmd === "volume_mute" && rawPl.muted !== undefined) {
+          cleanPl.muted = Boolean(rawPl.muted);
+        }
         const { data, error } = await db.from("tv_commands").insert({
-          pc_id: pcId, command: cmd, payload: (b.payload && typeof b.payload === "object") ? b.payload : {},
+          pc_id: pcId, command: cmd, payload: cleanPl,
           status: "pending", requested_by: String(u.username),
         }).select().single();
         if (error) return err(400, "cmd_error", error.message);
-        await h.recordAudit(String(u.username), "tv_command", `pc:${pcId}`, cmd, 0);
+        await h.recordAudit(String(u.username), "tv_command", `pc:${pcId}`, `${cmd}${Object.keys(cleanPl).length ? " " + JSON.stringify(cleanPl) : ""}`, 0);
         await broadcastPing("tv");
         return json({ command: data }, 201);
       }
@@ -984,11 +1016,13 @@ Deno.serve(async (req: Request) => {
         if (!pc) return err(404, "tv_unknown", "Token TV tidak ditemukan.");
         const rssiRaw = b.wifi_rssi != null && b.wifi_rssi !== "" ? Number(b.wifi_rssi) : NaN;
         const rssiClean = Number.isFinite(rssiRaw) && rssiRaw >= -150 && rssiRaw <= 0 ? Math.round(rssiRaw) : undefined;
+        const volPctRaw = b.volume_pct != null && b.volume_pct !== "" ? Number(b.volume_pct) : NaN;
+        const screenStr = b.screen_state ? String(b.screen_state).slice(0, 64) : (Number.isFinite(volPctRaw) ? `vol=${Math.max(0, Math.min(100, Math.round(volPctRaw)))}|m=${b.is_muted ? 1 : 0}` : undefined);
         await db.from("pcs").update({
           last_seen_at: nowIso(),
           agent_version: b.agent_version ? String(b.agent_version).slice(0, 32) : undefined,
           tv_wifi_rssi: rssiClean,
-          tv_screen_state: b.screen_state ? String(b.screen_state).slice(0, 32) : undefined,
+          tv_screen_state: screenStr,
           agent_locked: b.agent_locked !== undefined ? Boolean(b.agent_locked) : undefined,
           ip_address: b.ip_address ? String(b.ip_address).slice(0, 45) : undefined,
         }).eq("id", pc.id);

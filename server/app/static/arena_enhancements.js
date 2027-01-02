@@ -815,16 +815,33 @@
     const units = tvRes.units || [];
     const slides = slRes.slides || [];
     openModal("Kesehatan TV & Kontrol Jarak Jauh", `
-      ${units.map((u) => `
-        <div class="ae-row">
-          <div>
-            <span class="ae-dot ${u.online ? "on" : "off"}"></span><b>${escHtml(u.name)}</b>
-            <small style="color:var(--muted)"> ${u.online ? "Online" : "Offline"} · ${escHtml(u.agent_version || "-")} · WiFi ${u.tv_wifi_rssi != null ? u.tv_wifi_rssi + "dBm" : "-"} · Antre cmd: ${u.pending_commands}</small>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:10px">TV idle otomatis sleep setelah 1 menit tidak ada pemain. Kontrol suara &amp; layar langsung terkirim realtime (&lt;1 dtk) untuk kasir, owner, &amp; dev.</div>
+      ${units.map((u) => {
+        const volTxt = u.is_muted ? "MUTE" : (u.volume_pct != null ? `${u.volume_pct}%` : "-");
+        const scrTxt = u.screen_awake === false ? "Sleep" : (u.screen_awake === true ? "Nyala" : "-");
+        return `
+        <div class="ae-row" style="flex-direction:column;align-items:stretch;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <span class="ae-dot ${u.online ? "on" : "off"}"></span><b>${escHtml(u.name)}</b>
+              <small style="color:var(--muted)"> ${u.online ? "Online" : "Offline"} · ${escHtml(u.agent_version || "-")} · Layar: <b>${scrTxt}</b> · Suara: <b>${volTxt}</b> · Antre: ${u.pending_commands}</small>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">
+              ${["ping", "wake_screen", "sleep_screen", "hdmi_switch", "restart_app", "force_lock"].map((cmd) => {
+                const lbl = cmd === "wake_screen" ? "Bangunkan" : cmd === "sleep_screen" ? "Tidurkan" : cmd.replace("_", " ");
+                return `<button type="button" class="ae-qbtn" data-pc="${u.id}" data-cmd="${cmd}">${lbl}</button>`;
+              }).join("")}
+            </div>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:4px">
-            ${["ping", "restart_app", "force_lock", "hdmi_switch"].map((cmd) => `<button type="button" class="ae-qbtn" data-pc="${u.id}" data-cmd="${cmd}">${cmd.replace("_", " ")}</button>`).join("")}
+          <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
+            <small style="color:var(--muted);margin-right:4px">Suara:</small>
+            <button type="button" class="ae-qbtn" data-pc="${u.id}" data-cmd="volume_down">Vol −</button>
+            <button type="button" class="ae-qbtn" data-pc="${u.id}" data-cmd="volume_up">Vol +</button>
+            <button type="button" class="ae-qbtn ${u.is_muted ? "red" : "amber"}" data-pc="${u.id}" data-cmd="volume_mute">${u.is_muted ? "Unmute" : "Mute"}</button>
+            ${[25, 50, 75, 100].map((lvl) => `<button type="button" class="ae-qbtn" data-pc="${u.id}" data-cmd="volume_set" data-level="${lvl}">${lvl}%</button>`).join("")}
           </div>
-        </div>`).join("")}
+        </div>`;
+      }).join("")}
       <div style="font-size:12px;font-weight:700;margin:14px 0 6px">Slide Promo Layar TV Idle (${slides.length})</div>
       ${slides.map((s) => `<div class="ae-row"><span><b>${escHtml(s.title)}</b> (${s.duration_seconds}s)</span>${isOwner() ? `<button type="button" class="ae-qbtn red" data-sl-del="${s.id}">Hapus</button>` : ""}</div>`).join("")}
       ${isOwner() ? `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
@@ -835,8 +852,14 @@
     `);
     document.querySelectorAll(".ae-modal button[data-cmd]").forEach((b) => {
       b.addEventListener("click", async () => {
-        try { await arena(`/api/tv-health/${b.dataset.pc}/command`, { method: "POST", body: { command: b.dataset.cmd } }); toastMsg(`Perintah ${b.dataset.cmd} dikirim`, "ok"); openTvHealthModal(); }
-        catch (e) { toastMsg(e.message, "err"); }
+        b.disabled = true;
+        try {
+          const cmd = b.dataset.cmd;
+          const payload = b.dataset.level !== undefined ? { level: Number(b.dataset.level) } : {};
+          await arena(`/api/tv-health/${b.dataset.pc}/command`, { method: "POST", body: { command: cmd, payload } });
+          toastMsg(`Perintah ${cmd}${payload.level != null ? " " + payload.level + "%" : ""} dikirim`, "ok");
+          setTimeout(() => { if (document.querySelector(".ae-modal")) openTvHealthModal(); }, 900);
+        } catch (e) { toastMsg(e.message, "err"); b.disabled = false; }
       });
     });
     document.querySelectorAll("button[data-sl-del]").forEach((b) => {

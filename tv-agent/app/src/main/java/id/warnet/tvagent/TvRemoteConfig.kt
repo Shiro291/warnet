@@ -23,11 +23,13 @@ object TvRemoteConfig {
     private const val DEFAULT_BACKOFF_MAX_MS = 600_000L
     private const val DEFAULT_BRIDGE_FRESH_MS = 120_000L
     private const val DEFAULT_CONFIG_FETCH_MS = 1_800_000L
+    private const val DEFAULT_IDLE_SLEEP_MS = 60_000L
     private const val ERROR_RETRY_CONFIG_MS = 300_000L
     private const val MAX_BODY_BYTES = 16 * 1024
 
     private const val KEY_SERVER_URL = "server_url"
     private const val KEY_API_BASE = "api_base"
+    private const val KEY_ARENA_API_BASE = "rc_arena_api_base"
     private const val KEY_CONFIG_URL = "rc_config_url"
     private const val KEY_LAST_FETCH_AT = "rc_last_fetch_at"
     private const val KEY_LAST_OK_AT = "rc_last_ok_at"
@@ -42,6 +44,7 @@ object TvRemoteConfig {
     private const val KEY_BACKOFF_MAX_MS = "rc_backoff_max_ms"
     private const val KEY_BRIDGE_FRESH_MS = "rc_bridge_fresh_ms"
     private const val KEY_CONFIG_FETCH_MS = "rc_config_fetch_ms"
+    private const val KEY_IDLE_SLEEP_MS = "rc_idle_sleep_ms"
     private const val KEY_SLEEP_ON_EXPIRE = "sleep_on_expire"
 
     data class RefreshResult(
@@ -65,6 +68,21 @@ object TvRemoteConfig {
         }
         return validateHttpsUrl(raw) ?: DEFAULT_API_BASE
     }
+
+    fun arenaApiBase(prefs: SharedPreferences): String {
+        val explicit = validateHttpsUrl(prefs.getString(KEY_ARENA_API_BASE, "") ?: "")
+        if (explicit != null && !explicit.contains(LEGACY_SUPA_HOST)) return explicit
+        val base = apiBase(prefs)
+        return base.replace("/functions/v1/member-api", "/functions/v1/arena-api")
+    }
+
+    fun idleSleepMs(prefs: SharedPreferences): Long {
+        val v = prefs.getLong(KEY_IDLE_SLEEP_MS, DEFAULT_IDLE_SLEEP_MS)
+        return if (v <= 0L) 0L else v.coerceIn(15_000L, 3_600_000L)
+    }
+
+    fun sleepOnExpire(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(KEY_SLEEP_ON_EXPIRE, true)
 
     fun pollActiveMs(prefs: SharedPreferences): Long =
         prefs.getLong(KEY_POLL_ACTIVE_MS, DEFAULT_POLL_ACTIVE_MS).coerceIn(30_000L, 600_000L)
@@ -183,6 +201,16 @@ object TvRemoteConfig {
                     editor.putString(KEY_API_BASE, candidate)
                     apiChanged = candidate != oldApi
                 }
+            }
+            if (obj.has("arena_api_base")) {
+                val candidate = validateHttpsUrl(obj.optString("arena_api_base", ""))
+                if (candidate != null) {
+                    editor.putString(KEY_ARENA_API_BASE, candidate)
+                }
+            }
+            if (obj.has("idle_sleep_ms")) {
+                val rawIdle = obj.optLong("idle_sleep_ms", DEFAULT_IDLE_SLEEP_MS)
+                editor.putLong(KEY_IDLE_SLEEP_MS, if (rawIdle <= 0L) 0L else rawIdle.coerceIn(15_000L, 3_600_000L))
             }
             if (obj.has("server_url")) {
                 val candidate = validateHttpsUrl(obj.optString("server_url", ""))

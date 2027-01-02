@@ -1,8 +1,9 @@
 {
   "schema_version": 1,
-  "revision": 3,
+  "revision": 4,
   "server_url": "https://premiumgaming.vercel.app",
   "api_base": "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/member-api",
+  "arena_api_base": "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/arena-api",
   "realtime_enabled": true,
   "realtime_topic": "realtime:arena-pings",
   "realtime_apikey": "sb_publishable_ueUViHYBOfJzjXu8YFhMkg_PqabLYn5",
@@ -13,5 +14,6 @@
   "backoff_max_ms": 600000,
   "bridge_fresh_ms": 120000,
   "config_fetch_ms": 3600000,
+  "idle_sleep_ms": 60000,
   "sleep_on_expire": true
 }
