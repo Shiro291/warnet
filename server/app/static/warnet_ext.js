@@ -1111,17 +1111,67 @@ async function loadOpsTab() {
       </tbody></table>
 
       <hr>
-      <h3 style="margin-top:16px">Data Karyawan, Kasbon & Gaji</h3>
-      <div class="filters">
-        <div><label>Nama</label><input id="em-nm" placeholder="Nama"></div>
-        <div><label>PIN</label><input id="em-pin" value="1234" style="width:80px"></div>
-        <div><label>Gaji Pokok</label><input id="em-gj" type="number" value="1500000" style="width:120px"></div>
-        <button class="primary" id="em-add">Tambah Karyawan</button>
+      <h3 style="margin-top:16px">Data Karyawan, Kasbon &amp; Penggajian</h3>
+      <p class="small muted" style="margin-top:0">Aturan absen otomatis: jatah libur <b>4 hari / bulan</b> tanpa potongan. Hari tidak masuk di atas jatah otomatis dipotong <b>Rp 60.000 / hari</b> (diambil dari log absensi akun yang terhubung).</p>
+      <div class="filters" style="align-items:flex-end">
+        <div><label>Nama</label><input id="em-nm" placeholder="Nama" style="width:130px"></div>
+        <div><label>Jabatan</label><input id="em-jb" value="Kasir" style="width:95px"></div>
+        <div><label>Akun Login Absen</label><select id="em-uid" style="min-width:135px"><option value="">- Tidak ditautkan -</option>${(r.users || []).map(x => `<option value="${x.id}">${esc(x.username)}${x.full_name ? " (" + esc(x.full_name) + ")" : ""}</option>`).join("")}</select></div>
+        <div><label>Gaji Pokok</label><input id="em-gj" type="number" value="1800000" style="width:120px"></div>
+        <div><label>Jatah Libur</label><input id="em-lib" type="number" min="0" max="31" value="4" style="width:72px"></div>
+        <div><label>Pot./Hari</label><input id="em-pot" type="number" min="0" step="5000" value="60000" style="width:95px"></div>
+        <div><label>PIN</label><input id="em-pin" value="1234" style="width:74px"></div>
+        <button class="primary" id="em-add">Tambah</button>
       </div>
-      <table><thead><tr><th>Nama / Jabatan</th><th class="num">Gaji Pokok</th><th>Aksi</th></tr></thead><tbody>
-        ${r.employees.length ? r.employees.map(e => `<tr><td><b>${esc(e.nama)}</b> (${esc(e.jabatan)})</td><td class="num">${fmtMoney(e.gaji_pokok)}</td>
-          <td><button class="small" data-absen="${e.id}">Absen PIN</button> <button class="small" data-kasbon="${e.id}">+ Kasbon</button> <button class="primary small" data-gaji="${e.id}">Proses Gaji</button></td></tr>`).join("") : '<tr><td colspan="3" class="muted">Belum ada data karyawan.</td></tr>'}
-      </tbody></table>` : ""}`;
+      <div class="table-wrap" style="margin-bottom:18px"><table><thead><tr><th>Nama / Akun Absen</th><th class="num">Gaji Pokok</th><th class="num">Hadir (${esc(r.periode || "-")})</th><th class="num">Pot. Absen</th><th class="num">Kasbon Aktif</th><th>Aksi</th></tr></thead><tbody>
+        ${r.employees.length ? r.employees.map(e => {
+          const att = e.attendance_summary || {};
+          const accTxt = e.linked_username ? `@${esc(e.linked_username)}` : '<span class="muted">belum ditautkan</span>';
+          return `<tr>
+            <td><b>${esc(e.nama)}</b> (${esc(e.jabatan)})<div class="small muted">Absen: ${accTxt} · Libur ${Number(e.jatah_libur ?? 4)}h (${fmtMoney(e.potongan_absen_per_hari ?? 60000)}/h)</div></td>
+            <td class="num">${fmtMoney(e.gaji_pokok)}</td>
+            <td class="num">${att.hari_hadir ?? 0}/${att.hari_periode ?? 0} hr<div class="small muted">Absen ${att.hari_absen ?? 0}h${(att.hari_absen_kena_potongan || 0) > 0 ? ` (<span style="color:#fca5a5">-${att.hari_absen_kena_potongan}h</span>)` : ""}</div></td>
+            <td class="num" style="color:${(att.potongan_absen || 0) > 0 ? "#fca5a5" : "var(--muted)"}">${fmtMoney(att.potongan_absen || 0)}</td>
+            <td class="num" style="color:${(e.kasbon_aktif || 0) > 0 ? "#fde047" : "var(--muted)"}">${fmtMoney(e.kasbon_aktif || 0)}</td>
+            <td style="white-space:nowrap">
+              <button class="primary small" data-gaji="${e.id}">Proses Gaji</button>
+              <button class="small" data-kasbon="${e.id}">+ Kasbon</button>
+              <button class="small" data-emedit="${e.id}">Edit</button>
+              <button class="small" data-absen="${e.id}">Absen PIN</button>
+              <button class="danger small" data-emdel="${e.id}" data-emnm="${esc(e.nama)}">Hapus</button>
+            </td>
+          </tr>`;
+        }).join("") : '<tr><td colspan="6" class="muted">Belum ada data karyawan.</td></tr>'}
+      </tbody></table></div>
+
+      ${(r.kasbons || []).length ? `<h4 style="margin:0 0 8px">Kasbon Belum Lunas (${r.kasbons.length})</h4>
+      <div class="table-wrap" style="margin-bottom:18px"><table><thead><tr><th>Tanggal</th><th>Karyawan</th><th>Keterangan</th><th class="num">Nominal</th><th>Aksi</th></tr></thead><tbody>
+        ${r.kasbons.map(k => `<tr>
+          <td class="small muted">${localStamp(k.created_at)}</td>
+          <td><b>${esc(k.employee_nama || ("EMP #" + k.employee_id))}</b></td>
+          <td class="small">${esc(k.keterangan || "-")}</td>
+          <td class="num">${fmtMoney(k.jumlah)}</td>
+          <td><button class="small" data-kblunas="${k.id}">Tandai Lunas</button></td>
+        </tr>`).join("")}
+      </tbody></table></div>` : ""}
+
+      <h4 style="margin:0 0 8px">Riwayat Slip Gaji (${(r.payrolls || []).length})</h4>
+      <div class="table-wrap"><table><thead><tr><th>Periode</th><th>Karyawan</th><th class="num">Pokok</th><th class="num">Bonus/Tunj/Lbr</th><th class="num">Pot. Absen</th><th class="num">Kasbon</th><th class="num">Pot. Lain</th><th class="num">Total Diterima</th><th>Aksi</th></tr></thead><tbody>
+        ${(r.payrolls || []).length ? r.payrolls.map(p => {
+          const addSum = Number(p.bonus || 0) + Number(p.tunjangan || 0) + Number(p.lembur || 0);
+          return `<tr>
+            <td><b>${esc(p.periode)}</b><div class="small muted">${localStamp(p.paid_at)}</div></td>
+            <td><b>${esc(p.employee_nama || ("EMP #" + p.employee_id))}</b><div class="small muted">Hadir ${p.hari_hadir ?? 0}/${p.hari_periode ?? 0}h · Absen ${p.hari_absen ?? 0}h</div></td>
+            <td class="num">${fmtMoney(p.gaji_pokok)}</td>
+            <td class="num" style="color:#86efac">${addSum ? "+" + fmtMoney(addSum) : "-"}<div class="small muted">B:${Number(p.bonus||0)/1000}k T:${Number(p.tunjangan||0)/1000}k L:${Number(p.lembur||0)/1000}k</div></td>
+            <td class="num" style="color:${Number(p.potongan_absen||0) > 0 ? "#fca5a5" : "var(--muted)"}">${Number(p.potongan_absen||0) > 0 ? "-" + fmtMoney(p.potongan_absen) : "-"}<div class="small muted">${Number(p.hari_absen_kena_potongan||0) > 0 ? p.hari_absen_kena_potongan + " hr" : "ok"}</div></td>
+            <td class="num">${Number(p.potongan_kasbon||0) > 0 ? "-" + fmtMoney(p.potongan_kasbon) : "-"}</td>
+            <td class="num">${Number(p.potongan_lain||0) > 0 ? "-" + fmtMoney(p.potongan_lain) : "-"}${p.catatan_potongan ? `<div class="small muted">${esc(p.catatan_potongan)}</div>` : ""}</td>
+            <td class="num"><b style="color:#7dd3fc">${fmtMoney(p.total_diterima)}</b></td>
+            <td><button class="small" data-pyslip="${p.id}">Salin Slip</button></td>
+          </tr>`;
+        }).join("") : '<tr><td colspan="9" class="muted">Belum ada slip gaji yang diproses.</td></tr>'}
+      </tbody></table></div>` : ""}`;
     const readGps = () => new Promise((resolve, reject) => {
       if (!navigator.geolocation) return reject(new Error("Browser tidak mendukung GPS."));
       navigator.geolocation.getCurrentPosition(
@@ -1182,7 +1232,82 @@ async function loadOpsTab() {
     if ($("#act-filter")) $("#act-filter").onchange = () => { window._ACT_FILTER = $("#act-filter").value; loadOpsTab(); };
     if ($("#act-refresh")) $("#act-refresh").onclick = () => loadOpsTab();
     body.querySelectorAll("[data-actview]").forEach(b => b.onclick = () => { window._ACT_VIEW = b.dataset.actview; loadOpsTab(); });
-    if ($("#em-add")) $("#em-add").onclick = async () => { await api("/api/employees", { method: "POST", body: JSON.stringify({ nama: $("#em-nm").value, pin_code: $("#em-pin").value, gaji_pokok: +$("#em-gj").value || 0 }) }); loadOpsTab(); };
+    if ($("#em-add")) $("#em-add").onclick = async () => {
+      try {
+        await api("/api/employees", { method: "POST", body: JSON.stringify({
+          nama: $("#em-nm").value.trim(),
+          jabatan: $("#em-jb").value.trim() || "Kasir",
+          user_id: $("#em-uid").value ? +$("#em-uid").value : null,
+          gaji_pokok: +$("#em-gj").value || 0,
+          jatah_libur: $("#em-lib").value !== "" ? +$("#em-lib").value : 4,
+          potongan_absen_per_hari: $("#em-pot").value !== "" ? +$("#em-pot").value : 60000,
+          pin_code: $("#em-pin").value || "1234",
+        }) });
+        toast("Karyawan ditambahkan", "ok");
+        loadOpsTab();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    body.querySelectorAll("[data-emedit]").forEach(b => b.onclick = async () => {
+      const emp = (r.employees || []).find(x => Number(x.id) === +b.dataset.emedit);
+      if (!emp) return;
+      const form = await uiFormModal({
+        title: `Edit Karyawan · ${emp.nama}`,
+        okText: "Simpan",
+        fields: [
+          { name: "nama", label: "Nama", type: "text", value: emp.nama || "", required: true },
+          { name: "jabatan", label: "Jabatan", type: "text", value: emp.jabatan || "Kasir" },
+          { name: "user_id", label: "Akun Login Absen", type: "select", value: emp.user_id ? String(emp.user_id) : "", options: [{ value: "", label: "- Tidak ditautkan -" }, ...(r.users || []).map(x => ({ value: String(x.id), label: `${x.username}${x.full_name ? " (" + x.full_name + ")" : ""}` }))] },
+          { name: "gaji_pokok", label: "Gaji Pokok (Rp)", type: "number", value: String(emp.gaji_pokok || 0), min: 0, step: 50000 },
+          { name: "jatah_libur", label: "Jatah Libur / Bulan (hari)", type: "number", value: String(emp.jatah_libur ?? 4), min: 0, max: 31 },
+          { name: "potongan_absen_per_hari", label: "Potongan Tidak Masuk / Hari (Rp)", type: "number", value: String(emp.potongan_absen_per_hari ?? 60000), min: 0, step: 5000 },
+          { name: "pin_code", label: "PIN Baru (kosong = tidak diubah)", type: "password", placeholder: "4-12 angka" },
+        ],
+      });
+      if (!form) return;
+      try {
+        await api(`/api/employees/${emp.id}`, { method: "PATCH", body: JSON.stringify({
+          nama: form.nama, jabatan: form.jabatan, user_id: form.user_id ? +form.user_id : null,
+          gaji_pokok: +form.gaji_pokok || 0, jatah_libur: +form.jatah_libur || 0,
+          potongan_absen_per_hari: +form.potongan_absen_per_hari || 0,
+          ...(form.pin_code && form.pin_code.trim() ? { pin_code: form.pin_code.trim() } : {}),
+        }) });
+        toast("Data karyawan diperbarui", "ok");
+        loadOpsTab();
+      } catch (e) { toast(e.message, "err"); }
+    });
+    body.querySelectorAll("[data-emdel]").forEach(b => b.onclick = async () => {
+      const ok = await uiConfirm(`Hapus "${b.dataset.emnm}" dari daftar gaji aktif? Riwayat absensi & slip lama tetap aman.`, { title: "Hapus Karyawan", okText: "Hapus", danger: true });
+      if (!ok) return;
+      try { await api(`/api/employees/${b.dataset.emdel}`, { method: "DELETE" }); toast("Karyawan dihapus dari daftar aktif", "ok"); loadOpsTab(); }
+      catch (e) { toast(e.message, "err"); }
+    });
+    body.querySelectorAll("[data-kblunas]").forEach(b => b.onclick = async () => {
+      try { await api(`/api/employees/kasbon/${b.dataset.kblunas}/lunas`, { method: "POST" }); toast("Kasbon ditandai lunas", "ok"); loadOpsTab(); }
+      catch (e) { toast(e.message, "err"); }
+    });
+    body.querySelectorAll("[data-pyslip]").forEach(b => b.onclick = () => {
+      const p = (r.payrolls || []).find(x => Number(x.id) === +b.dataset.pyslip);
+      if (!p) return;
+      const lines = [
+        `*SLIP GAJI ${String((S.brand && S.brand.cafe_name) || "PREMIUM GAMING").toUpperCase()}*`,
+        `Periode: ${p.periode}`,
+        `Karyawan: ${p.employee_nama || ("EMP #" + p.employee_id)}`,
+        `Hadir: ${p.hari_hadir ?? 0}/${p.hari_periode ?? 0} hari (Absen ${p.hari_absen ?? 0} hr, jatah libur ${p.hari_libur_jatah ?? 4} hr)`,
+        `--------------------------`,
+        `Gaji Pokok      : ${fmtMoney(p.gaji_pokok)}`,
+        ...(Number(p.tunjangan || 0) > 0 ? [`Tunjangan       : +${fmtMoney(p.tunjangan)}`] : []),
+        ...(Number(p.lembur || 0) > 0 ? [`Lembur          : +${fmtMoney(p.lembur)}`] : []),
+        ...(Number(p.bonus || 0) > 0 ? [`Bonus           : +${fmtMoney(p.bonus)}`] : []),
+        ...(Number(p.potongan_absen || 0) > 0 ? [`Pot. Absen (${p.hari_absen_kena_potongan || 0}h): -${fmtMoney(p.potongan_absen)}`] : []),
+        ...(Number(p.potongan_kasbon || 0) > 0 ? [`Pot. Kasbon     : -${fmtMoney(p.potongan_kasbon)}`] : []),
+        ...(Number(p.potongan_lain || 0) > 0 ? [`Pot. Lain       : -${fmtMoney(p.potongan_lain)}${p.catatan_potongan ? " (" + p.catatan_potongan + ")" : ""}`] : []),
+        `--------------------------`,
+        `*TOTAL DITERIMA : ${fmtMoney(p.total_diterima)}*`,
+        ...(p.catatan ? [`Catatan: ${p.catatan}`] : []),
+      ].join("\n");
+      navigator.clipboard && navigator.clipboard.writeText(lines);
+      toast("Slip gaji disalin ke clipboard (siap tempel ke WA)", "ok", 5000);
+    });
     body.querySelectorAll("[data-absen]").forEach(b => b.onclick = async () => {
       const pin = await uiPrompt("Masukkan PIN karyawan:", "", { title: "Absensi Karyawan", inputType: "password", inputmode: "numeric", placeholder: "PIN 4-12 angka", okText: "Verifikasi", required: true }); if (!pin) return;
       try {
@@ -1193,15 +1318,126 @@ async function loadOpsTab() {
       } catch (e) { toast(e.message, "err", 6000); }
     });
     body.querySelectorAll("[data-kasbon]").forEach(b => b.onclick = async () => {
-      const raw = await uiPrompt("Nominal kasbon (Rp):", "200000", { title: "Catat Kasbon", inputType: "number", min: 1000, step: 1000, inputmode: "numeric", okText: "Simpan Kasbon", required: true });
-      const amt = Math.floor(+raw || 0); if (!raw || amt < 1) return;
-      try { await api("/api/employees/kasbon", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.kasbon, jumlah: amt }) }); toast("Kasbon dicatat", "ok"); }
+      const form = await uiFormModal({
+        title: "Catat Kasbon Karyawan",
+        okText: "Simpan Kasbon",
+        fields: [
+          { name: "jumlah", label: "Nominal Kasbon (Rp)", type: "number", value: "200000", min: 1000, step: 1000, inputmode: "numeric", required: true },
+          { name: "keterangan", label: "Keterangan (opsional)", type: "text", placeholder: "mis. kebutuhan mendadak" },
+        ],
+        validateFn: v => Math.floor(+v.jumlah || 0) >= 1000 ? "" : "Nominal minimal Rp 1.000.",
+      });
+      if (!form) return;
+      try { await api("/api/employees/kasbon", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.kasbon, jumlah: Math.floor(+form.jumlah), keterangan: form.keterangan || null }) }); toast("Kasbon dicatat", "ok"); loadOpsTab(); }
       catch (e) { toast(e.message, "err"); }
     });
     body.querySelectorAll("[data-gaji]").forEach(b => b.onclick = async () => {
-      const per = new Date().toISOString().slice(0, 7);
-      const res = await api("/api/employees/payroll", { method: "POST", body: JSON.stringify({ employee_id: +b.dataset.gaji, periode: per, bonus: 0 }) });
-      toast(`Gaji ${per} diproses: diterima ${fmtMoney(res.payroll.total_diterima)} (pot. kasbon ${fmtMoney(res.payroll.potongan_kasbon)})`, "ok", 7000);
+      const empId = +b.dataset.gaji;
+      const curPer = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7);
+      const m = document.createElement("div");
+      m.className = "back";
+      m.innerHTML = `<div class="modal" style="max-width:520px">
+        <h2>Proses Penggajian<button class="close" id="py-x">x</button></h2>
+        <div id="py-body"><div class="small muted">Menghitung absensi &amp; kasbon...</div></div>
+      </div>`;
+      m.onclick = ev => { if (ev.target === m) m.remove(); };
+      document.body.appendChild(m);
+      m.querySelector("#py-x").onclick = () => m.remove();
+
+      let pv = null;
+      const renderPayForm = (per, fullM) => {
+        const emp = pv.employee, att = pv.attendance;
+        const bodyEl = m.querySelector("#py-body");
+        bodyEl.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <div><b style="font-size:16px">${esc(emp.nama)}</b> <span class="small muted">(${esc(emp.jabatan)})</span></div>
+            <div><input id="py-per" type="month" value="${esc(per)}" style="min-height:36px"></div>
+          </div>
+          <div style="background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12.5px">
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span>Hadir: <b>${att.hari_hadir} / ${att.hari_periode} hari</b>${att.is_current_month && !fullM ? " (s/d hari ini)" : ""}</span>
+              <span>Tidak Masuk: <b>${att.hari_absen} hari</b> (jatah libur ${att.hari_libur_jatah} hr)</span>
+            </div>
+            <div style="margin-top:4px;color:${att.potongan_absen > 0 ? "#fca5a5" : "#86efac"};font-weight:700">
+              ${att.hari_absen_kena_potongan > 0 ? `Potongan Tidak Masuk: ${att.hari_absen_kena_potongan} hr × ${fmtMoney(att.tarif_potongan_absen)} = −${fmtMoney(att.potongan_absen)}` : `Tidak ada potongan absen (sisa jatah libur ${Math.max(0, att.hari_libur_jatah - att.hari_absen)} hr)`}
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px">
+              ${att.is_current_month ? `<label style="display:flex;gap:6px;align-items:center;margin:0;cursor:pointer;font-size:12px"><input type="checkbox" id="py-full" ${fullM ? "checked" : ""}> Hitung penuh 1 bulan (${att.days_in_month} hr)</label>` : ""}
+              <label style="display:flex;gap:6px;align-items:center;margin:0;cursor:pointer;font-size:12px"><input type="checkbox" id="py-skipabs"> Kecualikan potongan absen</label>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div><label>Gaji Pokok (Rp)</label><input id="py-pokok" type="number" min="0" value="${emp.gaji_pokok || 0}"></div>
+            <div><label>Bonus (Rp)</label><input id="py-bonus" type="number" min="0" value="0"></div>
+            <div><label>Tunjangan (Rp)</label><input id="py-tunj" type="number" min="0" value="0"></div>
+            <div><label>Lembur (Rp)</label><input id="py-lbr" type="number" min="0" value="0"></div>
+            <div><label>Potongan Lain (Rp)</label><input id="py-potl" type="number" min="0" value="0"></div>
+            <div><label>Ket. Potongan Lain</label><input id="py-potket" placeholder="mis. telat / rusak"></div>
+          </div>
+          <label style="display:flex;gap:8px;align-items:center;margin:10px 0 6px;cursor:pointer">
+            <input type="checkbox" id="py-kb" ${pv.kasbon_total > 0 ? "checked" : "disabled"}>
+            <span>Potong Kasbon Aktif: <b>${fmtMoney(pv.kasbon_total)}</b> (${(pv.kasbons || []).length} catatan)</span>
+          </label>
+          <label>Catatan Slip (opsional)</label>
+          <input id="py-note" placeholder="mis. transfer BCA / tunai">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(14,165,233,.12);border:1px solid rgba(14,165,233,.4)">
+            <span style="font-weight:600">TOTAL DITERIMA</span>
+            <b id="py-tot" style="font-size:18px;color:#7dd3fc">Rp 0</b>
+          </div>
+          <div class="actions" style="margin-top:12px">
+            <button type="button" class="primary" id="py-save">Simpan &amp; Proses Gaji</button>
+            <button type="button" class="ghost" id="py-cancel">Batal</button>
+          </div>`;
+
+        const calcTot = () => {
+          const p = Math.max(0, Math.floor(+m.querySelector("#py-pokok").value || 0));
+          const bn = Math.max(0, Math.floor(+m.querySelector("#py-bonus").value || 0));
+          const tj = Math.max(0, Math.floor(+m.querySelector("#py-tunj").value || 0));
+          const lb = Math.max(0, Math.floor(+m.querySelector("#py-lbr").value || 0));
+          const pl = Math.max(0, Math.floor(+m.querySelector("#py-potl").value || 0));
+          const pa = m.querySelector("#py-skipabs").checked ? 0 : att.potongan_absen;
+          const kb = m.querySelector("#py-kb").checked ? pv.kasbon_total : 0;
+          const tot = Math.max(0, p + bn + tj + lb - pa - kb - pl);
+          m.querySelector("#py-tot").textContent = fmtMoney(tot);
+        };
+        ["#py-pokok","#py-bonus","#py-tunj","#py-lbr","#py-potl","#py-skipabs","#py-kb"].forEach(s => {
+          const node = m.querySelector(s); if (node) { node.oninput = calcTot; node.onchange = calcTot; }
+        });
+        calcTot();
+        m.querySelector("#py-per").onchange = e => loadPv(e.target.value, false);
+        const fullChk = m.querySelector("#py-full");
+        if (fullChk) fullChk.onchange = e => loadPv(per, e.target.checked);
+        m.querySelector("#py-cancel").onclick = () => m.remove();
+        m.querySelector("#py-save").onclick = async () => {
+          const btn = m.querySelector("#py-save"); btn.disabled = true;
+          try {
+            const res = await api("/api/employees/payroll", { method: "POST", body: JSON.stringify({
+              employee_id: emp.id,
+              periode: per,
+              full_month: fullM,
+              gaji_pokok: Math.floor(+m.querySelector("#py-pokok").value || 0),
+              bonus: Math.floor(+m.querySelector("#py-bonus").value || 0),
+              tunjangan: Math.floor(+m.querySelector("#py-tunj").value || 0),
+              lembur: Math.floor(+m.querySelector("#py-lbr").value || 0),
+              potongan_lain: Math.floor(+m.querySelector("#py-potl").value || 0),
+              catatan_potongan: m.querySelector("#py-potket").value.trim() || null,
+              potong_kasbon: m.querySelector("#py-kb").checked,
+              skip_absen_deduction: m.querySelector("#py-skipabs").checked,
+              catatan: m.querySelector("#py-note").value.trim() || null,
+            }) });
+            toast(`Gaji ${emp.nama} (${per}) diproses: ${fmtMoney(res.payroll.total_diterima)}`, "ok", 7000);
+            m.remove();
+            loadOpsTab();
+          } catch (e) { toast(e.message, "err"); btn.disabled = false; }
+        };
+      };
+      const loadPv = async (per, fullM) => {
+        try {
+          pv = await api(`/api/employees/payroll-preview?employee_id=${empId}&periode=${encodeURIComponent(per)}&full_month=${fullM ? "1" : "0"}`);
+          renderPayForm(per, fullM);
+        } catch (e) { m.querySelector("#py-body").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+      };
+      loadPv(curPer, false);
     });
   } else if (OPS_SUB === "supplier") {
     const [sRes, pRes] = await Promise.all([api("/api/suppliers"), api("/api/products?active_only=false")]);
