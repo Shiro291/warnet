@@ -22,7 +22,7 @@ import time
 import urllib.request
 from vidaa import VidaaTV
 
-DEFAULT_API = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/member-api"
+DEFAULT_API = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/member-api"
 DEFAULT_WEB = "https://premiumgaming.vercel.app"
 
 

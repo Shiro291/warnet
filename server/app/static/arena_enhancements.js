@@ -18,7 +18,7 @@
   if (window.__arenaEnhLoaded) return;
   window.__arenaEnhLoaded = true;
 
-  const DEFAULT_FN_BASE = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1";
+  const DEFAULT_FN_BASE = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1";
   function fnUrl(fnName) {
     try {
       const raw = (typeof window.apiBase === "function" ? window.apiBase() : (localStorage.getItem("warnet_server") || "")).replace(/\/+$/, "");

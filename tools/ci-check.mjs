@@ -45,7 +45,7 @@ const vj = JSON.parse(await readFile(join(root, "vercel.json"), "utf8"));
 const csp = (vj.headers.flatMap((h) => h.headers).find((x) => x.key === "Content-Security-Policy") || {}).value || "";
 const scriptSrc = (csp.match(/script-src[^;]+/) || [""])[0];
 if (!scriptSrc || scriptSrc.includes("unsafe-inline")) fail(`script-src is unsafe: ${scriptSrc}`);
-if (!csp.includes("wss://dgmltfhweiisxadmvhpm.supabase.co")) fail("CSP connect-src missing Realtime WSS origin");
+if (!csp.includes("wss://nnnsffafzfjgmzjimzul.supabase.co")) fail("CSP connect-src missing Realtime WSS origin");
 const swAllowed = vj.headers.flatMap((h) => h.headers).some((x) => x.key === "Service-Worker-Allowed" && x.value === "/");
 if (!swAllowed) fail("vercel.json missing Service-Worker-Allowed: / header");
 console.log(`strict CSP & SW header ok: ${scriptSrc}`);

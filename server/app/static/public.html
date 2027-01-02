@@ -72,7 +72,7 @@ button.sec,a.sec{background:var(--panel2);border:1px solid var(--line-strong);co
 "use strict";
 const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const BUILD_API_BASE = "";
-const DEFAULT_SUPA_FN = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1";
+const DEFAULT_SUPA_FN = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1";
 const _q = new URLSearchParams(location.search);
 if (_q.has("server")) localStorage.setItem("warnet_server", _q.get("server").replace(/\/+$/, ""));
 const API_BASE = (localStorage.getItem("warnet_server") || BUILD_API_BASE || "").replace(/\/+$/, "");

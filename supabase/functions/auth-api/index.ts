@@ -558,7 +558,8 @@ Deno.serve(async (req: Request) => {
       await db.from("users").update({ totp_secret: secret }).eq("id", u.id);
       const label = encodeURIComponent(`PremiumGaming:${u.username}`);
       const otpauth = `otpauth://totp/${label}?secret=${secret}&issuer=PremiumGaming&digits=6&period=30`;
-      return json({ secret, otpauth_url: otpauth, qr_svg_url: `https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/portal-api/api/public/qr?text=${encodeURIComponent(otpauth)}` });
+      const baseSupa = (Deno.env.get("SUPABASE_URL") || "https://nnnsffafzfjgmzjimzul.supabase.co").replace(/\/+$/, "");
+      return json({ secret, otpauth_url: otpauth, qr_svg_url: `${baseSupa}/functions/v1/portal-api/api/public/qr?text=${encodeURIComponent(otpauth)}` });
     }
     if (path === "/api/auth/2fa/enable" && method === "POST") {
       const u = await curUser(req); if (!u) return err(401, "unauthorized", "Sesi berakhir.");

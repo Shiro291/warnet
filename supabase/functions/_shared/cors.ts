@@ -5,7 +5,7 @@ export const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
   "http://127.0.0.1:3000",
   "http://127.0.0.1:8000",
-  "https://dgmltfhweiisxadmvhpm.supabase.co",
+  "https://nnnsffafzfjgmzjimzul.supabase.co",
 ]);
 
 export function corsFor(req?: Request, allowHeaders = "Authorization, Content-Type"): Record<string, string> {

@@ -6,17 +6,23 @@
 (function () {
   if (window.ArenaRealtime) return;
 
-  const DEFAULT_SUPA_HOST = "dgmltfhweiisxadmvhpm.supabase.co";
+  const DEFAULT_SUPA_HOST = "nnnsffafzfjgmzjimzul.supabase.co";
+  const LEGACY_HOST = "dgmltfhweiisxadmvhpm.supabase.co";
   function resolveWsBase() {
     try {
       const saved = String(localStorage.getItem("warnet_server") || "").trim();
+      if (saved.includes(LEGACY_HOST)) {
+        const migrated = saved.replace(LEGACY_HOST, DEFAULT_SUPA_HOST);
+        localStorage.setItem("warnet_server", migrated);
+        return `wss://${DEFAULT_SUPA_HOST}/realtime/v1/websocket`;
+      }
       const m = saved.match(/^https:\/\/([a-z0-9-]+\.supabase\.co)(?:\/|$)/i);
       if (m) return `wss://${m[1]}/realtime/v1/websocket`;
     } catch { /* ignore */ }
     return `wss://${DEFAULT_SUPA_HOST}/realtime/v1/websocket`;
   }
   const WS_BASE = resolveWsBase();
-  const PUB_KEY = "sb_publishable_geKSa8efsLn5AXBrI5dsbQ_iInMGnav";
+  const PUB_KEY = "sb_publishable_ueUViHYBOfJzjXu8YFhMkg_PqabLYn5";
   const TOPIC = "realtime:arena-pings";
 
   let ws = null;

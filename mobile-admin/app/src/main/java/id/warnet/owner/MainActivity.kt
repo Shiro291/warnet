@@ -27,7 +27,7 @@ class MainActivity : Activity() {
     private var fileUploadCb: ValueCallback<Array<Uri>>? = null
 
     private val defaultDash = "https://premiumgaming.vercel.app/login"
-    private val defaultApi = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/ops-api"
+    private val defaultApi = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/ops-api"
     private val fileReqCode = 1001
 
     override fun onCreate(savedInstanceState: Bundle?) {

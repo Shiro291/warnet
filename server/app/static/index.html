@@ -686,7 +686,11 @@ const IC = {
    The Vercel build replaces the BUILD_API_BASE line with the WARNET_API_BASE value. */
 const BUILD_API_BASE = "";
 function apiBase() {
-  const saved = localStorage.getItem("warnet_server");
+  let saved = localStorage.getItem("warnet_server");
+  if (saved && saved.includes("dgmltfhweiisxadmvhpm.supabase.co")) {
+    saved = saved.replace(/dgmltfhweiisxadmvhpm\.supabase\.co/g, "nnnsffafzfjgmzjimzul.supabase.co");
+    localStorage.setItem("warnet_server", saved);
+  }
   return String(saved != null ? saved : BUILD_API_BASE).replace(/\/+$/, "");
 }
 function apiUrl(path, method) {

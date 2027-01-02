@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val prefs by lazy { getSharedPreferences("warnet_tv", Context.MODE_PRIVATE) }
     private val defaultDash = "https://premiumgaming.vercel.app"
-    private val defaultApi = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/member-api"
+    private val defaultApi = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/member-api"
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -88,6 +88,10 @@ class MainActivity : Activity() {
         }
 
         val url = prefs.getString("server_url", "") ?: ""
+        val oldApi = prefs.getString("api_base", "") ?: ""
+        if (oldApi.contains("dgmltfhweiisxadmvhpm.supabase.co")) {
+            prefs.edit().putString("api_base", oldApi.replace("dgmltfhweiisxadmvhpm.supabase.co", "nnnsffafzfjgmzjimzul.supabase.co")).apply()
+        }
         if (url.isEmpty()) {
             prefs.edit().putString("server_url", defaultDash).putString("api_base", defaultApi).apply()
         } else if ((prefs.getString("api_base", "") ?: "").isEmpty()) {

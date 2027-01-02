@@ -11,7 +11,7 @@ const STATIC_SRC = new URL("../server/app/static/", import.meta.url);
 const OUT_DIR = new URL("../dist/", import.meta.url);
 const OUT_STATIC = new URL("../dist/static/", import.meta.url);
 const MARKER = 'const BUILD_API_BASE = "";';
-const DEFAULT_SUPABASE_API = "https://dgmltfhweiisxadmvhpm.supabase.co/functions/v1/portal-api";
+const DEFAULT_SUPABASE_API = "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/portal-api";
 const API_BASE = (process.env.WARNET_API_BASE || DEFAULT_SUPABASE_API).replace(/\/+$/, "");
 
 const sha8 = (buf) => createHash("sha256").update(buf).digest("hex").slice(0, 8);
