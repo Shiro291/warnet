@@ -4,7 +4,7 @@
 // 3. Extracts inline <script> blocks into SHA-256 content-hashed external JS files
 //    so vercel.json can enforce strict script-src 'self' https://accounts.google.com (NO 'unsafe-inline')!
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const STATIC_SRC = new URL("../server/app/static/", import.meta.url);
@@ -54,6 +54,17 @@ const PLAIN_ASSETS = [
 ];
 for (const asset of PLAIN_ASSETS) {
   await copyFile(new URL(asset, STATIC_SRC), new URL(asset, OUT_STATIC));
+}
+// Copy compressed WebP menu product photos (/static/menu/*.webp)
+const MENU_SRC = new URL("menu/", STATIC_SRC);
+const MENU_OUT = new URL("menu/", OUT_STATIC);
+await mkdir(MENU_OUT, { recursive: true });
+let menuCount = 0;
+for (const entry of await readdir(MENU_SRC)) {
+  if (/\.(webp|png|jpg|jpeg)$/i.test(entry)) {
+    await copyFile(new URL(entry, MENU_SRC), new URL(entry, MENU_OUT));
+    menuCount++;
+  }
 }
 // Root-level remote config for Android TV agent (read once per 30m or on backend error)
 await copyFile(new URL("tv-config.json", STATIC_SRC), new URL("tv-config.json", OUT_DIR));
