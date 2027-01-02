@@ -2,8 +2,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { b64uDec, enc, fetchWithTimeout, getApiPath, nowIso, parsePosInt, randHex, rBody } from "../_shared/http.ts";
-import { computePrice, DEFAULT_QRIS, detectConsole, invoiceUrl, PUB_DEFAULT } from "../_shared/money.ts";
+import { b64uDec, enc, fetchWithTimeout, getApiPath, nowIso, parsePosInt, randHex, rBody, tsEq } from "../_shared/http.ts";
+import { computePrice, DEFAULT_QRIS, detectConsole, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
