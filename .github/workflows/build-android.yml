@@ -48,17 +48,26 @@ jobs:
           KEYSTORE_B64: ${{ secrets.TV_DEBUG_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
+            KS="$RUNNER_TEMP/tv-debug.keystore"
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n' | base64 -d > "$KS"
             mkdir -p "$HOME/.android"
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-            echo "Restored persistent debug keystore for OTA compatibility."
+            cp "$KS" "$HOME/.android/debug.keystore"
+            echo "TV_DEBUG_KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+            echo "Restored persistent debug keystore (size: $(wc -c < "$KS") bytes):"
+            keytool -list -keystore "$KS" -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA1:" || true
           else
             echo "No TV_DEBUG_KEYSTORE_B64 secret set; using ephemeral debug keystore."
           fi
       - name: Build TV Agent APK (Debug signed, installable immediately)
         working-directory: tv-agent
         run: gradle assembleDebug --no-daemon
-      - name: Rename TV Agent APK
-        run: cp tv-agent/app/build/outputs/apk/debug/app-debug.apk PremiumGaming-TvAgent-v1.5.0.apk
+      - name: Rename TV Agent APK & verify signing cert
+        run: |
+          cp tv-agent/app/build/outputs/apk/debug/app-debug.apk PremiumGaming-TvAgent-v1.5.0.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs PremiumGaming-TvAgent-v1.5.0.apk | grep -E "Signer #1 certificate SHA-256|DN:" || true
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: PremiumGaming-TvAgent-APK
