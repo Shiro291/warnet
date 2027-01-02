@@ -328,7 +328,7 @@ function render(force) {
               <li><span class="num">2</span> Login otomatis (member baru bisa daftar gratis)</li>
               <li><span class="num">3</span> TV langsung menyala dan sisa waktu berjalan</li>
             </ul>
-            <div class="short-url">${esc(ST.unit)} · QR berganti otomatis tiap 5 mnt untuk keamanan</div>
+            <div class="short-url">${esc(ST.unit)} · QR berganti otomatis untuk keamanan</div>
           </div>
         </div>`;
       }
@@ -455,16 +455,23 @@ async function pair() {
   await poll();
   clearInterval(pollTimer);
   let lastTvPoll = Date.now();
+  const wakePoll = () => {
+    if (quotaBackoffMs > 0 || Date.now() - lastTvPoll < 5000) return;
+    lastTvPoll = Date.now();
+    poll();
+  };
   if (window.ArenaRealtime) {
     window.ArenaRealtime.on("pcs", () => { lastTvPoll = Date.now(); poll(); });
   }
+  window.addEventListener("online", wakePoll);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) wakePoll(); });
   pollTimer = setInterval(() => {
     const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
-    const minGap = quotaBackoffMs > 0 ? quotaBackoffMs : (rtOk ? 120000 : 30000);
+    const minGap = quotaBackoffMs > 0 ? quotaBackoffMs : (rtOk ? 600000 : 60000);
     if (Date.now() - lastTvPoll < minGap) return;
     lastTvPoll = Date.now();
     poll();
-  }, 10000);
+  }, 15000);
   setInterval(() => render(false), 1000);
 })();
 </script>

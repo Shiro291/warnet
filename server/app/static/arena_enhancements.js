@@ -210,36 +210,68 @@
   }
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.deferredInstall = e; });
 
-  // ---- Fetch Tabs + KDS + Optional Modules ----
+  // ---- Fetch Tabs + KDS + Optional Modules (deduped & target-scoped to save quota) ----
   let lastModFetchAt = 0;
   let lastEnhPollAt = 0;
-  async function refreshArenaState() {
+  let lastEnhRunAt = 0;
+  let enhInFlight = null;
+  function applyBookings(bks) {
+    const nowMs = Date.now();
+    state.bkPending = bks.filter((b) => b.status === "pending_dp").length;
+    state.bkSoon = bks.filter((b) => ["pending_dp", "confirmed"].includes(b.status) && new Date(b.start_at).getTime() >= nowMs - 15 * 60_000 && new Date(b.start_at).getTime() <= nowMs + 30 * 60_000);
+    const bb = el("ae-bk-cnt");
+    if (bb) { bb.textContent = String(state.bkPending + state.bkSoon.length); bb.style.display = (state.bkPending + state.bkSoon.length) > 0 ? "inline-flex" : "none"; }
+    renderBookingBanner();
+  }
+  async function refreshKdsAndTabs() {
     if (!authToken() || !isStaff()) return;
     if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
-    try {
-      const needMods = !lastModFetchAt || (Date.now() - lastModFetchAt) > 1800000;
-      const [tabsRes, kdsRes, modRes, bkRes] = await Promise.all([
-        arena("/api/unit-tabs").catch(() => ({ tabs: {} })),
-        arena("/api/kds/orders").catch(() => ({ orders: [] })),
-        needMods ? arena("/api/config/modules").then((d) => { lastModFetchAt = Date.now(); return d; }).catch(() => ({ optional_modules: state.modules })) : Promise.resolve({ optional_modules: state.modules }),
-        arena("/api/bookings").catch(() => ({ bookings: [] })),
-      ]);
-      state.tabs = tabsRes.tabs || {};
-      const newCnt = (kdsRes.orders || []).length;
-      if (newCnt > state.kdsCount && state.kdsCount >= 0 && document.hasFocus()) playChime();
-      state.kdsCount = newCnt;
-      const bks = bkRes.bookings || [];
-      const nowMs = Date.now();
-      state.bkPending = bks.filter((b) => b.status === "pending_dp").length;
-      state.bkSoon = bks.filter((b) => ["pending_dp", "confirmed"].includes(b.status) && new Date(b.start_at).getTime() >= nowMs - 15 * 60_000 && new Date(b.start_at).getTime() <= nowMs + 30 * 60_000);
-      if (modRes.optional_modules) { state.modules = modRes.optional_modules; applyOptionalModules(); }
-      const kb = el("ae-kds-cnt");
-      if (kb) kb.textContent = String(newCnt);
-      const bb = el("ae-bk-cnt");
-      if (bb) { bb.textContent = String(state.bkPending + state.bkSoon.length); bb.style.display = (state.bkPending + state.bkSoon.length) > 0 ? "inline-flex" : "none"; }
-      renderBookingBanner();
-      enhanceUnitCards();
-    } catch { /* noop */ }
+    const [tabsRes, kdsRes] = await Promise.all([
+      arena("/api/unit-tabs").catch(() => ({ tabs: state.tabs })),
+      arena("/api/kds/orders").catch(() => ({ orders: [] })),
+    ]);
+    state.tabs = tabsRes.tabs || {};
+    const newCnt = (kdsRes.orders || []).length;
+    if (newCnt > state.kdsCount && state.kdsCount >= 0 && document.hasFocus()) playChime();
+    state.kdsCount = newCnt;
+    const kb = el("ae-kds-cnt");
+    if (kb) kb.textContent = String(newCnt);
+    enhanceUnitCards();
+  }
+  async function refreshBookingsOnly() {
+    if (!authToken() || !isStaff()) return;
+    if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
+    const bkRes = await arena("/api/bookings").catch(() => ({ bookings: [] }));
+    applyBookings(bkRes.bookings || []);
+  }
+  async function refreshArenaState(force) {
+    if (!authToken() || !isStaff()) return;
+    if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
+    if (!force && enhInFlight) return enhInFlight;
+    if (!force && Date.now() - lastEnhRunAt < 3000) return;
+    lastEnhRunAt = Date.now();
+    enhInFlight = (async () => {
+      try {
+        const needMods = !lastModFetchAt || (Date.now() - lastModFetchAt) > 3600000;
+        const [tabsRes, kdsRes, modRes, bkRes] = await Promise.all([
+          arena("/api/unit-tabs").catch(() => ({ tabs: state.tabs })),
+          arena("/api/kds/orders").catch(() => ({ orders: [] })),
+          needMods ? arena("/api/config/modules").then((d) => { lastModFetchAt = Date.now(); return d; }).catch(() => ({ optional_modules: state.modules })) : Promise.resolve({ optional_modules: state.modules }),
+          arena("/api/bookings").catch(() => ({ bookings: [] })),
+        ]);
+        state.tabs = tabsRes.tabs || {};
+        const newCnt = (kdsRes.orders || []).length;
+        if (newCnt > state.kdsCount && state.kdsCount >= 0 && document.hasFocus()) playChime();
+        state.kdsCount = newCnt;
+        applyBookings(bkRes.bookings || []);
+        if (modRes.optional_modules) { state.modules = modRes.optional_modules; applyOptionalModules(); }
+        const kb = el("ae-kds-cnt");
+        if (kb) kb.textContent = String(newCnt);
+        enhanceUnitCards();
+      } catch { /* noop */ }
+      finally { enhInFlight = null; }
+    })();
+    return enhInFlight;
   }
 
   function applyOptionalModules() {
@@ -956,21 +988,21 @@
     }
   });
 
-  // ---- Realtime Subscriptions ----
+  // ---- Realtime Subscriptions (per-target debounce so simultaneous pings never cancel each other!) ----
   function wireRealtime() {
     if (!window.ArenaRealtime) return;
-    const schedule = (fn) => { clearTimeout(state.syncTimer); state.syncTimer = setTimeout(fn, 250); };
-    window.ArenaRealtime.on("pcs", () => schedule(() => {
+    const rtTimers = Object.create(null);
+    const schedule = (key, fn) => { clearTimeout(rtTimers[key]); rtTimers[key] = setTimeout(fn, 250); };
+    window.ArenaRealtime.on("pcs", () => schedule("pcs", () => {
       if (isStaff() && typeof window.api === "function") {
         window.api("/api/pcs").then((d) => { window.ingestPcs && window.ingestPcs(d); window.updateGrid && window.updateGrid(); enhanceUnitCards(); }).catch(() => {});
       }
-      refreshArenaState();
     }));
-    window.ArenaRealtime.on("shifts", () => schedule(() => { if (isStaff() && typeof window.loadShift === "function") window.loadShift(); }));
-    window.ArenaRealtime.on("kds", () => schedule(() => refreshArenaState()));
-    window.ArenaRealtime.on("bookings", () => schedule(() => refreshArenaState()));
-    window.ArenaRealtime.on("orders", () => schedule(() => { if (typeof window.pollPendingOrders === "function") window.pollPendingOrders(); }));
-    window.ArenaRealtime.on("notifications", () => schedule(() => { if (typeof window.refreshBell === "function") window.refreshBell(); }));
+    window.ArenaRealtime.on("shifts", () => schedule("shifts", () => { if (isStaff() && typeof window.loadShift === "function") window.loadShift(); }));
+    window.ArenaRealtime.on("kds", () => schedule("kds", () => refreshKdsAndTabs()));
+    window.ArenaRealtime.on("bookings", () => schedule("bookings", () => refreshBookingsOnly()));
+    window.ArenaRealtime.on("orders", () => schedule("orders", () => { if (typeof window.pollPendingOrders === "function") window.pollPendingOrders(); }));
+    window.ArenaRealtime.on("notifications", () => schedule("notifications", () => { if (typeof window.refreshBell === "function") window.refreshBell(); }));
   }
 
   // ---- Boot & DOM Observer ----
@@ -1011,12 +1043,12 @@
 
   wireRealtime();
   setTimeout(() => { tick(); refreshArenaState(); }, 600);
-  // Quota-safe fallback: 5 min when Realtime is connected, 2 min when disconnected; halted during 402/429 backoff.
+  // Quota-safe fallback: 10 min when Realtime is connected, 3 min when disconnected; halted during 402/429 backoff.
   setInterval(() => {
     if (document.hidden || !authToken()) return;
     if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
     const rtOk = Boolean(window.ArenaRealtime && window.ArenaRealtime.isConnected());
-    const minGap = rtOk ? 300000 : 120000;
+    const minGap = rtOk ? 600000 : 180000;
     if (Date.now() - lastEnhPollAt < minGap) return;
     lastEnhPollAt = Date.now();
     refreshArenaState();

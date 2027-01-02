@@ -14,6 +14,8 @@ import android.graphics.drawable.GradientDrawable
 import android.media.tv.TvContract
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -57,6 +59,10 @@ class TvAgentService : Service() {
     private var preExpireCheckDone = false
     private var backoffMs = 0L
     private var rtWakeScheduled = false
+    private var networkCb: ConnectivityManager.NetworkCallback? = null
+    private var lastSavedLayar = ""
+    private var lastSavedServerPaused = false
+    private var lastSavedUpdatePaused = false
     private val rtRng = java.util.Random()
     private val rtClient = TvRealtimeClient(
         onInvalidate = { target ->
@@ -91,23 +97,33 @@ class TvAgentService : Service() {
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
         TvSessionState.saveSync(this, prefs, screenState, remainingSec, isServerPaused, pausedForUpdate)
         lastCheckpointSec = remainingSec
+        lastSavedLayar = screenState
+        lastSavedServerPaused = isServerPaused
+        lastSavedUpdatePaused = pausedForUpdate
     }
 
     private fun applyServerState(newState: String, sisa: Long, paused: Boolean, fromServer: Boolean) {
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
         val prevState = screenState
         val wasRestoredActive = restoredFromActive
+        val cleanSisa = sisa.coerceAtLeast(0L)
         screenState = newState
-        remainingSec = sisa.coerceAtLeast(0L)
+        remainingSec = cleanSisa
         isServerPaused = paused
         if (fromServer) {
             isUpdatePaused = false
             updatePauseUntilElapsed = 0L
             restoredFromActive = false
-            TvSessionState.clearUpdatePauseSync(this, prefs)
+            if (lastSavedUpdatePaused || prefs.getBoolean("ss_paused_for_update", false)) {
+                TvSessionState.clearUpdatePauseSync(this, prefs)
+            }
         }
-        saveCheckpoint(pausedForUpdate = isUpdatePaused)
-        if (newState != "berjalan" || sisa > 20L) preExpireCheckDone = false
+        val stateChanged = (screenState != lastSavedLayar) || (isServerPaused != lastSavedServerPaused) || (isUpdatePaused != lastSavedUpdatePaused)
+        if (stateChanged || kotlin.math.abs(lastCheckpointSec - cleanSisa) >= 5L) {
+            saveCheckpoint(pausedForUpdate = isUpdatePaused)
+        }
+        refreshNotifStatus()
+        if (newState != "berjalan" || cleanSisa > 20L) preExpireCheckDone = false
         updateOverlay()
         if (newState == "berjalan" && prevState != "berjalan" && !wasRestoredActive) {
             wakeAndSwitchToHdmi()
@@ -202,6 +218,7 @@ class TvAgentService : Service() {
         }
 
         syncRealtimeClient()
+        registerNetworkWatcher()
         ui.post(ticker)
         ui.postDelayed({ pool.execute { maybeRefreshConfig(forceOnError = false) } }, 2_000L)
         val firstPollDelay = if (restoredFromActive || snap.wasUpdated || snap.pausedForUpdate) 1_500L else 8_000L
@@ -235,6 +252,7 @@ class TvAgentService : Service() {
 
     override fun onDestroy() {
         saveCheckpoint(pausedForUpdate = (screenState == "berjalan" && remainingSec > 0L))
+        unregisterNetworkWatcher()
         rtClient.stop()
         runCatching { unregisterReceiver(syncReceiver) }
         ui.removeCallbacks(ticker)
@@ -245,15 +263,73 @@ class TvAgentService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun isKunciRemoteEnabled(): Boolean = runCatching {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        enabled.contains("KunciRemote", ignoreCase = true) && enabled.contains(packageName)
+    }.getOrDefault(false)
+
+    private var lastNotifWarn = false
+    private fun refreshNotifStatus() {
+        val warn = !isKunciRemoteEnabled()
+        if (warn == lastNotifWarn) return
+        lastNotifWarn = warn
+        runCatching {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            val text = if (warn) {
+                "PERINGATAN: KunciRemote nonaktif — aktifkan di Aksesibilitas"
+            } else {
+                "Memantau sesi, auto-HDMI PS & timer overlay"
+            }
+            val notif = Notification.Builder(this, "warnet_tv_agent")
+                .setContentTitle("Premium Gaming TV")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .build()
+            nm.notify(101, notif)
+        }
+    }
+
+    private fun registerNetworkWatcher() {
+        runCatching {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    rtClient.onNetworkAvailable()
+                    if (backoffMs == 0L) {
+                        ui.postDelayed({ pool.execute { pollServer(fromRealtime = true) } }, 1_200L)
+                    }
+                }
+            }
+            networkCb = cb
+            cm.registerDefaultNetworkCallback(cb)
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        val cb = networkCb ?: return
+        networkCb = null
+        runCatching {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        }
+    }
+
     private fun startForegroundCompat() {
         val chId = "warnet_tv_agent"
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel(chId, "Warnet TV Agent", NotificationManager.IMPORTANCE_LOW)
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
         }
+        val warn = !isKunciRemoteEnabled()
+        lastNotifWarn = warn
+        val text = if (warn) {
+            "PERINGATAN: KunciRemote nonaktif — aktifkan di Aksesibilitas"
+        } else {
+            "Memantau sesi, auto-HDMI PS & timer overlay"
+        }
         val notif = Notification.Builder(this, chId)
             .setContentTitle("Premium Gaming TV")
-            .setContentText("Memantau sesi, auto-HDMI PS & timer overlay")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .build()
         startForeground(101, notif)

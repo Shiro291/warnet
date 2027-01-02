@@ -54,6 +54,8 @@
   }
 
   function connect() {
+    if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     clearTimeout(retryTimer);
     try {
@@ -97,9 +99,21 @@
 
   function scheduleReconnect() {
     clearTimeout(retryTimer);
-    retryMs = Math.min(30000, Math.round(retryMs * 1.6));
+    if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) {
+      retryTimer = setTimeout(connect, Math.max(5000, window.ArenaQuotaGuard.remainingMs()));
+      return;
+    }
+    retryMs = Math.min(60000, Math.round(retryMs * 1.6));
     retryTimer = setTimeout(connect, retryMs);
   }
+
+  window.addEventListener("online", () => {
+    retryMs = 2000;
+    if (listeners.size > 0) connect();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && listeners.size > 0 && !connected) connect();
+  });
 
   function on(target, fn) {
     if (!listeners.has(target)) listeners.set(target, new Set());

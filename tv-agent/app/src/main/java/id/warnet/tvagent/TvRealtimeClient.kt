@@ -75,6 +75,13 @@ class TvRealtimeClient(
         closeSocket()
     }
 
+    fun onNetworkAvailable() {
+        if (!running.get() || connected.get()) return
+        if (System.currentTimeMillis() < pausedUntilMs) return
+        // Wake backoff sleep immediately when Wi-Fi returns
+        readerThread?.interrupt()
+    }
+
     fun stop() {
         running.set(false)
         setConnected(false)

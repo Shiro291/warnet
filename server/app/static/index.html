@@ -1595,7 +1595,7 @@ setInterval(function () {
   if (document.hidden || S.wsOk || !S.token || !$("#grid")) return;
   if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
   const now = Date.now();
-  const minGap = isRealtimeLive() ? 180000 : 30000;
+  const minGap = isRealtimeLive() ? 600000 : 60000;
   if (now - LAST_POLL_TICK < minGap) return;
   LAST_POLL_TICK = now;
   api("/api/pcs").then(ingestPcs).then(function () { if (S.tab === "grid") updateGrid(); }).catch(function () {});

@@ -537,6 +537,7 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await db.from("bookings").insert({ kode, customer_name: cname, customer_hp: chp, device_type: body.device_type === "pc" ? "pc" : "ps", duration_minutes: dur, note: body.note ? String(body.note).trim().slice(0, 240) : null }).select().single();
       if (error) return err(400, "booking_error", "Gagal menyimpan booking.");
       await db.from("notifications").insert({ category: "booking", severity: "info", title: `Booking Baru (${kode})`, body: `${data.customer_name} (${data.device_type})`, link_tab: "ops" });
+      await broadcastPing(["bookings", "notifications"]);
       return json({ kode: data.kode, status: data.status, start_at: data.start_at }, 201);
     }
     if (path === "/api/public/queue" && method === "POST") {
@@ -648,7 +649,7 @@ Deno.serve(async (req: Request) => {
     // TV Kiosk & Atomic Phone-Scan-TV Auto-Login (with rotating QR nonce!)
     const rotateTvNonce = async (pcId: number) => {
       const nonce = randHex(6);
-      const expIso = new Date(Date.now() + 5 * 60_000).toISOString();
+      const expIso = new Date(Date.now() + 15 * 60_000).toISOString();
       await db.from("pcs").update({ tv_qr_nonce: nonce, tv_qr_expires_at: expIso }).eq("id", pcId);
       return { nonce, expIso };
     };
@@ -850,6 +851,7 @@ Deno.serve(async (req: Request) => {
       const { data: ord, error: oE } = await db.from("self_orders").insert({ order_code: code, pc_id: pc.id, pc_name: pc.name, order_type: oType, tier_id: tid || null, minutes: oType === "fnb" ? 0 : mins, items_json: itemsSnap.length ? JSON.stringify(itemsSnap) : null, base_amount: base, unique_code: uniq, total_amount: total, pay_method: pay, member_id: m.id, status: "pending", expires_at: new Date(Date.now() + 900_000).toISOString() }).select().single();
       if (oE) return err(400, "order_failed", oE.message);
       await db.from("notifications").insert({ category: "order", severity: "info", title: `Order Member ${m.nama} (${code})`, body: `${pc.name} · ${oType} · Rp${total.toLocaleString("id-ID")}`, link_tab: "ops" });
+      await broadcastPing(["orders", "notifications"]);
       return json({ order: { ...ord, items: itemsSnap }, auto_approved: false, qris_payload: pay === "qris_unik" && total > 0 ? dynamicQris(String(b.qris_static_payload), total) : null }, 201);
     }
     const canM = path.match(/^\/api\/member\/orders\/(\d+)\/cancel$/);

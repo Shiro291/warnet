@@ -122,7 +122,7 @@ async function getBrand() {
   };
 }
 async function rotateTvNonce(pcId: number) {
-  const nonce = randHex(6), expIso = new Date(Date.now() + 5 * 60_000).toISOString();
+  const nonce = randHex(6), expIso = new Date(Date.now() + 15 * 60_000).toISOString();
   await db.from("pcs").update({ tv_qr_nonce: nonce, tv_qr_expires_at: expIso }).eq("id", pcId);
   return { nonce, expIso };
 }

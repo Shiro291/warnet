@@ -1485,7 +1485,7 @@ window.renderMemberShell = async function () {
     if (document.hidden || !isMemberRole()) return;
     if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
     const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
-    const minGap = rtOk ? 90000 : 20000;
+    const minGap = rtOk ? 300000 : 60000;
     if (Date.now() - lastMbrPoll < minGap) return;
     lastMbrPoll = Date.now();
     loadMemberData(false);
@@ -3061,9 +3061,10 @@ async function pollPendingOrders() {
 let LAST_ORDER_POLL = 0;
 setInterval(() => {
   if (document.hidden) return;
+  if (typeof S === "undefined" || !S.token || !S.user || (typeof isMemberRole === "function" && isMemberRole())) return;
   if (window.ArenaQuotaGuard && !window.ArenaQuotaGuard.canPoll()) return;
   const rtOk = window.ArenaRealtime && typeof window.ArenaRealtime.isConnected === "function" && window.ArenaRealtime.isConnected();
-  const minGap = rtOk ? 180000 : 25000;
+  const minGap = rtOk ? 600000 : 60000;
   if (Date.now() - LAST_ORDER_POLL < minGap) return;
   LAST_ORDER_POLL = Date.now();
   pollPendingOrders();

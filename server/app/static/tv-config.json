@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
-  "revision": 2,
+  "revision": 3,
   "server_url": "https://premiumgaming.vercel.app",
   "api_base": "https://nnnsffafzfjgmzjimzul.supabase.co/functions/v1/member-api",
   "realtime_enabled": true,
   "realtime_topic": "realtime:arena-pings",
   "realtime_apikey": "sb_publishable_ueUViHYBOfJzjXu8YFhMkg_PqabLYn5",
-  "poll_active_ms": 60000,
-  "poll_active_ws_ms": 180000,
-  "poll_idle_bridge_ms": 300000,
+  "poll_active_ms": 120000,
+  "poll_active_ws_ms": 600000,
+  "poll_idle_bridge_ms": 600000,
   "backoff_min_ms": 60000,
   "backoff_max_ms": 600000,
   "bridge_fresh_ms": 120000,
-  "config_fetch_ms": 1800000,
+  "config_fetch_ms": 3600000,
   "sleep_on_expire": true
 }
