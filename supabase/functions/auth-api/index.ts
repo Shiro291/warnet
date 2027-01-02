@@ -78,14 +78,17 @@ function base32Encode(bytes: Uint8Array): string {
   if (bits > 0) out += B32[(val << (5 - bits)) & 31];
   return out;
 }
-function base32Decode(s: string): Uint8Array {
+function base32Decode(s: string): Uint8Array<ArrayBuffer> {
   const clean = s.toUpperCase().replace(/[^A-Z2-7]/g, "");
   let bits = 0, val = 0; const out: number[] = [];
   for (const ch of clean) {
     val = (val << 5) | B32.indexOf(ch); bits += 5;
     if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
   }
-  return new Uint8Array(out);
+  const buf = new ArrayBuffer(out.length);
+  const view = new Uint8Array(buf);
+  for (let i = 0; i < out.length; i++) view[i] = out[i];
+  return view;
 }
 async function totpCode(secret: string, stepOffset = 0): Promise<string> {
   const key = await crypto.subtle.importKey("raw", base32Decode(secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
@@ -354,7 +357,7 @@ Deno.serve(async (req: Request) => {
       if (!user) return err(401, "unauthorized", "Akun tidak ditemukan.");
       const code = String(b.code || "").trim();
       const meth = String(user.twofa_method || "totp");
-      const ok = meth === "totp" && user.totp_secret ? await verifyTotp(String(user.totp_secret), code) : await verifyOtp(user.id, code, "login_2fa");
+      const ok = meth === "totp" && user.totp_secret ? await verifyTotp(String(user.totp_secret), code) : await verifyOtp(Number(user.id), code, "login_2fa");
       if (!ok) return err(401, "invalid_2fa_code", "Kode 2FA salah atau sudah kadaluarsa.");
       await db.from("users").update({ last_login_at: nowIso() }).eq("id", user.id);
       return json({ access_token: await signJwt(user), token_type: "bearer", user: uDict(user) });
@@ -568,7 +571,7 @@ Deno.serve(async (req: Request) => {
         if (!u.totp_secret) return err(400, "no_secret", "Buat secret authenticator terlebih dahulu.");
         if (!(await verifyTotp(String(u.totp_secret), code))) return err(400, "invalid_code", "Kode 6 digit Authenticator salah.");
       } else if (method2fa === "whatsapp" || method2fa === "email") {
-        if (!(await verifyOtp(u.id, code, "enable_2fa"))) return err(400, "invalid_code", "Kode OTP salah atau kadaluarsa.");
+        if (!(await verifyOtp(Number(u.id), code, "enable_2fa"))) return err(400, "invalid_code", "Kode OTP salah atau kadaluarsa.");
       } else return err(422, "invalid_method", "Pilih totp, whatsapp, atau email.");
       const upd: Record<string, unknown> = { twofa_enabled: true, twofa_method: method2fa };
       if (method2fa === "email") upd.email_verified = true;
@@ -585,14 +588,14 @@ Deno.serve(async (req: Request) => {
       const b = await rBody(req), ch = String(b.channel || "whatsapp");
       if (ch === "whatsapp") {
         if (!u.whatsapp) return err(422, "no_whatsapp", "Tambahkan nomor WhatsApp dulu di profil Anda.");
-        const code = await createOtp(u.id, "whatsapp", "enable_2fa");
+        const code = await createOtp(Number(u.id), "whatsapp", "enable_2fa");
         const r = await sendWaOtp(String(u.whatsapp), code, "mengaktifkan 2FA", `Halo ${u.full_name || u.username} (@${u.username}),\nKode verifikasi 2FA Premium Gaming: *${code}*\nBerlaku 10 menit.`, String(u.full_name || u.username), String(u.username || ""));
         if (!r.ok) return err(502, "wa_failed", `Gagal kirim WA (${r.reason || "cek perangkat Fonnte"}).`);
         return json({ status: "sent", channel: "whatsapp" });
       }
       if (ch === "email") {
         if (!u.email) return err(422, "no_email", "Tambahkan alamat Gmail/Email dulu di profil Anda.");
-        const code = await createOtp(u.id, "email", "enable_2fa");
+        const code = await createOtp(Number(u.id), "email", "enable_2fa");
         const r = await sendEmail(String(u.email), "Kode Verifikasi 2FA - Premium Gaming", renderOtpEmailHtml("Premium Gaming", String(u.full_name || u.username), code, "mengaktifkan verifikasi 2 langkah (2FA)"));
         if (!r.ok) return err(502, "email_failed", `Gagal kirim email (${r.reason || "isi API key Brevo/Resend gratis"}).`);
         return json({ status: "sent", channel: "email" });
