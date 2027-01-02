@@ -756,7 +756,8 @@ function apiUrl(path, method) {
       p === "/api/member/points/redeem" ||
       p === "/api/public/qris-svg" ||
       p === "/api/public/qris-payload" ||
-      /^\/api\/tv\/[^/]+\/(status|checkin|checkout)$/.test(p) ||
+      /^\/api\/tv\/[^/]+\/(status|checkin|checkout|verify-pin)$/.test(p) ||
+      /^\/api\/tv\/\d+\/emergency-code$/.test(p) ||
       (p === "/api/products" && (m === "GET" || m === "POST")) ||
       (/^\/api\/products\/\d+$/.test(p) && m === "PATCH");
     if (isMember) return base.replace("/functions/v1/portal-api", "/functions/v1/member-api") + path;

@@ -56,6 +56,25 @@ class TvAgentService : Service() {
     private var lastHttpPollAt = 0L
     private var preExpireCheckDone = false
     private var backoffMs = 0L
+    private var rtWakeScheduled = false
+    private val rtRng = java.util.Random()
+    private val rtClient = TvRealtimeClient(
+        onInvalidate = { target ->
+            if (target == "pcs") {
+                ui.post {
+                    if (rtWakeScheduled || backoffMs > 0L) return@post
+                    rtWakeScheduled = true
+                    // Short random jitter (200-600ms) keeps 5 TVs instant (<1s) without a spike.
+                    val jitter = 200L + rtRng.nextInt(400).toLong()
+                    ui.postDelayed({
+                        rtWakeScheduled = false
+                        pool.execute { pollServer(fromRealtime = true) }
+                    }, jitter)
+                }
+            }
+        },
+        onStateChange = { /* poll delay automatically reads rtClient.isConnected() */ }
+    )
 
     private val syncReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -101,11 +120,21 @@ class TvAgentService : Service() {
         if (backoffMs > 0L) return backoffMs
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
         val bridgeFresh = (System.currentTimeMillis() - lastBridgeSyncAt) < TvRemoteConfig.bridgeFreshMs(prefs)
-        return if (screenState != "berjalan" && bridgeFresh) {
-            TvRemoteConfig.pollIdleBridgeMs(prefs)
-        } else {
-            TvRemoteConfig.pollActiveMs(prefs)
+        return when {
+            screenState != "berjalan" && bridgeFresh -> TvRemoteConfig.pollIdleBridgeMs(prefs)
+            rtClient.isConnected() -> TvRemoteConfig.pollActiveWsMs(prefs)
+            else -> TvRemoteConfig.pollActiveMs(prefs)
         }
+    }
+
+    private fun syncRealtimeClient() {
+        val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
+        rtClient.configureAndStart(
+            apiBase = TvRemoteConfig.apiBase(prefs),
+            topic = TvRemoteConfig.realtimeTopic(prefs),
+            apiKey = TvRemoteConfig.realtimeApiKey(prefs),
+            enabled = TvRemoteConfig.realtimeEnabled(prefs)
+        )
     }
 
     private val ticker = object : Runnable {
@@ -172,6 +201,7 @@ class TvAgentService : Service() {
             updateOverlay()
         }
 
+        syncRealtimeClient()
         ui.post(ticker)
         ui.postDelayed({ pool.execute { maybeRefreshConfig(forceOnError = false) } }, 2_000L)
         val firstPollDelay = if (restoredFromActive || snap.wasUpdated || snap.pausedForUpdate) 1_500L else 8_000L
@@ -205,6 +235,7 @@ class TvAgentService : Service() {
 
     override fun onDestroy() {
         saveCheckpoint(pausedForUpdate = (screenState == "berjalan" && remainingSec > 0L))
+        rtClient.stop()
         runCatching { unregisterReceiver(syncReceiver) }
         ui.removeCallbacks(ticker)
         ui.removeCallbacks(poller)
@@ -231,6 +262,9 @@ class TvAgentService : Service() {
     private fun maybeRefreshConfig(forceOnError: Boolean): Boolean {
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
         val res = TvRemoteConfig.refreshIfDue(prefs, forceOnError)
+        if (res.applied) {
+            syncRealtimeClient()
+        }
         if (res.serverUrlChanged) {
             ui.post {
                 if (screenState != "berjalan") {
@@ -257,11 +291,12 @@ class TvAgentService : Service() {
         return backoffMs
     }
 
-    private fun pollServer() {
+    private fun pollServer(fromRealtime: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (now - lastHttpPollAt < 5_000L) return
+        val minGap = if (fromRealtime) 700L else 5_000L
+        if (now - lastHttpPollAt < minGap) return
         val prefs = getSharedPreferences("warnet_tv", Context.MODE_PRIVATE)
-        if (maybeRefreshConfig(forceOnError = false)) return
+        if (!fromRealtime && maybeRefreshConfig(forceOnError = false)) return
         val base = TvRemoteConfig.apiBase(prefs)
         val token = prefs.getString("tv_token", "") ?: ""
         if (base.isEmpty() || token.isEmpty()) return
@@ -285,6 +320,7 @@ class TvAgentService : Service() {
                 // Stop hammering Supabase on quota block / rate limit and check remote config for failover.
                 if (!maybeRefreshConfig(forceOnError = true)) {
                     val waitMs = bumpBackoff(prefs)
+                    rtClient.pauseFor(waitMs)
                     ui.post {
                         ui.removeCallbacks(poller)
                         ui.postDelayed(poller, waitMs)

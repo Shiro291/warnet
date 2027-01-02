@@ -46,12 +46,45 @@ async function getBrand() {
   };
 }
 
-function tierForMinutes(totalMinutes: number) {
+const DEFAULT_TIER_BENEFITS = [
+  { name: "Reguler", min_hours: 0, discount_hint: "Main 10 jam untuk naik ke Silver" },
+  { name: "Silver", min_hours: 10, discount_hint: "Bonus streak mingguan" },
+  { name: "Gold", min_hours: 40, discount_hint: "Akses Happy Hour spesial" },
+  { name: "VIP", min_hours: 100, discount_hint: "Prioritas booking + bonus poin event" },
+];
+type TierBenefitCfg = { name: string; min_hours: number; discount_hint: string };
+function normalizeTierBenefits(raw: unknown): TierBenefitCfg[] {
+  const arr = Array.isArray(raw) ? raw : [];
+  if (arr.length < 2) return DEFAULT_TIER_BENEFITS;
+  const cleaned = arr
+    .map((x) => {
+      const o = (x && typeof x === "object") ? (x as Record<string, unknown>) : {};
+      const name = String(o.name || "").trim().slice(0, 24);
+      const minHours = Math.max(0, Math.min(10000, Math.floor(Number(o.min_hours) || 0)));
+      const hint = String(o.discount_hint || "").trim().slice(0, 140);
+      return name ? { name, min_hours: minHours, discount_hint: hint } : null;
+    })
+    .filter((x): x is TierBenefitCfg => Boolean(x))
+    .sort((a, b) => a.min_hours - b.min_hours);
+  return cleaned.length >= 2 ? cleaned : DEFAULT_TIER_BENEFITS;
+}
+function tierForMinutes(totalMinutes: number, tiersCfg?: unknown) {
+  const tiers = normalizeTierBenefits(tiersCfg);
   const hrs = Math.floor(totalMinutes / 60);
-  if (hrs >= 100) return { tier: "VIP", next: null, progress_pct: 100, discount_hint: "Prioritas booking + bonus poin event" };
-  if (hrs >= 40) return { tier: "Gold", next: { name: "VIP", target_hours: 100, remaining_hours: 100 - hrs }, progress_pct: Math.round(((hrs - 40) / 60) * 100), discount_hint: "Akses Happy Hour spesial" };
-  if (hrs >= 10) return { tier: "Silver", next: { name: "Gold", target_hours: 40, remaining_hours: 40 - hrs }, progress_pct: Math.round(((hrs - 10) / 30) * 100), discount_hint: "Bonus streak mingguan" };
-  return { tier: "Reguler", next: { name: "Silver", target_hours: 10, remaining_hours: 10 - hrs }, progress_pct: Math.round((hrs / 10) * 100), discount_hint: "Main 10 jam untuk naik ke Silver" };
+  let idx = 0;
+  for (let i = 0; i < tiers.length; i++) {
+    if (hrs >= tiers[i].min_hours) idx = i;
+  }
+  const cur = tiers[idx];
+  const nxt = tiers[idx + 1] || null;
+  const span = nxt ? Math.max(1, nxt.min_hours - cur.min_hours) : 1;
+  return {
+    tier: cur.name,
+    next: nxt ? { name: nxt.name, target_hours: nxt.min_hours, remaining_hours: Math.max(0, nxt.min_hours - hrs) } : null,
+    progress_pct: nxt ? Math.min(100, Math.max(0, Math.round(((hrs - cur.min_hours) / span) * 100))) : 100,
+    discount_hint: cur.discount_hint,
+    all_tiers: tiers,
+  };
 }
 
 Deno.serve(async (req: Request) => {
@@ -660,18 +693,22 @@ Deno.serve(async (req: Request) => {
       if (path === "/api/member/progression" && method === "GET") {
         const u = await h.reqRole(req, "member"); if (u instanceof Response) return u;
         const mid = Number(u.member_id);
-        const [{ data: m }, { data: refRows }, { data: txMins }] = await Promise.all([
+        const [{ data: m }, { data: refRows }, { data: txMins }, tierCfg, refBonusRaw] = await Promise.all([
           db.from("members").select("id,kode,nama,tier,poin,saldo,saved_minutes,saved_credit_rp,referral_code,referred_by_member_id,total_minutes_played,streak_days,wa_remind_10m").eq("id", mid).maybeSingle(),
           db.from("members").select("id,nama,total_minutes_played,referral_rewarded_at").eq("referred_by_member_id", mid).order("id", { ascending: false }).limit(20),
           db.from("transactions").select("duration_minutes").eq("member_id", mid).eq("is_void", false),
+          h.getSet("member_tier_benefits", DEFAULT_TIER_BENEFITS),
+          h.getSet("referral_bonus_points", 1000),
         ]);
         if (!m) return err(404, "member_not_found", "Member tidak ditemukan.");
         const playedMin = Math.max(Number(m.total_minutes_played || 0), (txMins || []).reduce((a, t) => a + Number(t.duration_minutes || 0), 0));
-        const prog = tierForMinutes(playedMin);
+        const prog = tierForMinutes(playedMin, tierCfg);
+        const refBonusPts = Math.max(0, Math.min(50000, Math.floor(Number(refBonusRaw) || 0)));
         const maskName = (s: unknown) => { const t = String(s || "Member").trim(); return t.length <= 2 ? t[0] + "*" : t.slice(0, 2) + "***"; };
         return json({
           member_id: m.id,
           referral_code: m.referral_code,
+          referral_bonus_points: refBonusPts,
           referral_count: (refRows || []).length,
           referrals: (refRows || []).map((r) => ({
             label: maskName(r.nama),

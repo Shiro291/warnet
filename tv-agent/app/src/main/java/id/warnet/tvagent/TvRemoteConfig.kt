@@ -13,8 +13,11 @@ object TvRemoteConfig {
     const val CONFIG_PATH = "/tv-config.json"
     const val LEGACY_SUPA_HOST = "dgmltfhweiisxadmvhpm.supabase.co"
     const val NEW_SUPA_HOST = "nnnsffafzfjgmzjimzul.supabase.co"
+    const val DEFAULT_REALTIME_TOPIC = "realtime:arena-pings"
+    const val DEFAULT_REALTIME_APIKEY = "sb_publishable_ueUViHYBOfJzjXu8YFhMkg_PqabLYn5"
 
     private const val DEFAULT_POLL_ACTIVE_MS = 60_000L
+    private const val DEFAULT_POLL_ACTIVE_WS_MS = 180_000L
     private const val DEFAULT_POLL_IDLE_BRIDGE_MS = 300_000L
     private const val DEFAULT_BACKOFF_MIN_MS = 60_000L
     private const val DEFAULT_BACKOFF_MAX_MS = 600_000L
@@ -30,7 +33,11 @@ object TvRemoteConfig {
     private const val KEY_LAST_OK_AT = "rc_last_ok_at"
     private const val KEY_REVISION = "rc_revision"
     private const val KEY_POLL_ACTIVE_MS = "rc_poll_active_ms"
+    private const val KEY_POLL_ACTIVE_WS_MS = "rc_poll_active_ws_ms"
     private const val KEY_POLL_IDLE_BRIDGE_MS = "rc_poll_idle_bridge_ms"
+    private const val KEY_REALTIME_ENABLED = "rc_realtime_enabled"
+    private const val KEY_REALTIME_TOPIC = "rc_realtime_topic"
+    private const val KEY_REALTIME_APIKEY = "rc_realtime_apikey"
     private const val KEY_BACKOFF_MIN_MS = "rc_backoff_min_ms"
     private const val KEY_BACKOFF_MAX_MS = "rc_backoff_max_ms"
     private const val KEY_BRIDGE_FRESH_MS = "rc_bridge_fresh_ms"
@@ -61,6 +68,18 @@ object TvRemoteConfig {
 
     fun pollActiveMs(prefs: SharedPreferences): Long =
         prefs.getLong(KEY_POLL_ACTIVE_MS, DEFAULT_POLL_ACTIVE_MS).coerceIn(30_000L, 600_000L)
+
+    fun pollActiveWsMs(prefs: SharedPreferences): Long =
+        prefs.getLong(KEY_POLL_ACTIVE_WS_MS, DEFAULT_POLL_ACTIVE_WS_MS).coerceIn(60_000L, 600_000L)
+
+    fun realtimeEnabled(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(KEY_REALTIME_ENABLED, true)
+
+    fun realtimeTopic(prefs: SharedPreferences): String =
+        (prefs.getString(KEY_REALTIME_TOPIC, DEFAULT_REALTIME_TOPIC) ?: DEFAULT_REALTIME_TOPIC).trim().ifEmpty { DEFAULT_REALTIME_TOPIC }
+
+    fun realtimeApiKey(prefs: SharedPreferences): String =
+        (prefs.getString(KEY_REALTIME_APIKEY, DEFAULT_REALTIME_APIKEY) ?: DEFAULT_REALTIME_APIKEY).trim().ifEmpty { DEFAULT_REALTIME_APIKEY }
 
     fun pollIdleBridgeMs(prefs: SharedPreferences): Long =
         prefs.getLong(KEY_POLL_IDLE_BRIDGE_MS, DEFAULT_POLL_IDLE_BRIDGE_MS).coerceIn(60_000L, 1_800_000L)
@@ -175,6 +194,25 @@ object TvRemoteConfig {
             if (obj.has("poll_active_ms")) {
                 val v = obj.optLong("poll_active_ms", DEFAULT_POLL_ACTIVE_MS).coerceIn(30_000L, 600_000L)
                 editor.putLong(KEY_POLL_ACTIVE_MS, v)
+            }
+            if (obj.has("poll_active_ws_ms")) {
+                val v = obj.optLong("poll_active_ws_ms", DEFAULT_POLL_ACTIVE_WS_MS).coerceIn(60_000L, 600_000L)
+                editor.putLong(KEY_POLL_ACTIVE_WS_MS, v)
+            }
+            if (obj.has("realtime_enabled")) {
+                editor.putBoolean(KEY_REALTIME_ENABLED, obj.optBoolean("realtime_enabled", true))
+            }
+            if (obj.has("realtime_topic")) {
+                val t = obj.optString("realtime_topic", "").trim()
+                if (t.matches(Regex("^realtime:[a-zA-Z0-9_:-]{1,64}$"))) {
+                    editor.putString(KEY_REALTIME_TOPIC, t)
+                }
+            }
+            if (obj.has("realtime_apikey")) {
+                val k = obj.optString("realtime_apikey", "").trim()
+                if (k.length in 16..512 && !k.any { it.isWhitespace() }) {
+                    editor.putString(KEY_REALTIME_APIKEY, k)
+                }
             }
             if (obj.has("poll_idle_bridge_ms")) {
                 val v = obj.optLong("poll_idle_bridge_ms", DEFAULT_POLL_IDLE_BRIDGE_MS).coerceIn(60_000L, 1_800_000L)

@@ -10,7 +10,7 @@ export async function broadcastPing(targets: PingTarget | PingTarget[], topic = 
   const list = Array.isArray(targets) ? targets : [targets];
   const ts = Date.now();
   try {
-    await fetchWithTimeout(`${url}/realtime/v1/api/broadcast`, {
+    const r = await fetchWithTimeout(`${url}/realtime/v1/api/broadcast`, {
       method: "POST",
       headers: {
         apikey: srk,
@@ -21,5 +21,10 @@ export async function broadcastPing(targets: PingTarget | PingTarget[], topic = 
         messages: list.map((target) => ({ topic, event: "invalidate", payload: { target, ts } })),
       }),
     }, 3500);
-  } catch { /* non-blocking best effort */ }
+    if (!r.ok) {
+      console.warn("broadcastPing HTTP", r.status, topic, list.join(","));
+    }
+  } catch (e) {
+    console.warn("broadcastPing error:", e instanceof Error ? e.message : String(e));
+  }
 }

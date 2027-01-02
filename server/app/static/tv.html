@@ -182,7 +182,7 @@ const TOKEN_KEY = "warnet_tv_token";
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const api = (path, opts) => {
-  const base = (API_BASE.includes("/functions/v1/portal-api") && /^\/tv\/[^/]+\/status$/.test(path))
+  const base = (API_BASE.includes("/functions/v1/portal-api") && /^\/tv\/[^/]+\/(status|verify-pin)$/.test(path))
     ? API_BASE.replace("/functions/v1/portal-api", "/functions/v1/member-api")
     : API_BASE;
   return fetch(base + "/api" + path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}))

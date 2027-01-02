@@ -2,7 +2,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import QRCode from "npm:qrcode@1.5.4";
 import { corsFor, withCors } from "../_shared/cors.ts";
-import { b64uDec, enc, fetchWithTimeout, getApiPath, nowIso, parsePosInt, randHex, rBody, tsEq } from "../_shared/http.ts";
+import { b64uDec, enc, fetchWithTimeout, getApiPath, getClientIp, nowIso, parsePosInt, randHex, rBody, tsEq } from "../_shared/http.ts";
 import { computePrice, DEFAULT_QRIS, detectConsole, PUB_DEFAULT } from "../_shared/money.ts";
 import { broadcastPing } from "../_shared/realtime.ts";
 
@@ -261,6 +261,57 @@ Deno.serve(async (req: Request) => {
       if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "checkout_failed"), String(res?.detail || "Gagal mengakhiri sesi."));
       if (res.pc_id) { await rotateTvNonce(Number(res.pc_id)); await broadcastPing("pcs"); }
       return json({ status: "checked_out", saved_back_minutes: res.saved_back_minutes || 0, saved_back_credit_rp: Number(res.saved_back_credit_rp || 0), member: mBase ? mDict({ ...mBase, saved_minutes: res.saved_minutes, saved_credit_rp: res.saved_credit_rp ?? mBase.saved_credit_rp ?? 0, saldo: res.saldo, poin: res.poin }) : null });
+    }
+
+    // Rolling 6-digit HMAC emergency unlock code for staff (valid 5 min)
+    const emergencyCodeFor = async (tvToken: string, stepOffset = 0): Promise<string> => {
+      const step = Math.floor(Date.now() / 300_000) + stepOffset;
+      const key = await crypto.subtle.importKey("raw", enc.encode(tvToken), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(String(step))));
+      const num = new DataView(sig.buffer).getUint32(0, false) % 1_000_000;
+      return String(num).padStart(6, "0");
+    };
+    const tvEmM = path.match(/^\/api\/tv\/(\d+)\/emergency-code$/);
+    if (tvEmM && method === "GET") {
+      const u = await reqRole(req, "staff"); if (u instanceof Response) return u;
+      const pcId = parsePosInt(tvEmM[1], 1, 999999);
+      if (!pcId) return err(422, "invalid_id", "ID unit tidak valid.");
+      const { data: pc } = await db.from("pcs").select("id,name,tv_token").eq("id", pcId).maybeSingle();
+      if (!pc) return err(404, "pc_not_found", "Unit tidak ditemukan.");
+      if (!pc.tv_token) return err(409, "no_tv_token", `${pc.name} belum dipasangkan dengan TV.`);
+      const code = await emergencyCodeFor(String(pc.tv_token), 0);
+      const validSeconds = Math.max(1, 300 - (Math.floor(Date.now() / 1000) % 300));
+      try { await db.from("audit_logs").insert({ actor: String(u.username), action: "tv_emergency_code_view", target: String(pc.name), detail: "Staff melihat kode darurat TV", risk_points: 0 }); } catch { /* noop */ }
+      return json({ code, valid_seconds: validSeconds, unit: pc.name });
+    }
+    const tvPinM = path.match(/^\/api\/tv\/([a-zA-Z0-9_-]+)\/verify-pin$/);
+    if (tvPinM && method === "POST") {
+      const tok = tvPinM[1];
+      const ip = getClientIp(req);
+      const { data: rl } = await db.rpc("check_rate_limit", { p_bucket: `tvpin:${ip}:${tok.slice(0, 12)}`, p_limit: 8, p_window_seconds: 300 });
+      if (rl && !rl.allowed) return err(429, "rate_limited", `Terlalu banyak percobaan PIN. Coba lagi dalam ${rl.retry_after || 60} detik.`);
+      const { data: pc } = await db.from("pcs").select("id,name,tv_token,is_hidden").eq("tv_token", tok).maybeSingle();
+      if (!pc || pc.is_hidden) return err(404, "tv_unknown", "Token TV tidak ditemukan.");
+      const body = await rBody(req);
+      const pin = String(body.pin || "").trim();
+      if (!/^\d{4,12}$/.test(pin)) return err(422, "invalid_pin", "PIN / kode darurat harus 4-12 angka.");
+      if (pin.length === 6) {
+        const [curCode, prevCode] = await Promise.all([emergencyCodeFor(tok, 0), emergencyCodeFor(tok, -1)]);
+        if (tsEq(pin, curCode) || tsEq(pin, prevCode)) {
+          try { await db.from("audit_logs").insert({ actor: "tv_emergency", action: "tv_emergency_unlock", target: String(pc.name), detail: "Buka kunci layar TV via kode darurat 6 digit", risk_points: 1 }); } catch { /* noop */ }
+          return json({ ok: true, kind: "emergency", unit: pc.name });
+        }
+      }
+      const { data: emps } = await db.from("employees").select("id,nama,pin_code").eq("is_active", true).not("pin_code", "is", null).limit(40);
+      for (const emp of emps || []) {
+        if (!emp.pin_code) continue;
+        const { data: ok } = await db.rpc("pin_verify_pg", { p_pin: pin, p_hash: String(emp.pin_code) });
+        if (ok) {
+          try { await db.from("audit_logs").insert({ actor: String(emp.nama || "staff"), action: "tv_staff_pin_unlock", target: String(pc.name), detail: "Buka kunci layar TV via PIN karyawan", risk_points: 0 }); } catch { /* noop */ }
+          return json({ ok: true, kind: "staff", user: emp.nama, unit: pc.name });
+        }
+      }
+      return err(403, "invalid_pin", "PIN staf atau kode darurat salah.");
     }
 
     // Member live feed with deskripsi, exact unique-code flag, happy hours & active tiered promos

@@ -913,7 +913,8 @@
         </div>
         ${prog.next ? `<div style="height:6px;background:var(--bg);border-radius:99px;margin:8px 0;overflow:hidden"><div style="height:100%;width:${prog.progress_pct}%;background:linear-gradient(90deg,#0ea5e9,#ec4899)"></div></div><small style="color:var(--muted)">Kurang ${prog.next.remaining_hours} jam lagi ke ${escHtml(prog.next.name)}</small>` : ""}
         <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:12.5px">
-          Kode Ajak Teman: <b style="color:#7dd3fc;font-family:'JetBrains Mono',monospace">${escHtml(prog.referral_code || "-")}</b> (${prog.referral_count} teman)
+          ${prog.discount_hint ? `<div style="color:#fcd34d;margin-bottom:6px">Benefit level ${escHtml(prog.tier)}: <b>${escHtml(prog.discount_hint)}</b></div>` : ""}
+          Kode Ajak Teman: <b style="color:#7dd3fc;font-family:'JetBrains Mono',monospace">${escHtml(prog.referral_code || "-")}</b> (${prog.referral_count} teman${prog.referral_bonus_points > 0 ? ` · bonus ${Number(prog.referral_bonus_points).toLocaleString("id-ID")} poin/teman` : ""})
           ${(prog.referrals && prog.referrals.length) ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${prog.referrals.map((r) => `<span class="ae-chip" style="cursor:default">${escHtml(r.label)}: ${r.rewarded ? "Bonus cair" : (r.completed_1h ? "Siap cair" : `${r.minutes_played}/60m`)}</span>`).join("")}</div>` : ""}
           ${prog.saved_credit_rp > 0 ? `<div style="color:#86efac;margin-top:4px">Kredit waktu tersimpan: ${rp(prog.saved_credit_rp)}</div>` : ""}
           ${!prog.has_referrer ? `<div style="display:flex;gap:6px;margin-top:6px"><input class="ae-inp" id="ae-ref-in" placeholder="Punya kode teman?" style="max-width:190px"><button type="button" class="ae-qbtn green" id="ae-ref-go">Pakai</button></div>` : ""}

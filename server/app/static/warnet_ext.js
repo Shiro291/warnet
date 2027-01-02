@@ -1325,6 +1325,28 @@ window.loadSetup = async function () {
         <div style="flex:2;min-width:260px"><label>Payload QRIS Statis (EMVCo)</label><input id="st-qp" value="${esc(st.qris_static_payload || "")}"></div>
         <button type="button" class="qris-btn" id="st-qpreview">Preview QRIS</button>
       </div>
+      <div style="margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)">
+        <div style="font-weight:700;font-size:13px;margin-bottom:8px">Reward Referral &amp; Level Member (Tampil di Portal Member)</div>
+        <div class="filters" style="margin-bottom:8px">
+          <div><label>Bonus Ajak Teman (poin, maks 50.000)</label><input id="st-ref-pts" type="number" min="0" max="50000" value="${Number.isFinite(Number(st.referral_bonus_points)) ? Number(st.referral_bonus_points) : 1000}" style="width:150px"></div>
+          <div style="flex:1;min-width:220px;font-size:12px;color:var(--muted);align-self:center">Cair otomatis saat teman main ≥ 1 jam berbayar (aktif mulai 6 Jan 2027). Benefit level di bawah ditampilkan sebagai info kartu member.</div>
+        </div>
+        ${(() => {
+          const defTiers = [
+            { name: "Reguler", min_hours: 0, discount_hint: "Main 10 jam untuk naik ke Silver" },
+            { name: "Silver", min_hours: 10, discount_hint: "Bonus streak mingguan" },
+            { name: "Gold", min_hours: 40, discount_hint: "Akses Happy Hour spesial" },
+            { name: "VIP", min_hours: 100, discount_hint: "Prioritas booking + bonus poin event" },
+          ];
+          const curTiers = Array.isArray(st.member_tier_benefits) && st.member_tier_benefits.length >= 2 ? st.member_tier_benefits : defTiers;
+          return curTiers.slice(0, 4).map((t, i) => `
+            <div class="filters" style="margin-bottom:6px">
+              <div><label>Level ${i + 1}</label><input class="st-tier-name" data-idx="${i}" value="${esc(t.name || "")}" style="width:120px"></div>
+              <div><label>Min Jam</label><input class="st-tier-hrs" data-idx="${i}" type="number" min="0" max="10000" value="${Number(t.min_hours) || 0}" style="width:90px"></div>
+              <div style="flex:1;min-width:220px"><label>Teks Benefit Member</label><input class="st-tier-hint" data-idx="${i}" value="${esc(t.discount_hint || "")}"></div>
+            </div>`).join("");
+        })()}
+      </div>
       <div class="actions">
         <button class="primary" id="st-wz">Wizard Buat Banyak Unit</button>
         <button id="st-bkp">Unduh Backup Database (.zip)</button>
@@ -1363,6 +1385,17 @@ window.loadSetup = async function () {
         qris_static_payload: $("#st-qp").value.trim(),
         running_text: $("#st-rt").value,
         auto_convert_time: !!($("#st-conv") && $("#st-conv").checked),
+        referral_bonus_points: Math.max(0, Math.min(50000, Math.floor(Number($("#st-ref-pts") && $("#st-ref-pts").value) || 0))),
+        member_tier_benefits: [...document.querySelectorAll(".st-tier-name")].map((inp) => {
+          const i = inp.dataset.idx;
+          const hrsEl = document.querySelector(`.st-tier-hrs[data-idx="${i}"]`);
+          const hintEl = document.querySelector(`.st-tier-hint[data-idx="${i}"]`);
+          return {
+            name: String(inp.value || "").trim().slice(0, 24),
+            min_hours: Math.max(0, Math.min(10000, Math.floor(Number(hrsEl && hrsEl.value) || 0))),
+            discount_hint: String(hintEl && hintEl.value || "").trim().slice(0, 140),
+          };
+        }).filter((t) => t.name).sort((a, b) => a.min_hours - b.min_hours),
         telegram_bot_token: $("#st-tbt").value,
         telegram_chat_id: $("#st-tci").value,
       }) });

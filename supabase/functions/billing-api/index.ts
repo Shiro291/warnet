@@ -790,6 +790,7 @@ Deno.serve(async (req: Request) => {
         await recordAudit(String(u.username), "session_reduce", String(pc.name), `-${reqMin} mnt, refund Rp${finalRefund.toLocaleString("id-ID")} (${effPay})${noteExtra} - ${reason}`, finalRefund >= 20000 || ptsRev.shortfall > 0 ? 3 : 0);
         const out = { status: endedNow ? "ended" : "reduced", reduced_minutes: reqMin, refund_amount: finalRefund, original_refund_amount: calcRefund, pay_method: effPay, ended: endedNow, new_expires_at: endedNow ? null : newExpIso, transaction: tx, points_deducted: ptsRev.deducted, points_shortfall: ptsRev.shortfall };
         await finishIdempotency(idem.key, 200, out);
+        await broadcastPing(["pcs", "shifts"]);
         return json(out);
       } catch (e) { await clearIdempotency(idem.key); throw e; }
     }
@@ -804,10 +805,12 @@ Deno.serve(async (req: Request) => {
         await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
         await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "admin_lock" }).eq("pc_id", pc.id).eq("status", "active");
         await recordAudit(String(u.username), "session_end", String(pc.name), "Sesi diakhiri manual", 0);
+        await broadcastPing(["pcs", "shifts"]);
         return json({ status: "ended" });
       }
       if (act === "pause" || act === "resume") {
         await db.from("pcs").update({ is_paused: act === "pause" }).eq("id", pc.id);
+        await broadcastPing("pcs");
         return json({ status: act === "pause" ? "paused" : "resumed" });
       }
       if (act === "bonus") {
@@ -836,6 +839,7 @@ Deno.serve(async (req: Request) => {
           await recordAudit(String(u.username), "session_bonus", String(pc.name), `+${bm} mnt - ${reason}`, 0);
           const out = { status: "ok", bonus_minutes: bm, new_expires_at: newExpIso, transaction: tx };
           await finishIdempotency(idem.key, 200, out);
+          await broadcastPing(["pcs", "shifts"]);
           return json(out);
         } catch (e) { await clearIdempotency(idem.key); throw e; }
       }

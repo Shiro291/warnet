@@ -980,6 +980,7 @@ Deno.serve(async (req: Request) => {
       const pointsEarned = (body.member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
         ? await awardPoints(body.member_id, amt, tx?.id ? `TX-${tx.id}` : `SES-${sess?.id || Date.now()}`, String(u.username))
         : 0;
+      await broadcastPing(["pcs", "shifts"]);
       if (mWa) await sendFonnte(mWa, `*Struk ${b.cafe_name}*\nUnit: ${pc.name} (${tierName})\nDurasi: ${mins + useS} mnt${promo.bonus_minutes ? ` (+${promo.bonus_minutes} mnt GRATIS)` : ""}\nTotal: Rp${amt.toLocaleString("id-ID")} (${pay})\n\nUnduh struk:\n${invUrl}`);
       return json({ session: sess, transaction: tx, invoice_url: invUrl, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned }, 201);
     }
@@ -1008,10 +1009,11 @@ Deno.serve(async (req: Request) => {
         const { data: res, error: rpcErr } = await db.rpc("move_session_atomic", { p_from_pc_id: sid, p_to_pc_id: toId, p_auto_convert: autoConv, p_actor: String(u.username) });
         if (rpcErr) return err(500, "rpc_error", rpcErr.message);
         if (!res?.ok) return err(Number(res?.status || 400), String(res?.code || "move_failed"), String(res?.detail || "Gagal pindah unit."));
+        await broadcastPing("pcs");
         return json(res);
       }
       const { data: pc } = await db.from("pcs").select("*").eq("id", sid).maybeSingle(); if (!pc) return err(404, "not_found", "Sesi/unit tidak ditemukan.");
-      if (act === "end") { await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id); await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "admin_lock" }).eq("pc_id", pc.id).eq("status", "active"); return json({ status: "ended" }); }
+      if (act === "end") { await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id); await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "admin_lock" }).eq("pc_id", pc.id).eq("status", "active"); await broadcastPing(["pcs", "shifts"]); return json({ status: "ended" }); }
       if (act === "extend") {
         const addM = parsePosInt(body.minutes ?? 30, 1, 1440); if (addM === null) return err(422, "invalid_minutes", "Menit tambahan 1-1440.");
         const ce = pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now();
@@ -1046,10 +1048,11 @@ Deno.serve(async (req: Request) => {
         const pointsEarned = (pc.session_member_id && amt > 0 && !["free", "saved_minutes", "poin"].includes(pay))
           ? await awardPoints(pc.session_member_id, amt, tx?.id ? `TX-${tx.id}` : `EXT-${pc.id}-${Date.now()}`, String(u.username))
           : 0;
+        await broadcastPing(["pcs", "shifts"]);
         return json({ transaction: tx, invoice_url: invoiceUrl(String(b.public_url), rTok), delivered: true, bonus_minutes: promo.bonus_minutes, bonus_items: promo.bonus_items, applied_promos: promo.matched_promos, points_earned: pointsEarned });
       }
-      if (act === "pause" || act === "resume") { await db.from("pcs").update({ is_paused: act === "pause" }).eq("id", pc.id); return json({ status: act === "pause" ? "paused" : "resumed" }); }
-      if (act === "bonus") { const bm = parsePosInt(body.minutes ?? 10, 1, 240); if (bm === null) return err(422, "invalid_minutes", "Bonus 1–240 menit."); await db.from("pcs").update({ session_expires_at: new Date((pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now()) + bm * 60_000).toISOString() }).eq("id", pc.id); return json({ status: "ok" }); }
+      if (act === "pause" || act === "resume") { await db.from("pcs").update({ is_paused: act === "pause" }).eq("id", pc.id); await broadcastPing("pcs"); return json({ status: act === "pause" ? "paused" : "resumed" }); }
+      if (act === "bonus") { const bm = parsePosInt(body.minutes ?? 10, 1, 240); if (bm === null) return err(422, "invalid_minutes", "Bonus 1–240 menit."); await db.from("pcs").update({ session_expires_at: new Date((pc.session_expires_at ? new Date(pc.session_expires_at).getTime() : Date.now()) + bm * 60_000).toISOString() }).eq("id", pc.id); await broadcastPing("pcs"); return json({ status: "ok" }); }
       if (act === "save-time") {
         const remM = pc.session_expires_at ? Math.max(0, Math.floor((new Date(pc.session_expires_at).getTime() - Date.now()) / 60_000)) : 0;
         if (remM < 1) return err(422, "no_remaining_time", "Tidak ada sisa waktu untuk disimpan.");
@@ -1076,6 +1079,7 @@ Deno.serve(async (req: Request) => {
         await db.from("member_mutasi").insert({ member_id: m.id, jenis: "simpan_waktu", jumlah: remM, saldo_akhir: m.saldo, keterangan: `Simpan ${remM}m dari ${pc.name}${creditRp > 0 ? ` (kredit Rp${creditRp.toLocaleString("id-ID")})` : ""}`, created_by: u.username });
         await db.from("pcs").update({ status: "available", session_expires_at: null, session_minutes: 0, session_total_paid: 0, session_member_id: null, session_member_name: null, is_paused: false, is_open_billing: false }).eq("id", pc.id);
         await db.from("sessions").update({ status: "ended", ended_at: nowIso(), end_reason: "saved_to_member" }).eq("pc_id", pc.id).eq("status", "active");
+        await broadcastPing("pcs");
         return json({ saved_minutes: remM, saved_credit_rp: creditRp, member_saved_total: nextSaved, member_saved_credit_rp: nextCredit });
       }
     }
